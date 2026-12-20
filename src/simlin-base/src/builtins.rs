@@ -218,13 +218,6 @@ pub fn stdlib_args(name: &str) -> Option<&'static [&'static str]> {
     }
 }
 
-/// Whether a (lowercased) name is of a function that is a model of the standard
-/// library: one with [`stdlib_args`], or `delay`, `delayn` or `smthn`, which is one of
-/// those by its number of arguments or its order.
-pub fn is_stdlib_module_function(func_name: &str) -> bool {
-    matches!(func_name, "delay" | "delayn" | "smthn") || stdlib_args(func_name).is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

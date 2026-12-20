@@ -121,8 +121,7 @@ use super::{DiagnosticCategoryName, Session, ToolError, Workspace, names, resolv
 pub(crate) const MAX_TARGETS: usize = 12;
 
 /// The most constants a disturbance test steps by default, those that reach
-/// the most stocks first: each is a loop analysis, which compiles under the
-/// LTM overlay.
+/// the most stocks first: each is a loop analysis.
 pub(crate) const MAX_DEFAULT_DISTURBANCES: usize = 3;
 
 /// A stock's estimated integration error, as a fraction of its scale, up to
@@ -2138,7 +2137,7 @@ fn points_in_time(parsed: &Parsed<'_>) -> HashSet<String> {
             Expr0::App(UntypedBuiltinFn(name, args), _) => {
                 // The arguments that are times: STEP(height, time),
                 // RAMP(slope, start, end), PULSE(volume, first, interval),
-                // as `vm::step`, `vm::ramp` and `vm::pulse` read them.
+                // as XMILE 1.0 section 3.5.4 has them.
                 let times: &[usize] = match builtin_called(name) {
                     Some("step") | Some("pulse") => &[1],
                     Some("ramp") => &[1, 2],
@@ -2842,11 +2841,9 @@ fn note_stages(found: &mut HashMap<String, TimeConstant>, name: &str, stages: f6
 ///
 /// The engine's own tables say which: a stdlib module-function's time is the
 /// argument wired to the [`TIME_PORT`] port (`builtins::stdlib_args`),
-/// and its stages are its model's stocks. The aliases the engine rewrites to
-/// one of those (`builtins::is_stdlib_module_function` without `stdlib_args`:
-/// `DELAY`, `DELAYN`, `SMTHN`) take `(input, time, order, initial)`, as
-/// `builtins_visitor::rewrite_alias_module_call` reads them; `DELAY` has no
-/// order and is first order there.
+/// and its stages are its model's stocks. `DELAYN` and `SMTHN` take
+/// `(input, time, order, initial)`. `DELAY` spreads nothing: it gives what went in
+/// that time ago.
 fn time_argument(function: &str, args: &[Expr0]) -> Option<(usize, f64)> {
     if let Some(ports) = simlin_base::builtins::stdlib_args(function) {
         let index = ports.iter().position(|port| *port == TIME_PORT)?;
@@ -2859,13 +2856,10 @@ fn time_argument(function: &str, args: &[Expr0]) -> Option<(usize, f64)> {
         });
         return Some((index, stages.max(1) as f64));
     }
-    if !simlin_base::builtins::is_stdlib_module_function(function) {
+    if !matches!(function, "delayn" | "smthn") {
         return None;
     }
-    let order = match function {
-        "delay" => None,
-        _ => args.get(2).and_then(number).filter(|order| *order >= 1.0),
-    };
+    let order = args.get(2).and_then(number).filter(|order| *order >= 1.0);
     Some((1, order.unwrap_or(1.0)))
 }
 
