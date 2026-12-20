@@ -243,4 +243,13 @@ describe('VariableDetails latex loading', () => {
     });
     expect(hasKatex(container)).toBe(true);
   });
+
+  test('drawing the source ranges that the engine writes puts no warning on the console', async () => {
+    const warn = rs.spyOn(console, 'warn').mockImplementation(() => {});
+    const { container } = renderDetails('var_a', async () => '\\htmlData{eqnloc=0_1}{\\mathrm{a}}');
+    await act(async () => {});
+    expect(container.querySelector('[data-eqnloc="0_1"]')).not.toBeNull();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
 });

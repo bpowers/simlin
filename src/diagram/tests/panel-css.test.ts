@@ -12,15 +12,17 @@
 //    reset (reset.css) is not reliably present in every host bundle, so each
 //    panel rule must declare box-sizing: border-box itself.
 //
-//  - KaTeX renders equations into atomic inline-block .base spans with
+//  - KaTeX renders equations into atomic inline-block .katex-base spans with
 //    white-space: nowrap; overflow-wrap on an ancestor cannot break inside
-//    them, so a long equation needs both a .base override and a horizontal
+//    them, so a long equation needs both an override of that and a horizontal
 //    scroll fallback on .eqnPreview to stay within the card.
 
 import { describe, it, expect } from '@rstest/core';
 
 import * as fs from 'fs';
 import * as path from 'path';
+
+import katex from 'katex';
 
 function readCss(name: string): string {
   return fs.readFileSync(path.join(__dirname, '..', name), 'utf-8');
@@ -177,7 +179,11 @@ describe('equation preview overflow contracts', () => {
     expect(blocks[0]).toContain('min-width: 0');
   });
 
-  it("overrides KaTeX's nowrap .base spans so long equations can wrap", () => {
-    expect(css).toMatch(/\.eqnPreview\s+:global\(\.katex\s+\.base\)\s*\{[^}]*white-space:\s*normal/);
+  it("overrides KaTeX's nowrap spans so long equations can wrap", () => {
+    // Under the name that KaTeX draws them with, which is KaTeX's to change.
+    const [, name] = /<span class="([\w-]*base)">/.exec(katex.renderToString('a'))!;
+    expect(css).toMatch(
+      new RegExp(`\\.eqnPreview\\s+:global\\(\\.katex\\s+\\.${name}\\)\\s*\\{[^}]*white-space:\\s*normal`),
+    );
   });
 });

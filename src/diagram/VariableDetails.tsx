@@ -268,6 +268,9 @@ function fieldDecorate(
 // rejected; `\htmlData` only emits inert `data-*` attributes.
 const katexTrust = (context: { command: string }): boolean => context.command === '\\htmlData';
 
+// KaTeX warns on the console of each `\htmlData`, as LaTeX has no such command.
+const katexStrict = (code: string): 'ignore' | 'warn' => (code === 'htmlExtension' ? 'ignore' : 'warn');
+
 // Walk the rendered KaTeX subtree under `root` and return each visible glyph
 // with its on-screen box. KaTeX often packs several characters into one span,
 // so each character is measured with a one-character Range. Text inside the
@@ -794,6 +797,7 @@ export function VariableDetails(props: VariableDetailsProps): React.ReactElement
           throwOnError: false,
           displayMode: true,
           trust: katexTrust,
+          strict: katexStrict,
         });
       } catch {
         latexHTML = undefined;
