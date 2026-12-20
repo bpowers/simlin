@@ -2382,7 +2382,14 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
         .map(|step| &step["variable"])
         .collect();
     assert_eq!(through, ["Students", "leaving"]);
-    assert!(!partition["dominance"].as_array().unwrap().is_empty());
+    // Until the first of those who came in are through, as many graduate at each step,
+    // and nothing leads.
+    let spans = partition["dominance"].as_array().unwrap();
+    assert_eq!(
+        (&spans[0]["to"], &spans[0]["leaders"]),
+        (&json!(3.75), &json!([]))
+    );
+    let span = &spans[1];
     let idle = &output["inactive"]["loops"];
     assert_eq!(
         (idle.as_array().unwrap().len(), idle[0].get("notScored")),
@@ -2413,9 +2420,8 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
         "{why}"
     );
     // One that did not lead is told of what.
-    let led = &partition["dominance"][0]["leaders"][0]["loop"];
+    let led = &span["leaders"][0]["loop"];
     let other = loops[..2].iter().find(|l| l["id"] != *led).unwrap();
-    let span = &partition["dominance"][0];
     let (holds, why) = cite(json!({
         "cites": "leads", "loop": other["id"], "from": span["from"], "to": span["to"]
     }));

@@ -9,8 +9,9 @@
 //! 3.1): `z`'s own equation is worked out over the values of the step before
 //! with `x` as it is now, and `(what that gives - z before) / |z now - z
 //! before|` takes the sign of `x`'s change. With nothing moved the equation
-//! gives `z before` to the last bit, so a score of exactly zero is no effect,
-//! which is what tells a loop that acts from one that does not.
+//! gives `z before` to the last bit, and a change that is only rounding is none
+//! ([`ROUNDING`]), so a score of exactly zero is no effect, which is what tells a
+//! loop that acts from one that does not.
 
 use super::Ready;
 use super::links::{How, Link, Move};
@@ -63,6 +64,13 @@ const HARD: u64 = 500_000_000;
 /// so the two differ by the rounding of that.
 pub const MOVES: f64 = 1e-12;
 
+/// What part of a value it has to change by, in a step, to be a change: some tens of
+/// the last bits that it has. A total that stays the same comes out a last bit up and
+/// a last bit down as its parts move, and by the definition each of those is a whole
+/// effect of whatever moved, so what leads would be another thing at each step, and
+/// on each machine.
+const ROUNDING: f64 = 1e-14;
+
 /// Makes the run of a history again, as far as that goes, and scores every link
 /// at the rows it saves, or at one row in so many where the scores would be more
 /// than `most` numbers or take too long.
@@ -112,6 +120,18 @@ pub fn scores(
         every,
     };
     Ok((run, scores))
+}
+
+/// How much a value changed over a step: nothing where that is no more than
+/// [`ROUNDING`].
+fn change(before: f64, now: f64) -> f64 {
+    let change = now - before;
+    let is_rounding = change.abs() <= ROUNDING * before.abs().min(now.abs());
+    if now == before || is_rounding {
+        0.0
+    } else {
+        change
+    }
 }
 
 struct Scorer<'a> {
@@ -253,7 +273,7 @@ impl<'a> Machine<'a> {
         match m.how {
             How::Sum => {
                 for (i, l) in numbered {
-                    let change = |p: u32| now[p as usize] - before[p as usize];
+                    let change = |p: u32| change(before[p as usize], now[p as usize]);
                     let (dx, dz) = (change(l.from), change(l.to));
                     if dx != 0.0 && dz != 0.0 {
                         put(i, l.weight * dx.abs() / dz.abs());
@@ -262,7 +282,7 @@ impl<'a> Machine<'a> {
             }
             How::Stock => {
                 for (i, l) in numbered {
-                    let acts = now[l.from as usize] != before[l.from as usize];
+                    let acts = change(before[l.from as usize], now[l.from as usize]) != 0.0;
                     put(i, f64::from(u8::from(acts)));
                 }
             }
@@ -280,12 +300,12 @@ impl<'a> Machine<'a> {
                     // what it began with, and changes from that.
                     let steps = |t| (now[(l.to + t) as usize] / now[1]).round().max(1.0);
                     let after = time.map_or(1.0, steps);
-                    let changed = now[l.to as usize] != before[l.to as usize];
+                    let changed = change(before[l.to as usize], now[l.to as usize]) != 0.0;
                     put(i, f64::from(u8::from(seen.step as f64 > after && changed)));
                 }
             }
             How::Run(e) | How::Terms(e) => {
-                let still = |l: &Link| now[l.to as usize] == before[l.to as usize];
+                let still = |l: &Link| change(before[l.to as usize], now[l.to as usize]) == 0.0;
                 if these.iter().all(still) {
                     return;
                 }
@@ -305,17 +325,17 @@ impl<'a> Machine<'a> {
                 let (before, given) = before.split_at(spare);
                 for (i, l) in numbered {
                     let old = before[l.to as usize];
-                    let dx = now[l.from as usize] - before[l.from as usize];
-                    let dz = now[l.to as usize] - old;
+                    let dx = change(before[l.from as usize], now[l.from as usize]);
+                    let dz = change(old, now[l.to as usize]);
                     let points = &links.points[l.points.0 as usize..l.points.1 as usize];
-                    let change = if terms {
+                    let made = if terms {
                         let change = |&p: &u32| given[p as usize] - self.terms[p as usize];
                         l.weight * points.iter().map(change).sum::<f64>()
                     } else {
                         given[points[0] as usize] - old
                     };
                     if dx != 0.0 && dz != 0.0 {
-                        put(i, change / dz.abs() * dx.signum());
+                        put(i, made / dz.abs() * dx.signum());
                     }
                 }
             }

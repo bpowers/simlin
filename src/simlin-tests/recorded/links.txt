@@ -180,7 +180,7 @@ change_in_insolvency_risk +> insolvency_risk 0.7666667
 change_in_risk_taking_behavior +> risk_taking_behavior 0.9966667
 defaults +> investments_lost_from_mortgage_defaults 0.03997028
 desired_home_sales +> homes_sold 0.9966667
-desired_insolvency_risk +> change_in_insolvency_risk 0.1401864
+desired_insolvency_risk +> change_in_insolvency_risk 0.1395667
 desired_inventory -> inventory_ratio 0.3594353
 desired_inventory_coverage +> desired_inventory 0
 desired_price +> change_in_home_price_index 0.5277949
@@ -220,10 +220,10 @@ inflation_rate -> real_inflation_rate 0.5210689
 initial_hpi -> indexed_hpi 0
 insolvency_adjustment_time ?> change_in_insolvency_risk 0
 insolvency_elasticity_of_mortgage_interest -> interest_earned_from_mortgages 0
-insolvency_risk -> change_in_insolvency_risk 0.6264803
-insolvency_risk +> defaults 0.7666667
-insolvency_risk ?> desired_insolvency_risk 0.4775025
-insolvency_risk +> perceived_risk_of_insolvency 0.7666667
+insolvency_risk -> change_in_insolvency_risk 0.5804333
+insolvency_risk +> defaults 0.72
+insolvency_risk ?> desired_insolvency_risk 0.4275025
+insolvency_risk +> perceived_risk_of_insolvency 0.72
 interest_earned_from_mortgages +> perceived_mortgage_balance 0.6373406
 inventory_effect_on_price +> desired_price 0.311781
 inventory_elasticity_of_price ?> inventory_effect_on_price 0
@@ -344,7 +344,7 @@ asymptomatic_contagious +> asymtomatic_not_tested_contagious 0.9979466
 asymptomatic_contagious +> becming_symptomatic 0.9835729
 asymptomatic_contagious +> testing_assymptomatic not scored
 asymptomatic_contagious +> total_infected 0.1227415
-asymptomatic_contagious +> total_population 0.05293656
+asymptomatic_contagious +> total_population 0.04997395
 asymptomatic_never_tested_positive ?> effective_asymptomatic_test_rate 0
 asymptomatic_testing +> all_testing 0.6126788
 asymptomatic_testing ?> effective_asymptomatic_test_rate 0
@@ -367,7 +367,7 @@ contacts_with_at_risk +> new_infections_by_severity 0.9986311
 contagious_deaths +> death_rate 0.3029948
 contagious_deaths -> symptomatic_contagious 0.008140375
 crude_death_rate_by_group +> fractional_death_rate 0
-cumulative_deaths +> active_by_condition 0.1396304
+cumulative_deaths +> active_by_condition 0.1279033
 days_contagious_but_not_symptomatic -> becming_symptomatic not scored
 days_contagious_but_not_symptomatic -> tested_becoming_symptomatic not scored
 days_infected_but_not_contagious_or_symptomatic -> becoming_contagious not scored
@@ -403,7 +403,7 @@ infected_not_contagious +> asymptomatic_never_tested_positive 0.2358067
 infected_not_contagious +> becoming_contagious 0.9945243
 infected_not_contagious +> testing_not_contagious not scored
 infected_not_contagious +> total_infected 0.08108795
-infected_not_contagious +> total_population 0.0353736
+infected_not_contagious +> total_population 0.03388858
 infectivity +> new_infections_by_severity 0
 losing_contagion -> symptomatic_contagious 0.4408586
 losing_contagion +> symptomatic_not_contagious 0.3979052
@@ -411,11 +411,11 @@ mild_test_fraction +> target_mildly_symptomatic_test_rate 0
 mildly_symptomatic_adjustment +> mildly_symptomatic_contact_rate 0
 mildly_symptomatic_contact_rate +> contacts 0
 mildly_symptomatic_never_tested_positive +> mildly_symptomatic_testing 0.7257053
-mildly_symptomatic_never_tested_positive -> test_rate_different_severity 0.07226685
+mildly_symptomatic_never_tested_positive -> test_rate_different_severity 0.001146477
 mildly_symptomatic_not_tested_contagious +> contacts 0.2942616
 mildly_symptomatic_testing +> all_testing 0.0128683
 mildly_symptomatic_testing -> asymptomatic_testing 0.005530905
-mildly_symptomatic_testing +> test_rate_different_severity 0.07506374
+mildly_symptomatic_testing +> test_rate_different_severity 0.006040381
 most_dismal_time ?> active_most_dismal 0
 most_dismal_time +> sim_duration 0
 most_dismal_time +> time_do_display 0
@@ -431,8 +431,8 @@ presumed_new_infections +> presumed_infected 0.982204
 presumed_positives +> presumed_new_infections 0.982204
 quarantine_effectiveness -> global_contact_rate 0
 recent_testing_positive +> asymptomatic_testing 0.6867438
-recovered +> active_by_condition 0.1368241
-recovered +> total_population 0.3013411
+recovered +> active_by_condition 0.1247547
+recovered +> total_population 0.2519879
 recovering +> recovered 0.4183173
 recovering -> symptomatic_not_contagious 0.4461113
 severity_spread +> new_infections_by_severity 0
@@ -449,9 +449,9 @@ symptomatic_contagious +> symptomatic_not_tested_contagious 0.9815195
 symptomatic_contagious +> testing_symptomatic not scored
 symptomatic_contagious +> too_ill_to_work 0.1839593
 symptomatic_contagious +> total_infected 0.2183801
-symptomatic_contagious +> total_population 0.09695267
+symptomatic_contagious +> total_population 0.09004498
 symptomatic_never_tested_positive +> symptomatic_testing 0.733744
-symptomatic_never_tested_positive -> test_rate_different_severity 0.3289706
+symptomatic_never_tested_positive -> test_rate_different_severity 0.2486441
 symptomatic_not_contagious +> asymptomatic_never_tested_positive 0.1348445
 symptomatic_not_contagious +> mildly_symptomatic_never_tested_positive 0.5100524
 symptomatic_not_contagious +> needing_hospitalization 0.1195426
@@ -461,12 +461,12 @@ symptomatic_not_contagious +> symptomatic_never_tested_positive 0.3509277
 symptomatic_not_contagious +> testing_symptomatic_not_contagious not scored
 symptomatic_not_contagious +> too_ill_to_work 0.09243619
 symptomatic_not_contagious +> total_infected 0.1922104
-symptomatic_not_contagious +> total_population 0.0742937
+symptomatic_not_contagious +> total_population 0.06641648
 symptomatic_not_tested_contagious +> contacts 0.07275611
 symptomatic_testing +> all_testing 0.06233788
 symptomatic_testing -> asymptomatic_testing 0.03394024
 symptomatic_testing -> mildly_symptomatic_testing 0.008038672
-symptomatic_testing +> test_rate_different_severity 0.07811356
+symptomatic_testing +> test_rate_different_severity 0.000158081
 target_mildly_symptomatic_test_rate +> mildly_symptomatic_testing 0
 target_symptomatic_test_rate +> symptomatic_testing 0
 target_symptomatic_test_rate +> target_mildly_symptomatic_test_rate 0
@@ -482,7 +482,7 @@ tested_adjustment +> tested_contact_rate 0
 tested_asymptomatic_contagious +> tested_becoming_symptomatic 0.980835
 tested_asymptomatic_contagious +> tested_contagious 0.08255497
 tested_asymptomatic_contagious +> total_infected 0.01208715
-tested_asymptomatic_contagious +> total_population 0.005360308
+tested_asymptomatic_contagious +> total_population 0.005131303
 tested_becoming_symptomatic -> tested_asymptomatic_contagious 0.5452829
 tested_becoming_symptomatic +> tested_symptomatic_contagious 0.1669303
 tested_contact_rate +> contacts 0
@@ -509,7 +509,7 @@ tested_symptomatic_not_contagious +> tested_non_contagious_deaths not scored
 tested_symptomatic_not_contagious +> tested_recovering 0.9548255
 tested_symptomatic_not_contagious +> too_ill_to_work 0.16195
 tested_symptomatic_not_contagious +> total_infected 0.2421573
-tested_symptomatic_not_contagious +> total_population 0.1054545
+tested_symptomatic_not_contagious +> total_population 0.0812131
 testing_assymptomatic -> asymptomatic_contagious 0.1008315
 testing_assymptomatic +> tested_asymptomatic_contagious 0.4362366
 testing_assymptomatic +> testing_positive 0.2609138
@@ -532,12 +532,12 @@ testing_symptomatic_not_contagious +> tested_symptomatic_not_contagious 0.089683
 testing_symptomatic_not_contagious +> testing_positive 0.3302161
 too_ill_to_work ?> most_dismal_time 0
 too_ill_to_work +> peak_of_too_ill_to_work 0.3052704
-total_infected +> active_by_condition 0.5840178
+total_infected +> active_by_condition 0.6189938
 total_infected +> sim_duration 0.0006844627
 total_population -> contacts_with_at_risk 0.0005349998
-uninfected_at_risk +> active_by_condition 0.1381588
+uninfected_at_risk +> active_by_condition 0.1269792
 uninfected_at_risk +> contacts_with_at_risk 0.04353794
-uninfected_at_risk +> total_population 0.1640165
+uninfected_at_risk +> total_population 0.1612479
 == test/conveyors/discrete_conveyor.xmile
 arriving +> belt 0.3474359
 belt ?> arriving 0
@@ -590,18 +590,18 @@ not_mixing_at_all·disease_duration +> not_mixing_at_all·transit_time 0
 not_mixing_at_all·fraction_susceptible +> not_mixing_at_all·risky_contacts 0.1840838
 not_mixing_at_all·infected +> not_mixing_at_all·contacts 0.9975062
 not_mixing_at_all·infected +> not_mixing_at_all·recovering 0.8603491
-not_mixing_at_all·infected +> not_mixing_at_all·total_pop 0.06196527
+not_mixing_at_all·infected +> not_mixing_at_all·total_pop 0
 not_mixing_at_all·infecting +> not_mixing_at_all·infected 0.5679965
 not_mixing_at_all·infecting -> not_mixing_at_all·susceptible 0.9975062
 not_mixing_at_all·infectivity +> not_mixing_at_all·infecting 0
 not_mixing_at_all·infectivity +> not_mixing_at_all·r0 0
-not_mixing_at_all·recovered +> not_mixing_at_all·total_pop 0.07925163
+not_mixing_at_all·recovered +> not_mixing_at_all·total_pop 0
 not_mixing_at_all·recovering -> not_mixing_at_all·infected 0.4295097
 not_mixing_at_all·recovering +> not_mixing_at_all·recovered 0.8603491
 not_mixing_at_all·risky_contacts +> not_mixing_at_all·infecting 0.9975062
 not_mixing_at_all·susceptible +> not_mixing_at_all·fraction_susceptible 0.9975062
-not_mixing_at_all·susceptible +> not_mixing_at_all·total_pop 0.1006784
-not_mixing_at_all·total_pop -> not_mixing_at_all·fraction_susceptible 6.846559e-14
+not_mixing_at_all·susceptible +> not_mixing_at_all·total_pop 0
+not_mixing_at_all·total_pop -> not_mixing_at_all·fraction_susceptible 0
 not_mixing_at_all·transit_time -> not_mixing_at_all·recovering not scored
 not_mixing·adjustment_start_time +> not_mixing·contacts 0
 not_mixing·contact_adjustment +> not_mixing·contacts 0
@@ -613,18 +613,18 @@ not_mixing·disease_duration +> not_mixing·transit_time 0
 not_mixing·fraction_susceptible +> not_mixing·risky_contacts 0.2177106
 not_mixing·infected +> not_mixing·contacts 0.9975062
 not_mixing·infected +> not_mixing·recovering 0.9975062
-not_mixing·infected +> not_mixing·total_pop 0.0611513
+not_mixing·infected +> not_mixing·total_pop 0
 not_mixing·infecting +> not_mixing·infected 0.604536
 not_mixing·infecting -> not_mixing·susceptible 0.9975062
 not_mixing·infectivity +> not_mixing·infecting 0
 not_mixing·infectivity +> not_mixing·r0 0
-not_mixing·recovered +> not_mixing·total_pop 0.1124453
+not_mixing·recovered +> not_mixing·total_pop 0
 not_mixing·recovering -> not_mixing·infected 0.3929702
 not_mixing·recovering +> not_mixing·recovered 0.9975062
 not_mixing·risky_contacts +> not_mixing·infecting 0.9975062
 not_mixing·susceptible +> not_mixing·fraction_susceptible 0.9975062
-not_mixing·susceptible +> not_mixing·total_pop 0.1256552
-not_mixing·total_pop -> not_mixing·fraction_susceptible 5.163155e-14
+not_mixing·susceptible +> not_mixing·total_pop 0
+not_mixing·total_pop -> not_mixing·fraction_susceptible 0
 not_mixing·transit_time -> not_mixing·recovering not scored
 perfect_mixing·adjustment_srat_time +> perfect_mixing·contacts 0
 perfect_mixing·contact_adjustment +> perfect_mixing·contacts 0
@@ -636,18 +636,18 @@ perfect_mixing·disease_duration -> perfect_mixing·recovering 0
 perfect_mixing·fraction_susceptible +> perfect_mixing·risky_contacts 0.3411369
 perfect_mixing·infected +> perfect_mixing·contacts 0.9975062
 perfect_mixing·infected +> perfect_mixing·recovering 0.9975062
-perfect_mixing·infected +> perfect_mixing·total_pop 0.04413728
+perfect_mixing·infected +> perfect_mixing·total_pop 0
 perfect_mixing·infecting +> perfect_mixing·infected 0.5957369
 perfect_mixing·infecting -> perfect_mixing·susceptible 0.9975062
 perfect_mixing·infectivity +> perfect_mixing·infecting 0
 perfect_mixing·infectivity +> perfect_mixing·r0 0
-perfect_mixing·recovered +> perfect_mixing·total_pop 0.08297888
+perfect_mixing·recovered +> perfect_mixing·total_pop 0
 perfect_mixing·recovering -> perfect_mixing·infected 0.4017694
 perfect_mixing·recovering +> perfect_mixing·recovered 0.9975062
 perfect_mixing·risky_contacts +> perfect_mixing·infecting 0.9975062
 perfect_mixing·susceptible +> perfect_mixing·fraction_susceptible 0.9975062
-perfect_mixing·susceptible +> perfect_mixing·total_pop 0.1097916
-perfect_mixing·total_pop -> perfect_mixing·fraction_susceptible 4.303455e-14
+perfect_mixing·susceptible +> perfect_mixing·total_pop 0
+perfect_mixing·total_pop -> perfect_mixing·fraction_susceptible 0
 == test/cross_agg_ltm/cross_agg.stmx
 growth +> pop 0.952381
 pop +> growth 0.952381
@@ -717,7 +717,7 @@ agriculture_land -> agriculture_land_gap 0.9982175
 agriculture_land +> agriculture_to_waste 0.9982175
 agriculture_land -> fertilizer_per_ha 0.5402236
 agriculture_land +> relative_agriculture_land 0.9982175
-agriculture_land +> total_land_area 0.06472309
+agriculture_land +> total_land_area 0
 agriculture_land_gap +> desired_change_in_agriculture_land 0.8896772
 agriculture_to_waste -> agriculture_land 0.102094
 agriculture_to_waste +> expected_change_in_agriculture_to_waste 0.9964349
@@ -725,7 +725,7 @@ agriculture_to_waste +> waste_land 0.2058434
 average_adult_literacy_rate +> relative_literacy_rate 0
 average_capital_lifetime -> depreciation 0
 average_life_expectancy +> relative_life_expectancy 0
-average_life_of_agriculture_land -> agriculture_to_waste 9.672996e-11
+average_life_of_agriculture_land -> agriculture_to_waste 9.67136e-11
 average_settlement_land_per_person +> desired_settlement_land 0
 average_training_expenditure +> farmer_training_capacity 0.6114082
 base_average_life_of_agricultural_land +> average_life_of_agriculture_land 0
@@ -744,7 +744,7 @@ effect_of_life_expectancy_on_tfp +> tfp_0 0
 effect_of_literacy_rate_on_tfp +> tfp_0 0
 effect_of_oil_price_on_tfp +> tfp_0 0
 effect_of_road_density_on_tfp +> tfp_0 0
-effective_fertilizer +> average_life_of_agriculture_land 0.600713
+effective_fertilizer +> average_life_of_agriculture_land 0.5026738
 effective_fertilizer +> relative_productivity 2.954659e-5
 elasticity_of_fertilizer_cost_to_oil_price +> fertilizer_cost 0
 elasticity_of_gdp_to_capital ?> relative_gdp 0
@@ -765,7 +765,7 @@ fertilizer_expenditure +> quantity_of_fertilizer 0.6131907
 fertilizer_per_ha +> effective_fertilizer 0.4791614
 forest +> forest_to_agriculture 0
 forest +> forest_to_settlement 0
-forest +> total_land_area 0.2433591
+forest +> total_land_area 0
 forest_regeneration_time -> waste_to_forest 0
 forest_to_agriculture +> agriculture_land 0.8961234
 forest_to_agriculture -> forest 0.4316391
@@ -816,7 +816,7 @@ relative_road_density +> effect_of_road_density_on_tfp 0
 relative_trained_farmers +> effective_fertilizer 0.1286817
 relative_trained_farmers +> relative_productivity 0.6078136
 settlement_land -> settlement_land_gap 0.9982175
-settlement_land +> total_land_area 0.002154322
+settlement_land +> total_land_area 0
 settlement_land_gap +> desired_change_in_settlement_land 0.9982175
 tfp -> desired_agriculture_land 0
 tfp_0 +> relative_gdp 7.462028e-8
@@ -854,7 +854,7 @@ training_enrollment +> farmers_in_training 0.306746
 training_expenditure +> real_training_expenditure 0.6131907
 training_expenditure_implementation_time -> average_training_expenditure 0
 vacent_places_in_training +> training_enrollment 0.6114082
-waste_land +> total_land_area 0.1799596
+waste_land +> total_land_area 0
 waste_land +> waste_to_forest 0.9982175
 waste_land +> waste_to_settlement 0
 waste_to_forest +> forest 0.5665784
@@ -1073,7 +1073,7 @@ consumption ?> consumption_equiv_loss 0
 consumption -> consumption_growth_rate 0.9855072
 consumption +> consumption_per_cap 0.8733571
 consumption_per_cap +> equiv_consumption_index 0.9855072
-consumption_per_cap -> marginal_equiv_consumption 0.2606533
+consumption_per_cap -> marginal_equiv_consumption 0
 cost_of_capital -> perc_relative_return_to_capital 0.4699493
 cost_trend +> indicated_depletion_rent 0.1051936
 cumulative_energy_investment +> induced_energy_technology 0.9855072
@@ -1184,7 +1184,7 @@ energy_invest_req +> total_energy_cost 0.5083474
 energy_invest_req +> total_invest_req 0.02776928
 energy_learning_coeff +> induced_energy_technology 0
 energy_order_adj_coeff ?> indicated_energy_order_rate 0
-energy_order_rate -> availability 0.4356431
+energy_order_rate -> availability 0.009268662
 energy_order_rate ?> lr_expected_order_growth_rate 0.9492754
 energy_order_rate +> primary_energy_order_rate 0.9855072
 energy_order_rate +> production_pressure 0.4916666
@@ -1195,7 +1195,7 @@ energy_price_trend +> lr_expected_energy_price 0.150259
 energy_producer_price ?> indicated_producer_price 9.106565e-14
 energy_producer_price +> primary_energy_price 0.9855072
 energy_producer_price -> producer_price_chg_rt 0.4880642
-energy_production +> availability 0.4339221
+energy_production +> availability 0.005224091
 energy_production ?> capital_cost 0
 energy_production +> cumulative_production_net_flow 0.9855072
 energy_production +> energy_carbon_emissions 0.9855072
@@ -1235,7 +1235,7 @@ energy_trend_time ?> chg_hist_energy_price 0
 energy_trend_time ?> energy_price_trend 0
 environmental_services_per_cap ?> equiv_consumption_index 0
 equil_co2_in_mixed_layer +> flux_atm_to_ocean 0.5138195
-equiv_consumption_index +> marginal_equiv_consumption 0.2610858
+equiv_consumption_index +> marginal_equiv_consumption 0
 equiv_consumption_index -> marginal_util_equiv_cons 0.9855072
 equiv_consumption_index +> utility 0.9855072
 exog_energy_price_switch -> depletion_rent_correction 0.004961746
@@ -1379,7 +1379,7 @@ marginal_aggr_energy_per_energy +> lr_marginal_prod_of_energy 0.3808013
 marginal_aggr_energy_per_energy +> sr_energy_value_share 0.2260334
 marginal_atmos_retention +> co2_net_emiss 0
 marginal_eff_energy_capital_ratio +> sr_marginal_cost 0.7197533
-marginal_equiv_consumption +> marginal_utility 2.158251e-14
+marginal_equiv_consumption +> marginal_utility 0
 marginal_resource_eff_energy_capital_ratio +> marginal_resource_eff_on_cost 0.9381108
 marginal_resource_eff_on_cost +> chg_depletion_rent 0.3441425
 marginal_resource_eff_on_cost ?> cost_trend 0.9855072
@@ -1833,8 +1833,8 @@ industrial_output +> industrial_capital_investment 0.9304118
 industrial_output +> industrial_output_per_capita 0.7466162
 industrial_output -> land_yield_multipler_from_air_pollution_1 0
 industrial_output -> land_yield_multiplier_from_air_pollution_2 0
-industrial_output -> persistent_pollution_intensity_industry 0.3531975
-industrial_output -> resource_use_intensity 0.254413
+industrial_output -> persistent_pollution_intensity_industry 0.1321273
+industrial_output -> resource_use_intensity 0.1321273
 industrial_output +> service_capital_investment 0.8029029
 industrial_output +> total_agricultural_investment 0.8818293
 industrial_output_per_capita +> average_industrial_output_per_capita 0.9950125
@@ -1958,7 +1958,7 @@ persistent_pollution_generation_factor +> persistent_pollution_intensity_industr
 persistent_pollution_generation_factor_1 +> persistent_pollution_generation_factor 0
 persistent_pollution_generation_factor_2 +> persistent_pollution_generation_factor 0
 persistent_pollution_generation_industry +> persistent_pollution_generation_rate 0.4711198
-persistent_pollution_generation_industry +> persistent_pollution_intensity_industry 0.407401
+persistent_pollution_generation_industry +> persistent_pollution_intensity_industry 0.1870747
 persistent_pollution_generation_rate +> absorption_land_(gha) 0.9975062
 persistent_pollution_generation_rate +> persistent_pollution_appearance_rate 0.9900249
 persistent_pollution_in_1970 -> persistent_pollution_index 0
@@ -2031,7 +2031,7 @@ resource_technology_change_rate +> resource_conservation_technology 0
 resource_technology_change_rate_multiplier +> resource_technology_change_rate 0
 resource_usage_rate -> nonrenewable_resources 0.9975062
 resource_usage_rate ?> resource_technology_change_rate_multiplier 0
-resource_usage_rate +> resource_use_intensity 0.309178
+resource_usage_rate +> resource_use_intensity 0.1870747
 resource_use_fact_2 +> resource_use_factor 0
 resource_use_factor -> industrial_capital_output_ratio_multiplier_from_resource_conservation_technology 0
 resource_use_factor +> resource_usage_rate 0
@@ -2311,24 +2311,24 @@ increasing +> prev_test_3 0.2494802
 == test/sdeverywhere/models/active_initial/active_initial.mdl
 capacity -> capacity_adjustment_rate 0.8910891
 capacity -> capacity_utilization 0.8910891
-capacity +> target_capacity 0.2478118
+capacity +> target_capacity 0
 capacity_adjustment_rate +> capacity 0.9009901
 capacity_adjustment_time ?> capacity_adjustment_rate 0
 capacity_utilization +> utilization_adjustment 0.9009901
 production +> capacity_utilization 0.00990099
 target_capacity +> capacity_adjustment_rate 0.00990099
-utilization_adjustment +> target_capacity 0.2571387
+utilization_adjustment +> target_capacity 0.00990099
 utilization_sensitivity +> utilization_adjustment 0
 == test/sdeverywhere/models/active_initial/active_initial.xmile
 capacity -> capacity_adjustment_rate 0.8910891
 capacity -> capacity_utilization 0.8910891
-capacity +> target_capacity 0.2478118
+capacity +> target_capacity 0
 capacity_adjustment_rate +> capacity 0.9009901
 capacity_adjustment_time ?> capacity_adjustment_rate 0
 capacity_utilization +> utilization_adjustment 0.9009901
 production +> capacity_utilization 0.00990099
 target_capacity +> capacity_adjustment_rate 0.00990099
-utilization_adjustment +> target_capacity 0.2571387
+utilization_adjustment +> target_capacity 0.00990099
 utilization_sensitivity +> utilization_adjustment 0
 == test/sdeverywhere/models/allocate/allocate.mdl
 demand ?> shipments 0
@@ -3227,9 +3227,9 @@ rookies +> maturation 0.9997917
 rookies +> rookie-hours_worked_per_week 0.9997917
 target_backlog ?> pressure_to_hire 0
 task_arrival +> task_backlog 0
-task_backlog +> pressure_to_hire 0.7540096
-task_backlog +> task_completion 0.4277476
-task_completion -> task_backlog 0.7573422
+task_backlog +> pressure_to_hire 0.7044366
+task_backlog +> task_completion 0.3773414
+task_completion -> task_backlog 0.7069361
 == test/test-models/samples/arrays/a2a/a2a.stmx
 price +> sales 0
 revenue +> sales 0
@@ -3403,13 +3403,13 @@ demand_zeros ?> allocation_zeros 0
 priorities_mixed ?> allocation_mixed 0
 priority1 ?> allocation1 0
 priority1_far ?> allocation1_far 0
-priority1_sep ?> allocation1_sep 0.5260073
+priority1_sep ?> allocation1_sep 0.02600733
 priority2 ?> allocation2 0
 priority2_far ?> allocation2_far 0
-priority2_sep ?> allocation2_sep 0.5599401
+priority2_sep ?> allocation2_sep 0.02147852
 priority3 ?> allocation3 0
 priority3_far ?> allocation3_far 0
-priority3_sep ?> allocation3_sep 0.2361083
+priority3_sep ?> allocation3_sep 0.2501499
 priority4 ?> allocation4 0
 priority4_far ?> allocation4_far 0
 priority4_sep ?> allocation4_sep 0.3205128
@@ -3454,33 +3454,33 @@ cons3 +> expo 0
 cons3 ?> product 0
 cons4 +> expo 0
 time2 ?> add_substract 0.04395604
-time2 ?> combined 0.2247531
-time2 ?> product 0.0198933
+time2 ?> combined 0.2136996
+time2 ?> product 0
 time3 ?> add_substract 0.06593407
-time3 ?> combined 0.09077812
-time3 ?> product 0.02162074
+time3 ?> combined 0.09871535
+time3 ?> product 0
 == test/test-models/tests/arithmetics_exp/test_arithmetics_exp.mdl
 cons ?> add_substract 0
 cons ?> combined 0
 cons ?> expo 0
 cons ?> product 0
 time2 ?> add_substract 0.04395604
-time2 ?> combined 0.1605499
-time2 ?> product 0.04784403
+time2 ?> combined 0.1351193
+time2 ?> product 0
 time3 ?> add_substract 0.06593407
-time3 ?> combined 0.05545988
-time3 ?> product 0.05035031
+time3 ?> combined 0.09816392
+time3 ?> product 0
 == test/test-models/tests/arithmetics_exp/test_arithmetics_exp.xmile
 cons ?> add_substract 0
 cons ?> combined 0
 cons ?> expo 0
 cons ?> product 0
 time2 ?> add_substract 0.04395604
-time2 ?> combined 0.1605499
-time2 ?> product 0.04784403
+time2 ?> combined 0.1351193
+time2 ?> product 0
 time3 ?> add_substract 0.06593407
-time3 ?> combined 0.05545988
-time3 ?> product 0.05035031
+time3 ?> combined 0.09816392
+time3 ?> product 0
 == test/test-models/tests/case_sensitive_extension/teacup-upper.MDL
 characteristic_time -> heat_loss_to_room 0
 heat_loss_to_room -> teacup_temperature 0.9958506
@@ -3524,9 +3524,9 @@ time_squared +> df37 0.9019608
 time_squared +> dst 0.9411765
 time_squared +> dt2 0.9607843
 == test/test-models/tests/delay_numeric_error/test_delay_numeric_error.mdl
-inflow_delayn +> outflow_delayn 0.001248439
+inflow_delayn +> outflow_delayn 0
 inflow_delayn +> stock_delayn 0.001239472
-outflow_delayn -> stock_delayn 0.8202337
+outflow_delayn -> stock_delayn 0.7453273
 == test/test-models/tests/delay_parentheses/test_delay_parentheses.mdl
 gen1 +> delay_them 0
 gen2 +> delay_them 0.01960784
@@ -4211,7 +4211,7 @@ stock_a +> subrange_vals 0.990099
 == test/test-models/tests/subscript_switching/subscript_switching.mdl
 categories +> switching_in 0.990099
 categories +> switching_out 0.990099
-categories +> total 0.4455446
+categories +> total 0
 categories_net_flow +> categories 0.990099
 gain +> switching_in 0
 gain +> switching_out 0
@@ -4222,7 +4222,7 @@ transition_matrix +> switching_out 0
 == test/test-models/tests/subscript_switching/subscript_switching.xmile
 categories +> switching_in 0.990099
 categories +> switching_out 0.990099
-categories +> total 0.4455446
+categories +> total 0
 gain +> switching_in 0
 gain +> switching_out 0
 switching_in +> categories 0.317432
@@ -4279,7 +4279,7 @@ outflow_delay1 -> stock_delay1 0.8988764
 outflow_delay1i -> stock_delay1i 0.9975042
 outflow_delay3 -> stock_delay3 0.8963795
 outflow_delay3i -> stock_delay3i 0.9950081
-outflow_delayn -> stock_delayn 0.820236
+outflow_delayn -> stock_delayn 0.7453297
 == test/test-models/tests/subscripted_flows/test_subscripted_flows.mdl
 inflow_a +> stock_a 0
 rate_a +> inflow_a 0
@@ -4378,7 +4378,7 @@ var ?> var_integer3 0.5478548
 var ?> var_modulo 0.7170462
 var ?> var_modulo3 0.69967
 var +> var_quantum1 0.990099
-var ?> var_quantum2 0.2871287
+var ?> var_quantum2 0.2673267
 var +> var_quantum3 0.4752475
 var +> var_quantum4 0.990099
 var2 ?> var_integer2 0
@@ -4951,7 +4951,7 @@ co2_ff_emissions +> co2_ff_emissions_in_c 0.9960159
 co2_ff_emissions +> co2_ff_emissions_vs_rs 0
 co2_ff_emissions +> emissions_per_capita 0.6924688
 co2_ff_emissions +> emissions_per_gdp 0.4510995
-co2_ff_emissions +> emissions_with_stopped_growth 0.9920319
+co2_ff_emissions +> emissions_with_stopped_growth 0.9003984
 co2_ff_emissions +> fraction_of_global_total_co2_from_co2_ff 0.5652499
 co2_ff_emissions -> gdp_per_emissions 0.4485295
 co2_ff_emissions +> global_co2_ff_emissions 0.9960159
@@ -5161,7 +5161,7 @@ gdp +> gdp_per_emissions 0.5474865
 gdp +> global_gdp 0.9960159
 gdp ?> intensity_ref_constrained_emissions 0
 gdp ?> intensity_rs_constrained_emissions 0
-gdp +> max_rs_emissions 0.3949185
+gdp +> max_rs_emissions 0.393137
 gdp -> previous_emissions_intensity_vs_refyr 0.2395452
 gdp -> previous_intensity_vs_rs 0
 gdp +> semi_agg_gdp 0.9960159
@@ -5319,8 +5319,8 @@ im_3_emissions +> im_3_emissions_vs_rs 0.08845613
 im_3_emissions_vs_rs +> im_3_ff_co2 0.3386454
 im_3_ff_co2 ?> co2_ff_emissions 0
 im_5_ff_co2 ?> co2_ff_emissions 0
-im_5_global_ff_co2 +> im_5_ff_co2 0.5638678
-im_6_aggregated_ff_co2 +> im_6_ff_co2 0.6846447
+im_5_global_ff_co2 +> im_5_ff_co2 0.5644945
+im_6_aggregated_ff_co2 +> im_6_ff_co2 0.6850899
 im_6_ff_co2 ?> co2_ff_emissions 0
 im_7_emissions +> im_7_emissions_vs_rs 0
 im_7_emissions_from_blocs +> im_7_emissions 0.9960159
@@ -5558,7 +5558,7 @@ population +> aggregated_population 0.9960159
 population -> emissions_per_capita 0.3035472
 population -> gdp_per_capita 0.2530756
 population +> global_population 0.9960159
-population +> max_rs_emissions 0.1040647
+population +> max_rs_emissions 0.1020942
 population ?> per_capita_ref_constrained_emissions 0
 population ?> per_capita_rs_constrained_emissions 0
 population ?> population_growth_rate 0.9516221
@@ -5620,9 +5620,9 @@ projected_forestry_emissions +> forestry_emissions_by_target 0
 projected_global_population_in_target_year ?> target_global_emissions_per_capita 0
 projected_population_in_target_year +> projected_global_population_in_target_year 0
 projected_population_in_target_year +> target_emissions_based_on_per_capita 0
-proportion_of_agg_to_cop +> im_6_ff_co2 0.3113712
+proportion_of_agg_to_cop +> im_6_ff_co2 0.3109261
 proportion_of_cop_to_global_hfc134a_eq ?> hfc_emissions 0
-proportion_of_global_to_cop +> im_5_ff_co2 0.4321482
+proportion_of_global_to_cop +> im_5_ff_co2 0.4315214
 proportion_of_global_to_cop_ch4 ?> ch4_anthro_emissions 0
 proportion_of_global_to_cop_n2o ?> n2o_anthro_emissions 0
 proportion_of_global_to_cop_pfc ?> pfc_anthro_emissions 0
@@ -5684,7 +5684,7 @@ rs_emissions -> im_3_emissions_vs_rs 0.2501893
 rs_emissions +> im_7_emissions_from_blocs 0.9960159
 rs_emissions +> im_7_emissions_from_global 0.9960159
 rs_emissions -> im_7_emissions_vs_rs 0
-rs_emissions +> max_rs_emissions 0.4315376
+rs_emissions +> max_rs_emissions 0.4367509
 rs_emissions +> previous_emissions_vs_refyr 0.01328021
 rs_emissions -> previous_emissions_vs_rs 0
 rs_emissions +> reference_emissions 0.6175299
@@ -5703,7 +5703,7 @@ rs_forestry +> global_rs_co2eq_total 0.193704
 rs_forestry +> projected_forestry_emissions 0.6175299
 rs_forestry +> rs_co2eq_emissions 0.1923519
 rs_gdp +> gdp 0.9960159
-rs_gdp -> max_rs_emissions 0.04599444
+rs_gdp -> max_rs_emissions 0.04536085
 rs_gdp -> rs_intensity 0.5449164
 rs_gdp_in_target_year +> rs_global_gdp_in_target_year 0
 rs_gdp_in_target_year +> target_emissions_based_on_per_gdp 0
@@ -5716,15 +5716,15 @@ rs_global_hfc_134a_equivalent_emissions +> rs_global_total_hfc_134a_equivalent_e
 rs_global_n2o ?> n2o_anthro_emissions 0
 rs_global_n2o -> proportion_of_global_to_cop_n2o 0.8366534
 rs_global_pfc ?> pfc_anthro_emissions 0
-rs_global_pfc -> proportion_of_global_to_cop_pfc 0.6772908
+rs_global_pfc -> proportion_of_global_to_cop_pfc 0.6733068
 rs_global_sf6 -> proportion_of_global_to_cop_sf6 0.5776892
 rs_global_sf6 ?> sf6_emissions 0
 rs_global_total_hfc_134a_equivalent_emissions ?> hfc_emissions 0
-rs_global_total_hfc_134a_equivalent_emissions -> proportion_of_cop_to_global_hfc134a_eq 0.190863
+rs_global_total_hfc_134a_equivalent_emissions -> proportion_of_cop_to_global_hfc134a_eq 0.1891555
 rs_hfc +> hfc_emissions 0.5219124
 rs_hfc +> rs_co2eq_nonforest_emissions 0.5219124
 rs_hfc +> rs_hfc_134a_equivalent_emissions_by_cop 0.5219124
-rs_hfc_134a_equivalent_emissions_by_cop +> proportion_of_cop_to_global_hfc134a_eq 0.3310494
+rs_hfc_134a_equivalent_emissions_by_cop +> proportion_of_cop_to_global_hfc134a_eq 0.3287728
 rs_hfc_134a_equivalent_emissions_by_cop +> rs_global_hfc_134a_equivalent_emissions 0.5219124
 rs_intensity ?> intensity_rs_constrained_emissions 0
 rs_intensity +> previous_emissions_intensity_vs_refyr 0.01328021
@@ -5734,7 +5734,7 @@ rs_per_capita ?> per_capita_rs_constrained_emissions 0
 rs_per_capita +> previous_emissions_per_capita_vs_refyr 0.01328021
 rs_per_capita -> previous_emissions_per_capita_vs_rs 0
 rs_per_capita +> reference_per_capita 0.6175299
-rs_population -> max_rs_emissions 0.01950078
+rs_population -> max_rs_emissions 0.018673
 rs_population +> population 0.9960159
 rs_population -> rs_per_capita 0.3035472
 rs_target ?> rs_trajectory 0
@@ -5823,8 +5823,8 @@ start_year ?> target_realization_for_pop_and_gdp 0
 start_year_relative_emissions +> relative_emissions_to_equity_target 0.03984064
 strength_of_temp_effect_on_c_flux_to_land ?> effect_of_warming_on_c_flux_to_biomass 0
 target_emissions +> annual_rate_of_emissions_to_target 0
-target_emissions +> previous_emissions_for_rate 0.6533865
-target_emissions +> target_emissions_for_rate 0.6533865
+target_emissions +> previous_emissions_for_rate 0.561753
+target_emissions +> target_emissions_for_rate 0.561753
 target_emissions +> target_emissions_vs_rs 0
 target_emissions +> ultimate_target_value_from_rate 0.03984064
 target_emissions_based_on_per_capita +> pct_change_for_equal_per_capita 0.2943983

@@ -1081,13 +1081,12 @@ fn a_run_that_overflows_is_not_at_rest() {
 /// movement.
 #[test]
 fn a_run_that_moves_by_rounding_is_at_rest() {
-    let history = history(
-        "run 0 to 20 by 1\nstock s = 7.7 + in - out\nin = 0.1 * s\nout = 0.7 * s - 0.6 * s",
-    );
-    let links = links(&history).unwrap().links;
-    let moves = |l: &&Link| l.to == "in" && l.score.iter().any(|s| *s != 0.0);
-    assert!(links.iter().any(|l| moves(&l)), "it does not even move");
-    assert!(loops_of(&history).structure);
+    let mut run =
+        ready("run 0 to 20 by 1\nstock s = 7.7 + in - out\nin = 0.1 * s\nout = 0.7 * s - 0.6 * s");
+    run.to_end().unwrap();
+    let moves = series(&run, "s").windows(2).any(|w| w[0] != w[1]);
+    assert!(moves, "it does not even move");
+    assert!(loops_of(&run.history()).structure);
     assert!(!loops("run 0 to 20 by 1\nstock s = 7.7 + in\nin = 1e-9 * s").structure);
     // It is by the size of what flows, where that is more than what there is: a
     // billionth is much of 1, and nothing where millions come and go.
@@ -1398,6 +1397,35 @@ fn ways_that_cancel_but_for_rounding_are_no_effect() {
     );
     assert_eq!(of("y").sign, Sign::Mixed);
     near(&of("z").share[1..], &[1.0; 6]);
+}
+
+/// What stays the same but for rounding does not change, whatever moves the parts of
+/// it: a total of stocks that flow into each other, and Vensim's own example of
+/// `ACTIVE INITIAL` (test/sdeverywhere/models/active_initial), where what is wanted is
+/// what is made however much there is of it.
+#[test]
+fn a_total_that_moves_by_rounding_is_no_effect() {
+    let text = "run 0 to 40 by 1\nstock a = 1 - f\nstock b = 0.1 + f\nf = 0.07 * a\n\
+        total = a + b\nout = total * 3";
+    let moves = |text: &str, name: &str, from: usize| {
+        let mut run = ready(text);
+        run.to_end().unwrap();
+        series(&run, name)[from..].windows(2).any(|w| w[0] != w[1])
+    };
+    assert!(moves(text, "total", 0), "it is no longer an example");
+    for (from, to) in [("a", "total"), ("b", "total"), ("total", "out")] {
+        assert_eq!(link(text, from, to).score, vec![0.0; 41], "{from} -> {to}");
+    }
+    assert!(link(text, "f", "a").score[2..].iter().all(|s| *s != 0.0));
+
+    let text = "run 0 to 100 by 1\nstock capacity = target + rate\n\
+        rate = (target - capacity) / 10\ntarget = capacity * use ^ 1\ninit target = 100\n\
+        use = made / capacity\nmade = IF TIME >= 10 THEN 200 ELSE 100";
+    assert!(moves(text, "target", 11), "it is no longer an example");
+    let told = loops(text);
+    let direct = |l: &&Loop| l.chain.len() == 2;
+    let share = &told.loops.iter().find(direct).unwrap().share;
+    near(&share[12..], &[-1.0; 89]);
 }
 
 /// An equation too long to be worked out in one go is taken apart into variables

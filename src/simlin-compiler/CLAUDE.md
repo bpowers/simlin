@@ -129,6 +129,8 @@ What holds there:
 
 - **A score of exactly zero is no effect.**
   With nothing moved an equation worked out again gives the run's own value to the last bit, whatever the run's program shares, so what does not act is not taken for something that does.
+  A change by some tens of a value's last bits is its rounding, and none (`ROUNDING` in `score.rs`): it is another on another machine, and each such change would be a whole effect of whatever moved.
+  Nor does rounding pick which of two ways that are as strong is followed (`STRONGER` in `strong.rs`).
 - **A sign is stated without a run only where the equation settles it** (`settled.rs`): the target can only go one way as the source goes up, with a constant for its value and whatever else changes for anything that its own equation can give.
   Never try the equation at a point: that is a sign at the point, and a run can show the other.
   Of a run, what it did not move is settled in the same way by the values that it had.
