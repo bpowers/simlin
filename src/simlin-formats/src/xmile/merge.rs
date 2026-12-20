@@ -255,10 +255,9 @@ impl Merge<'_> {
         }
     }
 
-    /// Where an element is put along one axis, as the file says it. "The x and y
-    /// attributes refer to the top left corner" of an object that is given a
-    /// width and a height (XMILE 1.0 section 5.1.2), and the writer gives a
-    /// stock's centre and no size, so a stock the file gives a size keeps it.
+    /// Where an element is put along one axis, as the file says it: a box that the
+    /// file gives a size by its corner (`view_element`'s `middle`). The writer gives
+    /// the middle and no size, and the box keeps the size it has.
     fn corner(&self, to: usize, axis: &str, was: &str, now: &str) -> String {
         let number = |text: &str| text.trim().parse::<f64>().ok();
         let of_file = |name| number(&self.file.value(to, name)?);

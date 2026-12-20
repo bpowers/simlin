@@ -252,6 +252,16 @@ pub mod view_element {
         }
     }
 
+    /// Where the middle of a box is along one axis, which is how a project places
+    /// it. A file places a box that it gives a `width` and a `height` by its top left
+    /// corner, and any other by its middle (XMILE 1.0 section 5.1.2). A box may have
+    /// a `<shape>` as well, by which the specification places it by its middle;
+    /// Stella draws such a one by its corner (`Converter 2` in
+    /// `test/test-models/samples/display/1style.stmx`, and its picture beside it).
+    fn middle(at: f64, size: Option<f64>) -> f64 {
+        at + size.unwrap_or(0.0) / 2.0
+    }
+
     #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
     pub struct Aux {
         #[serde(rename = "@name")]
@@ -295,8 +305,8 @@ pub mod view_element {
             datamodel::view_element::Aux {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -377,19 +387,11 @@ pub mod view_element {
 
     impl From<Stock> for datamodel::view_element::Stock {
         fn from(v: Stock) -> Self {
-            let x = match v.width {
-                Some(w) => v.x + w / 2.0,
-                None => v.x,
-            };
-            let y = match v.height {
-                Some(h) => v.y + h / 2.0,
-                None => v.y,
-            };
             datamodel::view_element::Stock {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x,
-                y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 // isee's default label side is top
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Top),
@@ -538,8 +540,8 @@ pub mod view_element {
             datamodel::view_element::Flow {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -756,7 +758,7 @@ pub mod view_element {
     /// Makes each arrow that leaves its first end toward its second a straight one.
     /// XMILE gives an arrow the angle that it leaves at, and no word for one that is
     /// straight; what the angle is measured against is where both ends are drawn,
-    /// once a stock's corner is its middle and a pipe is where it belongs.
+    /// once a box is where its middle is and a pipe is where it belongs.
     pub(in crate::xmile) fn straighten(elements: &mut [datamodel::ViewElement]) {
         let mut positions: HashMap<i32, (f64, f64)> = HashMap::new();
         for element in elements.iter() {
@@ -1208,6 +1210,10 @@ pub mod view_element {
         pub x: f64,
         #[serde(rename = "@y")]
         pub y: f64,
+        #[serde(rename = "@width")]
+        pub width: Option<f64>,
+        #[serde(rename = "@height")]
+        pub height: Option<f64>,
         #[serde(rename = "@label_side")]
         pub label_side: Option<LabelSide>,
     }
@@ -1235,8 +1241,8 @@ pub mod view_element {
             datamodel::view_element::Module {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -1251,6 +1257,8 @@ pub mod view_element {
                 uid: Some(v.uid),
                 x: v.x,
                 y: v.y,
+                width: None,
+                height: None,
                 label_side: Some(LabelSide::from(v.label_side)),
             }
         }
@@ -1283,6 +1291,10 @@ pub mod view_element {
         pub x: f64,
         #[serde(rename = "@y")]
         pub y: f64,
+        #[serde(rename = "@width")]
+        pub width: Option<f64>,
+        #[serde(rename = "@height")]
+        pub height: Option<f64>,
         #[serde(rename = "@label_side")]
         pub label_side: Option<LabelSide>,
     }
@@ -1314,8 +1326,8 @@ pub mod view_element {
             datamodel::view_element::Alias {
                 uid: v.uid.unwrap_or(-1),
                 alias_of_uid: v.of_uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -1336,6 +1348,8 @@ pub mod view_element {
                 of_uid: Some(v.alias_of_uid),
                 x: v.x,
                 y: v.y,
+                width: None,
+                height: None,
                 label_side: Some(LabelSide::from(v.label_side)),
             }
         }
@@ -1909,7 +1923,7 @@ impl View {
     ///
     /// This is the view's topology only. Geometry is fixed after conversion
     /// to the datamodel (`diagram::flow_geometry::normalize_flow_geometry`):
-    /// a stock written with `width`/`height` carries its top-left corner here
+    /// a box written with `width`/`height` carries its top-left corner here
     /// and only becomes a center in that conversion, so no face can be judged
     /// on these objects.
     pub(crate) fn normalize(&mut self, model: &Model) {

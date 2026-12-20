@@ -1062,6 +1062,59 @@ fn a_moved_box_keeps_the_size_the_file_gives_it() {
     let is_of_it = |line: &&str| line.starts_with("<stock ") || line.starts_with("<pt ");
     assert!(new.iter().all(is_of_it), "{new:#?}");
 
+    // So does one of any other kind. What moves with it is the angle of a straight
+    // arrow.
+    let modules = std::fs::read_to_string("../../test/modules2/modules2.xmile").unwrap();
+    for (text, before, corner, rest, size) in [
+        (
+            &text,
+            "<aux label_side=\"bottom\"",
+            116.98,
+            "y=\"712.549\"",
+            18.0,
+        ),
+        (
+            &text,
+            "<alias font_style=\"italic\" uid=\"45\"",
+            136.071,
+            "y=\"1051.79\"",
+            45.0,
+        ),
+        (&text, "<flow", 689.318, "y=\"1014.57\"", 18.0),
+        (&modules, "<module", 698.75, "y=\"266.5\"", 79.0),
+    ] {
+        let line = |x: f64| format!("{before} x=\"{x}\" {rest} width=\"{size}\"");
+        assert!(text.contains(&line(corner)), "{}", line(corner));
+        let project = open(text);
+        let View::StockFlow(view) = &project.models[0].views[0];
+        let middle = corner + size / 2.0;
+        let moved = view.elements.iter().find_map(|e| {
+            let mut e = e.clone();
+            let x = match &mut e {
+                ViewElement::Aux(e) => &mut e.x,
+                ViewElement::Alias(e) => &mut e.x,
+                ViewElement::Flow(e) => &mut e.x,
+                ViewElement::Module(e) => &mut e.x,
+                _ => return None,
+            };
+            (*x == middle).then(|| *x += 7.25)?;
+            Some(e)
+        });
+        let op = edit_view(vec![moved.expect("the box is read")], vec![]);
+        let (saved, _) = save_edit(text, op);
+        let new = lines_beyond(&saved, text);
+        let is = line(middle + 7.25 - size / 2.0);
+        assert!(
+            new.iter().any(|line| line.starts_with(&is)),
+            "{is}: {new:#?}"
+        );
+        let others = new.iter().filter(|line| !line.starts_with(&is));
+        assert!(
+            others.clone().all(|line| line.starts_with("<connector ")),
+            "{new:#?}"
+        );
+    }
+
     // No corner has the middle at exactly this place, by the last digit of it.
     let (x, y) = (0.1, 0.7);
     assert!(x - 22.5 + 22.5 != x && y - 17.5 + 17.5 != y);
