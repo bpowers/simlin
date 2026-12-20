@@ -786,6 +786,11 @@ fn what_is_on_a_conveyor_can_be_read() {
             ("s[k - 2]", NAN),
         ],
     );
+    // Nothing is 0, and is not written as -0.
+    let mut run = ready("run 0 to 2 by 1\nconveyor s = 0 - out | len 3\nn = s[1]");
+    run.to_end().unwrap();
+    let mut all = ["s", "out", "n"].into_iter().flat_map(|v| series(&run, v));
+    assert!(all.all(|v| v.to_bits() == 0));
     // It is as long as what is on it needs, or what enters now.
     check_with(
         "run 0 to 4 by 1\nn = SIZE(s)",
