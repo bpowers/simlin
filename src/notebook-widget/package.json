@@ -26,7 +26,7 @@
     "@playwright/test": "^1.66.0",
     "@rsbuild/core": "^2.3.10",
     "@rsbuild/plugin-react": "^2.1.1",
-    "@rstest/core": "^0.11.12",
+    "@rstest/core": "^0.12.6",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.5",
@@ -38,7 +38,7 @@
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
-    "jsdom": "^29.1.1",
+    "jsdom": "~31.2.0",
     "postcss": "^8.5.35",
     "prettier": "^3.10.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2"

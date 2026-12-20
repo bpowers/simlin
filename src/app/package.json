@@ -21,8 +21,8 @@
   "devDependencies": {
     "@rsbuild/core": "^2.3.10",
     "@rsbuild/plugin-react": "^2.1.1",
-    "@rsbuild/plugin-type-check": "^1.6.1",
-    "@rstest/core": "^0.11.12",
+    "@rsbuild/plugin-type-check": "^2.0.0",
+    "@rstest/core": "^0.12.6",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.19.5",
@@ -34,7 +34,7 @@
     "eslint": "^9.39.5",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
-    "jsdom": "^29.1.1",
+    "jsdom": "~31.2.0",
     "picocolors": "^1.1.1",
     "prettier": "^3.10.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2"

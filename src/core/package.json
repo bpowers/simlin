@@ -54,7 +54,7 @@
     "@simlin/engine": "workspace:^"
   },
   "devDependencies": {
-    "@rstest/core": "^0.11.12",
+    "@rstest/core": "^0.12.6",
     "@typescript-eslint/eslint-plugin": "~8.72.2",
     "@typescript-eslint/parser": "~8.72.2",
     "@typescript/native": "npm:typescript@^7.0.2",
