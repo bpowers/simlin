@@ -16,7 +16,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use simlin_base::datamodel::view_element::LabelSide;
 use simlin_diagram::common::{Point, Rect};
 use simlin_diagram::constants::{STOCK_HEIGHT, STOCK_WIDTH};

@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 use simlin_base::datamodel::view_element::LinkShape;
 use simlin_base::datamodel::{StockFlow, ViewElement};

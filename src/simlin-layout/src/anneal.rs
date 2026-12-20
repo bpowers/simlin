@@ -14,7 +14,7 @@
 //! search is deterministic for a given scene and seed.
 
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use simlin_base::datamodel::view_element::LabelSide;
 use simlin_diagram::common::{Point, Rect};
 

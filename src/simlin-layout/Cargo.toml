@@ -22,7 +22,7 @@ simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 simlin-edit = { version = "0.1", path = "../simlin-edit" }
 simlin-engine = { version = "0.1", path = "../simlin-engine" }
 serde = { version = "1", features = ["derive"] }
-rand = { version = "0.9", default-features = false, features = ["std_rng"] }
+rand = { version = "0.10", default-features = false, features = ["std_rng"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1"
@@ -33,5 +33,5 @@ simlin-diagram = { path = "../simlin-diagram", features = ["test-support"] }
 simlin-edit = { path = "../simlin-edit", features = ["test-support"] }
 simlin-engine = { path = "../simlin-engine", features = ["test-support"] }
 simlin-formats = { path = "../simlin-formats", features = ["test-support"] }
-rand = "0.9"
+rand = "0.10"
 proptest = "1.5"

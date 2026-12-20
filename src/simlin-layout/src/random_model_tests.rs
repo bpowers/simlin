@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use rand::rngs::StdRng;
 use rand::seq::IndexedRandom;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use simlin_base::common::canonicalize;
 use simlin_base::datamodel::{self, StockFlow, Variable, ViewElement};
 use simlin_base::project_patch::{ModelOperation, ModelPatch};
