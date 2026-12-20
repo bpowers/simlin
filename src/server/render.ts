@@ -262,7 +262,7 @@ export async function renderToPNG(fileDoc: File, options?: RenderOptions): Promi
     }, deadline);
   } catch (err) {
     if (err instanceof RenderSlotTimeoutError) {
-      throw new Error(`preview render timed out after ${timeoutMs}ms waiting for a render slot`);
+      throw new Error(`preview render timed out after ${timeoutMs}ms waiting for a render slot`, { cause: err });
     }
     throw err;
   }

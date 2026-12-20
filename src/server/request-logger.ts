@@ -40,7 +40,6 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
   } catch (err) {
     if (!headersWritten) {
       res.writeHead(500);
-      headersWritten = true;
     }
     throw err;
   }

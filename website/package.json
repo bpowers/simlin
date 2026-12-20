@@ -18,7 +18,7 @@
   },
   "devDependencies": {
     "@rspress/core": "^2.2.0",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "@types/react": "^19.3.4",
     "prettier": "^3.10.3",
     "typescript": "npm:@typescript/typescript6@^6.0.2"

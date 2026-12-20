@@ -35,7 +35,7 @@
     "@typescript-eslint/eslint-plugin": "~8.72.2",
     "@typescript-eslint/parser": "~8.72.2",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react": "^7.37.5",
     "jsdom": "~31.2.0",

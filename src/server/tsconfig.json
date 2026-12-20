@@ -4,6 +4,8 @@
     "rootDir": ".",
     "outDir": "lib",
     "module": "commonjs",
+    // The base's, and the `cause` of an Error, which the Node we run on has.
+    "lib": ["ES2020", "ES2022.Error"],
     // Since TS6 "types" defaults to [] rather than every installed @types package.
     // Test globals are imported explicitly from @rstest/core, so no test-runner
     // entry is needed here even though the vendored seshcookie tests sit beside
