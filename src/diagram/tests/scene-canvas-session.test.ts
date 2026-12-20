@@ -12,7 +12,7 @@
  * journeys cover that.
  */
 
-import { describe, it, expect, beforeAll, afterEach, rs } from '@rstest/core';
+import { describe, it, expect, beforeAll, beforeEach, afterEach, rs } from '@rstest/core';
 
 import * as fs from 'fs';
 import * as path from 'path';
@@ -37,6 +37,8 @@ interface Desk {
   readonly session: DiagramSession;
   readonly errors: string[];
   readonly lost: () => number;
+  /** Whether the last of these said that something was not done. */
+  readonly undone: () => boolean | undefined;
   /** How often what a gesture was planned on was replaced. */
   readonly replaced: () => number;
   readonly show: (modelName: string) => void;
@@ -118,6 +120,7 @@ describe('DiagramSession', () => {
     const data = typeof file === 'string' ? await stored(file) : file;
     const errors: string[] = [];
     let lost = 0;
+    let undone: boolean | undefined;
     let replaced = 0;
     let shown: string | undefined;
     const controller = new ProjectController({
@@ -147,7 +150,10 @@ describe('DiagramSession', () => {
       {
         submit: (edit) => controller.enqueueEnginePatch(edit),
         onError: (message) => errors.push(message),
-        onLost: () => lost++,
+        onLost: (notDone) => {
+          lost++;
+          undone = notDone;
+        },
         onUnsent: () => {},
       },
       controller.getSnapshot().committed!,
@@ -165,6 +171,7 @@ describe('DiagramSession', () => {
       session,
       errors,
       lost: () => lost,
+      undone: () => undone,
       replaced: () => replaced,
       show: (modelName) => {
         shown = modelName;
@@ -545,9 +552,11 @@ describe('DiagramSession', () => {
   });
 
   describe('when the engine breaks down', () => {
-    const breakDown = (method: 'apply' | 'scene' | 'hitTest', times: number): void => {
+    // Read before any is replaced, so that one can break down again.
+    const ORIGINALS = { ...Object.getOwnPropertyDescriptors(DiagramDocument.prototype) };
+    const breakDown = (method: 'apply' | 'planRename' | 'planDelete' | 'scene' | 'hitTest', times: number): void => {
       const prototype = DiagramDocument.prototype as unknown as Record<string, unknown>;
-      const original = prototype[method] as (...args: unknown[]) => unknown;
+      const original = ORIGINALS[method].value as (...args: unknown[]) => unknown;
       let left = times;
       rs.spyOn(prototype as never, method as never).mockImplementation(function (this: unknown, ...args: unknown[]) {
         if (left-- > 0) {
@@ -557,14 +566,168 @@ describe('DiagramSession', () => {
       } as never);
     };
 
+    const NOT_DONE =
+      'Something went wrong in the diagram, and the last thing you did there was not done. Everything before it is kept.';
+    beforeEach(() => void rs.spyOn(console, 'error').mockImplementation(() => {}));
+    const made = (desk: Desk): string[] => names(desk).filter((name) => /^(Price|New Variable)/.test(name));
+
+    /** Has an element made, and most of its name typed. */
+    function begin(desk: Desk, name = 'Price of fish', y = 700): void {
+      const { handoff } = desk.session.tap(press(desk, 900, y, { tool: 'aux' }))!;
+      expect(desk.session.naming!.uid).toBe(handoff);
+      desk.session.typeName(name);
+    }
+
+    for (const [when, breaks] of [
+      ['while it waits', (desk: Desk) => (breakDown('hitTest', 1), desk.session.hitTest(0, 0, 0))],
+      ['over its name', (desk: Desk) => (breakDown('apply', 1), desk.session.finishName())],
+      ['over a delete, which finishes the name', (desk: Desk) => (breakDown('apply', 1), desk.session.leaveName())],
+    ] as const) {
+      for (const busy of [false, true]) {
+        it(`makes the new element good, ${when}${busy ? ', once the edit on its way is through' : ''}`, async () => {
+          const desk = await open(FISH);
+          const go = busy ? gate(desk) : () => {};
+          const at = place(named(desk, 'fish_stock'));
+          if (busy) {
+            drag(desk, at, by(at, 40, -30));
+          }
+          begin(desk);
+          breaks(desk);
+          expect(desk.session.naming).toBeUndefined();
+          expect(desk.session.unsent).toBe(busy);
+          go();
+          await settled(desk);
+          await settled(desk);
+          expect(made(desk)).toEqual(['Price of fish']);
+          expect([desk.errors, desk.lost(), desk.session.unsent]).toEqual([[], 0, false]);
+          expect(desk.patches).toHaveLength(busy ? 2 : 1);
+          desk.controller.undoRedo('undo');
+          await settled(desk);
+          expect(made(desk)).toEqual([]);
+        });
+      }
+    }
+
+    it('makes it under the name it was drawn with when the one that was typed is taken, or cannot be given', async () => {
+      const desk = await open(FISH);
+      begin(desk, 'Fish stock');
+      breakDown('hitTest', 1);
+      desk.session.hitTest(0, 0, 0);
+      await settled(desk);
+      expect(made(desk)).toEqual(['New Variable']);
+      expect(desk.errors).toEqual([]);
+
+      begin(desk, 'Price of fish', 800);
+      breakDown('planRename', 2);
+      desk.session.finishName();
+      await settled(desk);
+      expect(made(desk).sort()).toEqual(['New Variable', 'New Variable 1']);
+      expect([desk.errors, desk.lost()]).toEqual([[NOT_DONE], 0]);
+    });
+
+    it('makes it in its own model when another is shown by then', async () => {
+      const desk = await open(await withDelay());
+      const go = gate(desk);
+      const at = place(named(desk, 'a'));
+      drag(desk, at, by(at, 40, 0));
+      begin(desk);
+      breakDown('hitTest', 1);
+      desk.session.hitTest(0, 0, 0);
+      desk.show('child');
+      expect(desk.session.leaveName()).toBe(false);
+      go();
+      await desk.controller.whenIdle();
+      await desk.controller.whenIdle();
+      expect(names(desk).sort()).toEqual(['a', 'b']);
+      const { models } = desk.controller.getProject()!;
+      expect(models.get('main')!.variables.has('price_of_fish')).toBe(true);
+      expect(models.get('child')!.variables.has('price_of_fish')).toBe(false);
+    });
+
+    it('sends it as it is when there is no diagram any more, or the project is left', async () => {
+      for (const end of ['lost', 'left'] as const) {
+        const desk = await open(FISH);
+        const go = gate(desk);
+        const at = place(named(desk, 'fish_stock'));
+        drag(desk, at, by(at, 40, 0));
+        begin(desk);
+        breakDown('hitTest', 1);
+        desk.session.hitTest(0, 0, 0);
+        if (end === 'lost') {
+          breakDown('scene', 1);
+        } else {
+          desk.session.dispose();
+        }
+        go();
+        await desk.controller.whenIdle();
+        await desk.controller.whenIdle();
+        expect(desk.controller.getModel()!.variables.has('new_variable'), end).toBe(true);
+        expect(desk.lost()).toBe(end === 'lost' ? 1 : 0);
+        rs.restoreAllMocks();
+        rs.spyOn(console, 'error').mockImplementation(() => {});
+      }
+    });
+
+    it('gives an element that was there the name that was being typed for it', async () => {
+      const desk = await open(FISH);
+      desk.session.openName(named(desk, 'fish_stock').uid);
+      desk.session.typeName('Price of fish');
+      breakDown('hitTest', 1);
+      desk.session.hitTest(0, 0, 0);
+      await settled(desk);
+      expect(names(desk)).toContain('Price of fish');
+      expect(desk.controller.getModel()!.variables.has('fish_stock')).toBe(false);
+      expect(desk.errors).toEqual([]);
+    });
+
+    it('is over after a few in a row, also when nobody did anything', async () => {
+      const desk = await open(FISH);
+      breakDown('hitTest', 99);
+      for (let i = 0; i < 9; i++) {
+        desk.session.hitTest(i, i, 4);
+      }
+      expect([desk.lost(), desk.undone(), desk.errors]).toEqual([1, false, []]);
+    });
+
+    it('and is over, says of what was not done only when nothing was done since', async () => {
+      for (const since of [false, true]) {
+        const desk = await open(FISH);
+        breakDown('planDelete', 1);
+        desk.session.delete([named(desk, 'fish_stock').uid]);
+        expect(desk.errors).toEqual([NOT_DONE]);
+        if (since) {
+          desk.session.delete([named(desk, 'fish_stock').uid]);
+          await settled(desk);
+        }
+        breakDown('hitTest', 9);
+        for (let i = 0; i < 9; i++) {
+          desk.session.hitTest(i, i, 4);
+        }
+        expect([desk.lost(), desk.undone()]).toEqual([1, !since]);
+        rs.restoreAllMocks();
+        rs.spyOn(console, 'error').mockImplementation(() => {});
+      }
+    });
+
+    it('is not over while things are done between them', async () => {
+      const desk = await open(FISH);
+      for (let i = 0; i < 5; i++) {
+        breakDown('hitTest', 1);
+        desk.session.hitTest(0, 0, 4);
+        const at = place(named(desk, 'fish_stock'));
+        drag(desk, at, by(at, 5, 0));
+        await settled(desk);
+      }
+      expect([desk.lost(), desk.errors, desk.patches.length]).toEqual([0, [], 5]);
+    });
+
     it('opens the project again, and says so', async () => {
       const desk = await open(FISH);
       const before = drawn(desk);
-      rs.spyOn(console, 'error').mockImplementation(() => {});
       breakDown('apply', 1);
       desk.session.delete([named(desk, 'fish_stock').uid]);
       expect(drawn(desk)).toEqual(before);
-      expect(desk.errors).toHaveLength(1);
+      expect(desk.errors).toEqual([NOT_DONE]);
       expect(desk.replaced()).toBe(1);
       expect(desk.lost()).toBe(0);
       const at = place(named(desk, 'fish_stock'));
@@ -575,7 +738,6 @@ describe('DiagramSession', () => {
 
     it('shows an edit that was on its way once it lands', async () => {
       const desk = await open(FISH);
-      rs.spyOn(console, 'error').mockImplementation(() => {});
       const release = gate(desk);
       const at = place(named(desk, 'fish_stock'));
       drag(desk, at, by(at, 40, -30));
@@ -596,10 +758,9 @@ describe('DiagramSession', () => {
 
     it('gives up when the project cannot be drawn again', async () => {
       const desk = await open(FISH);
-      rs.spyOn(console, 'error').mockImplementation(() => {});
       breakDown('scene', 2);
       desk.session.delete([named(desk, 'fish_stock').uid]);
-      expect(desk.lost()).toBe(1);
+      expect([desk.lost(), desk.undone(), desk.errors]).toEqual([1, true, []]);
       // Nothing more is asked of it.
       expect(desk.session.hitTest(0, 0, 0)).toBeUndefined();
       expect(desk.lost()).toBe(1);

@@ -42,7 +42,7 @@ describe('the diagram in the Editor', () => {
     };
     beforeEach(() => void rs.spyOn(console, 'error').mockImplementation(() => {}));
 
-    it('and it cannot be drawn again, that is said in its place, nothing is lost, and an undo brings it back', async () => {
+    it('and it cannot be drawn again, that is said in its place, with what was not done, and an undo brings it back', async () => {
       const p = await Person.open(PROJECT);
       const go = p.holdEngine();
       p.drag(Y, by(Y, 30, 0));
@@ -55,10 +55,12 @@ describe('the diagram in the Editor', () => {
       await until(() => notice(p) !== null);
       expect(p.surface()).toBeNull();
       expect(notice(p)!.textContent).toContain('The diagram cannot be shown');
+      // The drag landed, and the Delete did not.
+      expect(notice(p)!.textContent).toContain('The last thing you did in it was not done. Everything before it is ');
       expect(p.hasButton('hide or show editor tools')).toBe(false);
       await act(() => p.controller.whenIdle());
       expect(notice(p)!.textContent).toContain(
-        'Nothing of your work is lost. If your last change brought this about, undo it.',
+        'Everything before it is saved. If your last change brought this about, undo it.',
       );
       expect(p.saves[p.saves.length - 1].models[0].views![0].elements).toContainEqual(
         expect.objectContaining({ name: 'y', x: 480 }),
@@ -90,7 +92,7 @@ describe('the diagram in the Editor', () => {
       const reloads: string[] = [];
       const p = await Person.openUndrawn(PROJECT, { onReload: () => reloads.push('reload') });
       await until(() => notice(p) !== null);
-      expect(notice(p)!.textContent).toContain('Reload to try again.');
+      expect(notice(p)!.textContent).toContain('All your work is saved. Reload to try again.');
       p.search('y');
       expect(p.details()).toContain('Equation');
       p.button('Delete');
@@ -100,7 +102,7 @@ describe('the diagram in the Editor', () => {
       act(() => {
         void p.controller.enqueueModelEdit({ label: 'eq', buildPatch: () => ({ models: [{ name: 'main', ops }] }) });
       });
-      expect(notice(p)!.textContent).toContain('Your last changes are being saved.');
+      expect(notice(p)!.textContent).toContain('All your work is being saved.');
       expect(notice(p)!.querySelector('button')).toBeNull();
       go();
       await act(() => p.controller.whenIdle());
@@ -109,6 +111,53 @@ describe('the diagram in the Editor', () => {
       );
       act(() => notice(p)!.querySelector('button')!.click());
       expect(reloads).toEqual(['reload']);
+    });
+
+    it('over and over without a press, it says so once, in the notice', async () => {
+      const p = await Person.open(PROJECT);
+      rs.spyOn(DiagramDocument.prototype, 'hitTest').mockImplementation(breaks);
+      for (let i = 0; i < 9 && p.surface() !== null; i++) {
+        p.hover(by(Y, i, 0));
+      }
+      await until(() => notice(p) !== null);
+      expect(notice(p)!.textContent).toContain('All your work is saved. Reload to try again.');
+      expect(document.body.textContent).not.toContain('Something went wrong');
+    });
+
+    it('with a new element`s name half typed, the element is made under it, and one undo takes it back', async () => {
+      const p = await Person.open(PROJECT);
+      p.tool('Variable');
+      p.click(NOTHING);
+      p.type('price');
+      rs.spyOn(DiagramDocument.prototype, 'hitTest').mockImplementationOnce(breaks);
+      p.hover({ x: 700, y: 700 });
+      expect(p.naming()).toBeUndefined();
+      await p.settled();
+      expect(p.names().has('price')).toBe(true);
+      expect((await p.project()).models[0].auxiliaries.map(({ name }) => name)).toContain('price');
+      expect(document.body.textContent).not.toContain('Something went wrong');
+      expect(p.patches).toHaveLength(1);
+      p.button('Undo');
+      await p.settled();
+      expect(p.names().has('price')).toBe(false);
+      expect(p.hasButton('Undo') && p.controller.canUndo()).toBe(false);
+    });
+
+    it('for good with a name half typed, the new element is saved all the same', async () => {
+      const p = await Person.open(PROJECT);
+      p.tool('Variable');
+      p.click(NOTHING);
+      p.type('price');
+      rs.spyOn(DiagramDocument.prototype, 'scene').mockImplementation(breaks);
+      rs.spyOn(DiagramDocument.prototype, 'hitTest').mockImplementation(breaks);
+      p.hover({ x: 700, y: 700 });
+      await until(() => notice(p) !== null);
+      await act(() => p.controller.whenIdle());
+      expect(p.saves[p.saves.length - 1].models[0].auxiliaries).toHaveLength(4);
+      // It is there, and its name is not what was typed.
+      expect(notice(p)!.textContent).toContain(
+        'The last thing you did in it was not done. Everything before it is saved.',
+      );
     });
 
     it('or cannot be loaded, that is said too', async () => {
@@ -144,7 +193,8 @@ describe('the diagram in the Editor', () => {
         throw new WebAssembly.RuntimeError('unreachable');
       });
       p.hover({ x: 700, y: 700 });
-      expect(document.body.textContent).toContain('Something went wrong in the diagram');
+      // Nothing was asked of it that was not done.
+      expect(document.body.textContent).not.toContain('Something went wrong');
       // Nor when the controller has something else to say meanwhile.
       p.wheel(NOTHING, { x: 1, y: 0 });
       p.rest();
@@ -152,8 +202,11 @@ describe('the diagram in the Editor', () => {
       expect(p.names().has('first')).toBe(true);
       p.click({ x: 900, y: 500 });
       expect(p.naming()).toBeUndefined();
+      const window = p.window();
       p.drag(Y, by(Y, 0, 90));
+      p.drag(Y, by(Y, 0, 90), { touch: true });
       expect(p.names().get('y')).toMatchObject({ x: 463, y: 203 });
+      expect(p.window()).toEqual(window);
 
       go();
       await p.settled();

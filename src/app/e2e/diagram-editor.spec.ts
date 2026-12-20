@@ -475,14 +475,15 @@ test('a diagram that cannot be shown says so, keeps what was made, and comes bac
   } as unknown as JsonModel);
   // The engine on the page's thread, which draws, can be made to break down as wasm does; the worker's cannot.
   await page.addInitScript(() => {
-    const broken = window as unknown as { breaks: boolean };
+    const broken = window as unknown as { breaks: number };
     const breakable = (instance: WebAssembly.Instance): WebAssembly.Instance => {
       const draw = 'simlin_project_render_scene';
       const own = instance.exports[draw] as (...args: number[]) => number;
       const exports = {
         ...instance.exports,
         [draw]: (...args: number[]) => {
-          if (broken.breaks) {
+          if (broken.breaks > 0) {
+            broken.breaks--;
             throw new WebAssembly.RuntimeError('unreachable');
           }
           return own(...args);
@@ -505,28 +506,40 @@ test('a diagram that cannot be shown says so, keeps what was made, and comes bac
       return { module, instance: breakable(instance) };
     };
   });
-  const breaks = (on: boolean): Promise<void> =>
-    page.evaluate((on) => void ((window as unknown as { breaks: boolean }).breaks = on), on);
+  const breaks = (times: number): Promise<void> =>
+    page.evaluate((times) => void ((window as unknown as { breaks: number }).breaks = times), times);
   await site.open(page, 'broken');
+  // Once, over a new element's name: the project is opened again and the element made in it.
+  await tool(page, 'Variable');
+  await page.mouse.click(500, 500);
+  await page.keyboard.type('three');
+  await breaks(1);
+  await page.keyboard.press('Enter');
+  await expect.poll(() => drawn(page)).toContain('three, variable');
+  await expect.poll(async () => element(await site.saved('broken'), 'three')).toMatchObject({ x: 500, y: 500 });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => drawn(page)).toEqual(['one, variable', 'two, variable']);
+
+  // For good.
   await drag(page, [400, 300], [450, 420]);
   await page.mouse.click(600, 300);
-  await breaks(true);
+  await breaks(Infinity);
   await page.keyboard.press('Delete');
   const notice = page.getByRole('alert').filter({ hasText: 'The diagram cannot be shown' });
   await expect(notice).toBeVisible();
   await expect(canvas(page)).toHaveCount(0);
   await expect(notice.getByRole('button', { name: 'Reload' })).toBeVisible();
-  await expect(notice).toContainText('Nothing of your work is lost.');
+  await expect(notice).toContainText('Everything before it is saved.');
   expect(element(await site.saved('broken'), 'one')).toMatchObject({ x: 450, y: 420 });
   await page.screenshot({ path: test.info().outputPath('notice.png') });
 
   // What it could not draw is taken back.
-  await breaks(false);
+  await breaks(0);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => drawn(page)).toEqual(['one, variable', 'two, variable']);
   await expect(notice).toHaveCount(0);
 
-  await breaks(true);
+  await breaks(Infinity);
   await page.mouse.click(600, 300);
   await page.keyboard.press('Delete');
   await notice.getByRole('button', { name: 'Reload' }).click();

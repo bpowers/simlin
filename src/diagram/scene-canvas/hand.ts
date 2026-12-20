@@ -94,6 +94,8 @@ type Act =
       readonly from: Point;
       /** Whether the engine takes it further than a tap, as it does not for a viewer. */
       readonly drags: boolean;
+      /** Whether it pans when it goes further, as a finger's on nothing does. */
+      readonly pans: boolean;
       /** What is drawn as selected while it is held. */
       selection: ReadonlySet<UID>;
       /** Where the pointer is on the page, once it has gone further than a click does. */
@@ -428,7 +430,9 @@ export class Hand {
 
   private pressAct(pointerId: number, press: Press, from: Point, drags: boolean): Extract<Act, { kind: 'press' }> {
     const { selection } = this.props;
-    return { kind: 'press', pointerId, press, from, drags, selection, to: undefined, target: null, band: false };
+    // Not when nothing is known of what it is on.
+    const pans = press.hit === undefined && !this.session.waits;
+    return { kind: 'press', pointerId, press, from, drags, pans, selection, to: undefined, target: null, band: false };
   }
 
   pointerMove(e: PointerInput): void {
@@ -468,7 +472,7 @@ export class Hand {
         if (act.drags) {
           act.to = at;
           this.invalidate();
-        } else if (act.press.hit === undefined && !this.props.pressesDisabled) {
+        } else if (act.pans && !this.props.pressesDisabled) {
           const pan: Act = { kind: 'pan', pointerId: e.pointerId, held: act.press, samples: [], moved: false };
           this.act = pan;
           this.pan(pan, at);

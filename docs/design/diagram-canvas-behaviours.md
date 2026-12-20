@@ -39,6 +39,7 @@ The rules behind the entries are in [the editing core's design](/docs/design-pla
   Tested: `scene-canvas-picture.test.ts`; how fast that is on the largest model, `src/notebook-widget/e2e/diagram-editing-perf.spec.ts`.
 - **D13. A still picture** (`StaticDiagram`, and so the `sd-model` embed) draws the diagram to its own bounds, in the light theme's colours, and answers to nothing.
   On paper it is whole, as wide as there is room.
+  In someone's page it stands on a line of text of its own, so its place is a little higher than it is, whatever the page's text; one with nothing in it is 150 pixels high.
   Tested: `static-diagram.test.tsx`, `src/app/e2e/embed.spec.ts`.
 - **D14. The pointer** becomes a hand over an end of a flow or link that can be taken hold of.
   Tested: `diagram-behaviours.test.tsx`.
@@ -58,7 +59,7 @@ The rules behind the entries are in [the editing core's design](/docs/design-pla
 - **P4. A click on an element,** or on its name, selects it and opens its details; on one of several selected, it selects that one alone.
 - **P5. Shift, Ctrl or Cmd** adds an element to the selection or takes it out; a drag that starts so on something selected moves the selection.
 - **P6. A click is not a drag:** movement of up to 5 pixels on the screen previews and changes nothing.
-- **P7. A label's double click** opens its name for editing; a wobble between the clicks does not spoil it.
+- **P7. A label's double click** opens its name for editing, the second click within half a second of the first; a wobble between the clicks does not spoil it.
   On an alias it opens the name of the variable it stands for.
 - **P8. A module's double click** opens its model, also while an undo is under way; a module without a model stays shut.
   Tested: also what opening does, `module-navigation-ui.test.tsx`.
@@ -71,7 +72,7 @@ The rules behind the entries are in [the editing core's design](/docs/design-pla
 - **P13. A right click** selects what it is on, or clears the selection, and opens the browser's menu.
 - **P14. A press near** an element, or near a flow's or link's end, is on it: within 4 pixels with a mouse, 8 with a pen and 22 with a finger.
   Tested: `scene-canvas-editor.test.tsx`; the rule, `src/simlin-edit/src/editing/hit_tests.rs`.
-- **P15. The wheel's button** pans.
+- **P15. The wheel's button** pans, and a mouse's fourth and fifth do nothing.
 
 ## Dragging
 
@@ -171,9 +172,12 @@ A link's polarity and a link of several points are stored and not drawn; arrow k
 ## When it cannot be shown
 
 - **B1. When the engine on the page's thread breaks down,** what was drawn stays, and answers to nothing, until the project can be opened again.
-- **B2. When that fails too,** a notice says so where the diagram was, with a Reload once everything is saved.
-  Nothing of the work is lost, the rest of the editor goes on, and an undo of what could not be drawn, or another model, brings the diagram back.
-  Tested: B1 and B2, `scene-canvas-editor.test.tsx`, `src/app/e2e/diagram-editor.spec.ts`.
+  A press that comes to nothing by it is told of, once.
+  A name being typed is not lost: the change is made then, with the new element if it was the first name of one.
+- **B2. When that fails too, or it breaks down a few times with nothing done in between,** a notice says so where the diagram was, with a Reload once everything is saved.
+  It says that all the work is saved, or that all of it is but for the last thing done, which was not.
+  The rest of the editor goes on, and an undo of what could not be drawn, or another model, brings the diagram back.
+  Tested: B1 and B2, `scene-canvas-session.test.ts`, `scene-canvas-editor.test.tsx`, `src/app/e2e/diagram-editor.spec.ts`.
 
 ## Open for a decision
 

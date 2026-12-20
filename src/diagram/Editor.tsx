@@ -733,15 +733,16 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   const [diagram, setDiagram] = React.useState<OpenDiagram | undefined>(undefined);
   // What it could not be drawn of, and so is not tried again; no project when
   // the engine itself could not be loaded.
-  const [undrawable, setUndrawable] = React.useState<Pick<ProjectSnapshot, 'committed' | 'modelName'> | undefined>(
-    undefined,
-  );
-  const loseDiagram = (e?: unknown): void => {
+  const [undrawable, setUndrawable] = React.useState<
+    (Pick<ProjectSnapshot, 'committed' | 'modelName'> & { undone: boolean }) | undefined
+  >(undefined);
+  const loseDiagram = (e: unknown, undone = false): void => {
     console.error('the diagram cannot be shown', e ?? '');
     const { committed, modelName: shown } = currentSnapshot();
     r.diagram = undefined;
     setDiagram(undefined);
-    setUndrawable({ committed, modelName: shown });
+    // Failing once more, on what has landed since, does not do what was not done.
+    setUndrawable((before) => ({ committed, modelName: shown, undone: undone || before?.undone === true }));
   };
   React.useEffect(() => {
     let closed = false;
@@ -789,7 +790,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {
           submit: (edit) => controller.enqueueEnginePatch(edit),
           onError: appendModelError,
-          onLost: loseDiagram,
+          onLost: (undone) => loseDiagram(undefined, undone),
           onUnsent: () => r.tellUnsaved?.(),
         },
         committed,
@@ -2407,7 +2408,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       <div className={styles.persistentNotice} role="alert">
         <p className={styles.persistentNoticeTitle}>The diagram cannot be shown</p>
         <p className={styles.persistentNoticeBody}>
-          {unsaved ? 'Your last changes are being saved. ' : 'Nothing of your work is lost. '}
+          {undrawable.undone ? 'The last thing you did in it was not done. Everything before it ' : 'All your work '}
+          {unsaved ? 'is being saved. ' : 'is saved. '}
           {canUndo ? 'If your last change brought this about, undo it. Otherwise reload.' : 'Reload to try again.'}
         </p>
         {unsaved ? undefined : (

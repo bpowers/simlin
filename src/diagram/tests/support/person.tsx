@@ -364,17 +364,15 @@ export class Person {
 
   private send(what: 'pointerDown' | 'pointerMove' | 'pointerUp' | 'pointerCancel', p: Place, h: Held): void {
     const up = what === 'pointerUp' || what === 'pointerCancel';
-    // These can pan, or pinch; and so can any drag while the project waits to be
-    // opened again, when there is nothing to take hold of.
-    const waits = this.session !== undefined && (this.session as unknown as Inside).document === undefined;
-    this.moving ||= h.shift === true || h.touch === true || h.button === 1 || waits;
+    // These can pan, or pinch.
+    this.moving ||= h.shift === true || h.touch === true || h.button === 1;
     act(() => {
       fireEvent[what](this.surface()!, {
         pointerId: h.finger ?? 1,
         pointerType: h.touch ? 'touch' : h.pen ? 'pen' : 'mouse',
         isPrimary: (h.finger ?? 1) === 1,
         button: h.button ?? 0,
-        buttons: up ? 0 : [1, 4, 2][h.button ?? 0],
+        buttons: up ? 0 : [1, 4, 2, 8, 16][h.button ?? 0],
         clientX: p.x,
         clientY: p.y,
         shiftKey: h.shift ?? false,
@@ -406,8 +404,9 @@ export class Person {
     this.release(at, held);
   }
 
-  doubleClick(at: Place): void {
+  doubleClick(at: Place, apart = 0): void {
     this.click(at);
+    this.clock.tick(apart);
     this.click(at);
   }
 
@@ -420,7 +419,7 @@ export class Person {
     this.release(to, held);
   }
 
-  wheel(at: Place, by: { x?: number; y?: number; zoom?: boolean }): void {
+  wheel(at: Place, by: { x?: number; y?: number; zoom?: boolean | 'command' }): void {
     this.moving = true;
     act(() => {
       fireEvent.wheel(this.surface()!, {
@@ -428,7 +427,8 @@ export class Person {
         deltaY: by.y ?? 0,
         clientX: at.x,
         clientY: at.y,
-        ctrlKey: by.zoom ?? false,
+        ctrlKey: by.zoom === true,
+        metaKey: by.zoom === 'command',
       });
     });
     this.frame();
