@@ -276,3 +276,35 @@ fn xmutil_corpus_clouds_sit_on_their_endpoints() {
         assert_eq!(problems, Vec::<String>::new(), "{label}");
     }
 }
+
+/// An arrow is straight when it leaves toward where its other end is drawn, which
+/// for a stock with a size is its middle and not the corner the file gives.
+#[test]
+fn an_arrow_is_straight_from_where_its_ends_are_drawn() {
+    let view = |stock: &str| {
+        let text = format!(
+            r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+              <model>
+                <variables><stock name="s"><eqn>1</eqn></stock><aux name="a"><eqn>s</eqn></aux></variables>
+                <views><view>
+                  <stock name="s" {stock}/><aux name="a" x="300" y="100"/>
+                  <connector angle="0"><from>s</from><to>a</to></connector>
+                </view></views>
+              </model>
+            </xmile>"#
+        );
+        let project = crate::open_xmile(&mut text.as_bytes()).unwrap();
+        let datamodel::View::StockFlow(view) = project.models[0].views[0].clone();
+        let datamodel::ViewElement::Link(link) = view.elements.last().unwrap().clone() else {
+            panic!("the arrow comes last");
+        };
+        link.shape
+    };
+    let straight = datamodel::view_element::LinkShape::Straight;
+    assert_eq!(view(r#"x="100" y="100""#), straight);
+    assert_eq!(
+        view(r#"x="77.5" y="82.5" width="45" height="35""#),
+        straight
+    );
+    assert_ne!(view(r#"x="100" y="100" width="45" height="35""#), straight);
+}
