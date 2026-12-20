@@ -54,6 +54,10 @@ fn at_or_above(x: &[f64], at: f64, hint: &mut u32) -> usize {
 /// Where to read a table at `at`, which is level past its ends: the point there or
 /// before it, and whether that has the value, as one at `at` and one at an end
 /// do. Otherwise it is on the line from there to the next.
+///
+/// It is made a part of what calls it: a model like World3 is mostly lookups, and
+/// takes a tenth longer to run where each is a call.
+#[inline(always)]
 pub fn between(x: &[f64], at: f64, hint: &mut u32) -> (usize, bool) {
     let last = x.len() - 1;
     if at < x[0] {
@@ -168,6 +172,7 @@ impl Table {
         }
     }
 
+    #[inline(always)]
     fn on_line(&self, at: f64, hint: &mut u32) -> f64 {
         let (i, is_there) = between(&self.x, at, hint);
         if is_there {
