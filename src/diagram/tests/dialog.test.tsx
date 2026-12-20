@@ -7,6 +7,7 @@ import { describe, test, expect, rs } from '@rstest/core';
 import * as React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions } from '../components/Dialog';
+import Drawer from '../components/Drawer';
 
 describe('Dialog', () => {
   test('renders children when open', () => {
@@ -54,6 +55,56 @@ describe('Dialog', () => {
     fireEvent.click(document.body);
     await nextTick();
   };
+
+  describe('over an open drawer', () => {
+    const closeDrawer = rs.fn();
+    function Page({ canEscape = true }: { canEscape?: boolean }): React.ReactElement {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <Drawer open onClose={closeDrawer}>
+          <button>first</button>
+          <button onClick={() => setOpen(true)}>ask</button>
+          <Dialog open={open} onClose={() => setOpen(false)} disableEscapeKeyDown={!canEscape}>
+            <button onClick={() => setOpen(false)}>OK</button>
+          </Dialog>
+        </Drawer>
+      );
+    }
+
+    async function ask(canEscape?: boolean): Promise<HTMLElement> {
+      closeDrawer.mockClear();
+      render(<Page canEscape={canEscape} />);
+      const asked = screen.getByRole('button', { name: 'ask' });
+      asked.focus();
+      fireEvent.click(asked);
+      await nextTick();
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'OK' }));
+      return asked;
+    }
+
+    test.each([
+      ['its button', () => fireEvent.click(screen.getByRole('button', { name: 'OK' }))],
+      ['Escape', () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })],
+    ])('closed by %s, it gives the focus back to what opened it, and the drawer stays', async (_how, close) => {
+      const asked = await ask();
+      close();
+      await nextTick();
+      expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
+      expect(document.activeElement).toBe(asked);
+      expect(closeDrawer).not.toHaveBeenCalled();
+      // The next Escape is the drawer's.
+      fireEvent.keyDown(asked, { key: 'Escape' });
+      expect(closeDrawer).toHaveBeenCalledTimes(1);
+    });
+
+    test('an Escape that the dialog refuses closes neither', async () => {
+      await ask(false);
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      await nextTick();
+      expect(screen.getByRole('button', { name: 'OK' })).not.toBeNull();
+      expect(closeDrawer).not.toHaveBeenCalled();
+    });
+  });
 
   test('a pointer-down outside dismisses the dialog by default', async () => {
     const onClose = rs.fn();

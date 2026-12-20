@@ -227,7 +227,8 @@ Nothing here works out geometry, hit testing or an edit; where it seems to need 
 
 Material-style UI component library (40+ components): Accordion, AppBar, Button, Card, Dialog, Drawer, etc.
 
-Notable semantics: `SpeedDial`'s open dial is a `role="group"` of directly-tabbable, `aria-label`ed tool buttons -- NOT an ARIA menu (no roving focus or arrow-key navigation, and the former menu/menuitem pair was structurally invalid).
+Notable semantics: `Dialog` gives the keyboard's focus back to what had it when it opened, and an Escape that a dialog has handled is not the `Drawer`'s under it.
+`SpeedDial`'s open dial is a `role="group"` of directly-tabbable, `aria-label`ed tool buttons -- NOT an ARIA menu (no roving focus or arrow-key navigation, and the former menu/menuitem pair was structurally invalid).
 `IconButton` renders an `<a>` with the button styling when given `href` (a `<button>` nested in an anchor is invalid interactive content); `disabled` is ignored in href mode, styling included, so a link never looks disabled while remaining keyboard-navigable.
 `TextField` mirrors `error` to `aria-invalid` and points `aria-describedby` at its helper text so errors aren't color-only; both sit before the `inputProps` spread so a consumer managing its own association can override them.
 
