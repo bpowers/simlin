@@ -28,7 +28,7 @@ use crate::ffi::{
 };
 use crate::ffi_error::{FfiError, SimlinError};
 use crate::{
-    clear_out_error, drop_c_string_array, drop_link, drop_loop, drop_partition,
+    clear_out_error, drop_c_string, drop_c_string_array, drop_link, drop_loop, drop_partition,
     ffi_error_from_engine, require_model, require_sim, store_anyhow_error, SimlinErrorCode,
     SimlinModel, SimlinSim,
 };
@@ -209,6 +209,7 @@ fn periods(list: &LoopList) -> (*mut SimlinDominantPeriod, usize) {
             dominant_loop_count,
             combined_score: period.combined_score,
             partition: index(period.partition),
+            elements_differ: c_string_or_null(&period.elements_differ),
         }
     }))
 }
@@ -354,6 +355,7 @@ pub unsafe extern "C" fn simlin_free_loops(loops: *mut SimlinLoops) {
     }
     for period in take_back(loops.periods, loops.period_count).iter() {
         drop_c_string_array(period.dominant_loops, period.dominant_loop_count);
+        drop_c_string(period.elements_differ);
     }
 }
 

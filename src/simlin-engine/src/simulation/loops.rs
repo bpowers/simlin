@@ -24,6 +24,7 @@
 //! none.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::result::Result as Told;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -37,7 +38,6 @@ use simlin_compiler::loops::{self as found, Family, Group, LoopSearch, Loops, Si
 pub use simlin_compiler::loops::{Sign as StepSign, Step};
 
 pub use crate::ltm::{LinkPolarity, LoopPolarity};
-pub use crate::ltm_dominance::DominantPeriod;
 
 use super::{Arrays, Compilation, Program, Run, Simulation, in_words};
 use crate::db::SimlinDb;
@@ -111,6 +111,24 @@ pub struct LoopPartition {
     /// Whether elements of an array meet in a total here, and then no loop is
     /// said to lead.
     pub meets: bool,
+}
+
+/// A time over which the same loops led in a partition: the fewest whose shares
+/// have one sign and come to half of what went on there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DominantPeriod {
+    pub start: f64,
+    pub end: f64,
+    /// The ids of those loops, the strongest first.
+    pub dominant_loops: Vec<String>,
+    /// Their share together, on average.
+    pub combined_score: f64,
+    /// Its place in [`LoopList::partitions`].
+    pub partition: Option<usize>,
+    /// Where the elements of an array each go their own way and were not led by the
+    /// same loop: which led in which ([`Elements`]). The loops above are then what
+    /// leads on average, which may be true of none of them.
+    pub elements_differ: Option<String>,
 }
 
 /// Loops as they are shown together: which compete with which, and when each
@@ -383,6 +401,192 @@ impl<'a> Copies<'a> {
     }
 }
 
+/// The loop of one element of an array, or a loop that is one.
+#[derive(Clone)]
+pub struct ElementLoop<'a> {
+    /// The number of the listed loop that it is one of.
+    pub of: usize,
+    /// [`LoopSummary::group`].
+    pub group: Option<u32>,
+    pub variables: Vec<&'a str>,
+    pub share: &'a [f64],
+}
+
+/// The elements of an array that each have stocks and loops of their own, to ask
+/// where they were led by other loops than each other. Their mean, which a list
+/// shows, can be led by a loop that led in none.
+pub struct Elements(Vec<Element>);
+
+struct Element {
+    name: String,
+    /// The listed loops by their numbers, with the share that each has in it.
+    shares: BTreeMap<usize, Vec<f64>>,
+    /// Which of them led when ([`found::periods`]).
+    periods: Vec<found::Period>,
+}
+
+impl Element {
+    /// The loops that led for half of the time or more, over some rows, that any
+    /// did, the strongest first; where none did for so long, all that led.
+    fn leaders(&self, rows: &Range<usize>) -> Vec<usize> {
+        let mut led: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut all = 0;
+        for period in &self.periods {
+            let (first, end) = (
+                period.first.max(rows.start),
+                (period.last + 1).min(rows.end),
+            );
+            let time = end.saturating_sub(first);
+            all += time;
+            for &l in period.loops.iter().filter(|_| time > 0) {
+                *led.entry(l).or_default() += time;
+            }
+        }
+        if led.values().any(|time| 2 * time >= all) {
+            led.retain(|_, time| 2 * *time >= all);
+        }
+        let did = |l: usize| {
+            let share = self.shares[&l].get(rows.clone()).into_iter().flatten();
+            share.map(|s| s.abs()).sum::<f64>()
+        };
+        let mut led: Vec<(f64, usize)> = led.into_keys().map(|l| (did(l), l)).collect();
+        led.sort_by(|a, b| b.0.total_cmp(&a.0));
+        led.into_iter().map(|(_, l)| l).collect()
+    }
+}
+
+/// A loop, by its number, and the elements in which it was the strongest of those
+/// that led.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LedIn {
+    pub of: usize,
+    pub elements: Vec<String>,
+}
+
+impl Elements {
+    /// Of the loops of one partition.
+    pub fn new<'a>(loops: impl Iterator<Item = ElementLoop<'a>>) -> Elements {
+        let mut groups: Vec<Vec<ElementLoop>> = Vec::new();
+        let mut known: HashMap<Option<u32>, usize> = HashMap::new();
+        for l in loops {
+            let group = *known.entry(l.group).or_insert(groups.len());
+            if group == groups.len() {
+                groups.push(Vec::new());
+            }
+            groups[group].push(l);
+        }
+        if groups.len() < 2 {
+            return Elements(Vec::new());
+        }
+        let element = |mut of: Vec<ElementLoop>| {
+            of.sort_by_key(|l| l.of);
+            let together = of.chunk_by(|a, b| a.of == b.of);
+            let shares: BTreeMap<usize, Vec<f64>> = together
+                .map(|same| (same[0].of, together_did(same)))
+                .collect();
+            let by_loop: Vec<(usize, &[f64])> = shares.iter().map(|s| (*s.0, &s.1[..])).collect();
+            Element {
+                name: element_of(&of),
+                periods: found::periods(&by_loop),
+                shares,
+            }
+        };
+        Elements(groups.into_iter().map(element).collect())
+    }
+
+    /// What led in which over some rows, where no one loop was among those that led
+    /// in every element. One in which nothing led is not counted.
+    pub fn leaders(&self, rows: Range<usize>) -> Vec<LedIn> {
+        let mut led: Vec<LedIn> = Vec::new();
+        let mut in_all: Option<Vec<usize>> = None;
+        for element in &self.0 {
+            let leaders = element.leaders(&rows);
+            let Some(&strongest) = leaders.first() else {
+                continue;
+            };
+            match &mut in_all {
+                Some(in_all) => in_all.retain(|l| leaders.contains(l)),
+                None => in_all = Some(leaders),
+            }
+            match led.iter_mut().find(|l| l.of == strongest) {
+                Some(same) => same.elements.push(element.name.clone()),
+                None => led.push(LedIn {
+                    of: strongest,
+                    elements: vec![element.name.clone()],
+                }),
+            }
+        }
+        if in_all.is_none_or(|in_all| !in_all.is_empty()) {
+            return Vec::new();
+        }
+        led.sort_by_key(|l| std::cmp::Reverse(l.elements.len()));
+        led
+    }
+}
+
+/// How many leaders are told by name, and how many elements of each.
+pub const FEW: usize = 3;
+
+/// What led in which elements, in words, given what a loop is called: a few by
+/// name, and how many more. None where there is nothing to say.
+pub fn led_in(led: &[LedIn], id: impl Fn(usize) -> String) -> Option<String> {
+    let one = |l: &LedIn| {
+        let some = &l.elements[..l.elements.len().min(FEW)];
+        let more = match l.elements.len() - some.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!("{} in {}{more}", id(l.of), some.join(", "))
+    };
+    let mut all: Vec<String> = led.iter().take(FEW).map(one).collect();
+    match led.iter().skip(FEW).map(|l| l.elements.len()).sum() {
+        0 => {}
+        more => all.push(format!("others in {more} more")),
+    }
+    (!all.is_empty()).then(|| all.join("; "))
+}
+
+/// The share at each row of loops together: as much as all of them did, with the
+/// sign of the larger part.
+fn together_did(loops: &[ElementLoop]) -> Vec<f64> {
+    let rows = loops.iter().map(|l| l.share.len()).min().unwrap_or(0);
+    let at = |t: usize| {
+        let (net, all) = loops.iter().fold((0.0, 0.0), |(net, all), l| {
+            (net + l.share[t], all + l.share[t].abs())
+        });
+        if net < 0.0 { -all } else { all }
+    };
+    (0..rows).map(at).collect()
+}
+
+/// What to call the element of an array that some loops are of: the subscripts
+/// that all their variables have, and where there are none in common, each.
+fn element_of(loops: &[ElementLoop]) -> String {
+    let variables = loops.iter().flat_map(|l| &l.variables);
+    let subscripts = variables.filter_map(|name| {
+        let (_, subscripts) = name.split_once('[')?;
+        Some(
+            subscripts
+                .trim_end_matches(']')
+                .split(',')
+                .collect::<Vec<_>>(),
+        )
+    });
+    let all: Vec<Vec<&str>> = subscripts.collect();
+    let mut common = all.first().cloned().unwrap_or_default();
+    common.retain(|s| all.iter().all(|of| of.contains(s)));
+    if common.is_empty() {
+        let mut each: Vec<String> = Vec::new();
+        for subscripts in all.iter().map(|s| s.join(",")) {
+            if !each.contains(&subscripts) && each.len() < 3 {
+                each.push(subscripts);
+            }
+        }
+        return each.join(" > ");
+    }
+    common.join(",")
+}
+
 impl LoopAnalysis {
     /// Whether there are scores to say which loops led: not where nothing was
     /// run, nothing moved, or a conveyor or a queue keeps a run from being
@@ -437,12 +641,28 @@ impl LoopAnalysis {
         let shares = loops.iter().enumerate();
         let shares: Vec<(usize, &[f64])> = shares.map(|(i, l)| (i, &l.share[..])).collect();
         let periods = found::periods(&shares).into_iter();
+        let by_themselves = loops.iter().copied().enumerate().flat_map(|(i, l)| {
+            let all = match &l.elements[..] {
+                [] => std::slice::from_ref(l),
+                all => all,
+            };
+            all.iter().map(move |e| ElementLoop {
+                of: i,
+                group: e.group,
+                variables: e.chain.iter().map(|s| &s.name[..]).collect(),
+                share: &e.share,
+            })
+        });
+        let elements = Elements::new(by_themselves);
         let of = periods.map(|period| DominantPeriod {
             start: self.time[period.first],
             end: self.time[period.last],
             dominant_loops: period.loops.iter().map(|&l| loops[l].id.clone()).collect(),
             combined_score: period.share,
             partition: loops[period.loops[0]].partition,
+            elements_differ: led_in(&elements.leaders(period.first..period.last + 1), |l| {
+                loops[l].id.clone()
+            }),
         });
         of.collect()
     }

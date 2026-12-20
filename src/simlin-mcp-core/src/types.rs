@@ -444,6 +444,11 @@ pub struct DominantPeriodOutput {
     pub end_time: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition: Option<usize>,
+    /// Which loop led in which elements of an array (`r1 in north; b2 in south`),
+    /// where they go their own way and were not led by the same one:
+    /// `dominantLoops` are then what leads on average, which may be true of none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements_differ: Option<String>,
 }
 
 impl From<simlin_engine::loops::DominantPeriod> for DominantPeriodOutput {
@@ -453,6 +458,7 @@ impl From<simlin_engine::loops::DominantPeriod> for DominantPeriodOutput {
             start_time: dp.start,
             end_time: dp.end,
             partition: dp.partition,
+            elements_differ: dp.elements_differ,
         }
     }
 }
@@ -663,6 +669,25 @@ mod tests {
         assert_eq!(ids, [&format!("{id}[north]"), &format!("{id}[south]")]);
         assert_eq!(elements[0]["importance"].as_array().unwrap().len(), 6);
         assert!(of("level").get("loops").is_none() && of("level").get("elements").is_none());
+
+        // Where the elements have other leaders than each other, it is said which.
+        let periods = |of: &LoopsOutput| {
+            let all = serde_json::to_value(of).unwrap()["dominantLoopsByPeriod"].take();
+            all.as_array().unwrap().clone()
+        };
+        let all = periods(&of_elements);
+        assert!(!all.is_empty() && all.iter().all(|p| p.get("elementsDiffer").is_none()));
+        let apart = TestProject::new("apart")
+            .with_sim_time(0.0, 5.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_with_ranges("rate[region]", vec![("north", "0.3"), ("south", "0.05")])
+            .array_stock("people[region]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[region]", "people * rate", None)
+            .array_flow("deaths[region]", "people * 0.1", None)
+            .build_datamodel();
+        let all = periods(&LoopsOutput::of(&apart, "main"));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0]["elementsDiffer"], "r2 in north; b1 in south");
 
         // Of an array of many elements those that do the most are listed.
         let names: Vec<String> = (0..260).map(|i| format!("e{i}")).collect();

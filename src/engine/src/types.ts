@@ -678,27 +678,3 @@ export interface LoopList {
    */
   readonly scoredEvery: number;
 }
-
-/**
- * A period of time where specific loops are dominant.
- *
- * Dominance is computed WITHIN a cycle partition (a loop's importance is its
- * share of its own partition's total, so cross-partition ranking is not
- * well-defined); a result carries one period timeline per partition, and
- * `partition` says which one this period describes.
- */
-export interface DominantPeriod {
-  /** IDs of dominant loops during this period */
-  readonly dominantLoops: readonly string[];
-  /** Start time of this period */
-  readonly startTime: number;
-  /** End time of this period */
-  readonly endTime: number;
-  /**
-   * Result-scoped index naming the cycle partition this period describes
-   * (the same index space as `Loop.partition`), or `null` for a period of a
-   * loop with no parent-level partition (a module-internal loop, which
-   * competes only against itself).
-   */
-  readonly partition: number | null;
-}

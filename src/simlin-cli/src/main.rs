@@ -621,11 +621,15 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             .filter(|period| period.partition == Some(p));
         let led: Vec<String> = led
             .map(|period| {
+                let differ = period.elements_differ.iter();
                 format!(
-                    "{} to {}: {}",
+                    "{} to {}: {}{}",
                     period.start,
                     period.end,
-                    period.dominant_loops.join(", ")
+                    period.dominant_loops.join(", "),
+                    differ
+                        .map(|which| format!(" (the elements differ: {which})"))
+                        .collect::<String>()
                 )
             })
             .collect();
@@ -1260,6 +1264,19 @@ mod diagnostic_reporting_tests {
             "1 to 10: r1",
         ];
         assert_eq!(lines, listed);
+
+        let apart = simlin_engine::test_common::TestProject::new("apart")
+            .with_sim_time(0.0, 10.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_with_ranges("rate[region]", vec![("north", "0.3"), ("south", "0.05")])
+            .array_stock("people[region]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[region]", "people * rate", None)
+            .array_flow("deaths[region]", "people * 0.1", None)
+            .build_datamodel();
+        let (_, loops) = with_loops(&apart).expect("it runs");
+        let lines = loop_report(&loops.expect("its loops were asked for"));
+        let last = "1 to 10: r2 (the elements differ: r2 in north; b1 in south)";
+        assert_eq!(lines.last().map(|l| &l[..]), Some(last));
 
         // Of more loops than are listed it is said how many there are, and of more
         // than could be looked at that there are more.

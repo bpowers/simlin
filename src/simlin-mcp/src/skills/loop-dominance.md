@@ -63,6 +63,7 @@ Each `DominantPeriod` has:
 - `start_time` -- Period start time
 - `end_time` -- Period end time
 - `partition` -- Which cycle partition this period describes (the same index space as `Loop.partition`); a loop alone in its partition is trivially always-dominant there, so lead with partitions holding more than one loop
+- `elements_differ` -- Which loop led in which elements of an array (`"r1 in north; b2 in south"`), where they were not led by the same one: `dominant_loops` is then what leads on average, which may be true of none of them. `None` otherwise
 - `duration()` -- Returns `end_time - start_time`
 - `contains_loop(loop_id)` -- Check if a specific loop dominates during this period
 

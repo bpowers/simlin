@@ -24,6 +24,7 @@ def take_loops(c_loops: Any) -> Analysis:
                     start_time=float(p.start),
                     end_time=float(p.end),
                     partition=_index(p.partition),
+                    elements_differ=c_to_string(p.elements_differ),
                 )
                 for p in (c_loops.periods[i] for i in range(c_loops.period_count))
             ),

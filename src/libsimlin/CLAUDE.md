@@ -142,7 +142,7 @@ Do not add a re-export shim for that surface -- a second spelling of the same ty
   - Nothing is asked of a simulation before it is made: the loops of a run are worked out when one of these is first called, from what the run was made from (`SimState::history`), and kept (`SimState::loops`) until the run moves or a value is set.
     A run that nobody asks for its loops pays nothing.
   - `simlin_analyze_get_loops(model)` - the loops that the model's equations make, each with the sign that those settle, and Undetermined where they settle none.
-  - `simlin_analyze_get_loops_runtime(sim)` - the loops of what a simulation has run so far, with the sign each showed, who led when (`periods`), and last the model's loops that never acted.
+  - `simlin_analyze_get_loops_runtime(sim)` - the loops of what a simulation has run so far, with the sign each showed, who led when (`periods`, and where an array's elements had other leaders, which led in which), and last the model's loops that never acted.
     `budget_ms` bounds the search: loops that it cut short are not kept for the next call, and a WebAssembly build, which has no clock, takes none.
     Both list the loops that an array's elements have alike as one with each in it (`LoopAnalysis::list`), by ids that mean one loop on both and in every run of a model.
   - `simlin_analyze_get_relative_loop_score`, `simlin_analyze_get_loop_score`, `simlin_analyze_get_loop_element_count` - one loop, by its id: `r1`, or `r1[Boston]` for the one of an element; the number says which, whatever the letter.

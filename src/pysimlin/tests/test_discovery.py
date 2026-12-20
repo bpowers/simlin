@@ -225,6 +225,24 @@ class TestElements:
                 assert np.array_equal(element.behavior_time_series, share)
                 assert np.array_equal(element.score, sim.get_loop_score(births.id, element=region))
 
+    def test_it_is_said_where_the_regions_have_other_leaders(
+        self, two_regions: simlin.Model
+    ) -> None:
+        run = two_regions.run()
+        assert run.dominant_periods
+        assert all(p.elements_differ is None for p in run.dominant_periods)
+        # One that begins above its limit is led there by what holds it back.
+        run = two_regions.run(overrides={"start[south]": 500})
+        births, deaths = (
+            next(loop.id for loop in run.loops if flow in loop.variables)
+            for flow in ("births", "deaths")
+        )
+        said = run.dominant_periods[0].elements_differ
+        assert said in (
+            f"{births} in north; {deaths} in south",
+            f"{deaths} in south; {births} in north",
+        )
+
     def test_the_models_loops_have_their_elements_too(self, two_regions: simlin.Model) -> None:
         loops = two_regions.loops
         assert [(loop.loop_count, len(loop.elements)) for loop in loops] == [(2, 2), (2, 2)]
@@ -355,7 +373,8 @@ def two_regions(tmp_path: Path) -> simlin.Model:
 
     main = {
         "name": "main",
-        "stocks": [arrayed("people", "10", inflows=["births"], outflows=["deaths"])],
+        "stocks": [arrayed("people", "start", inflows=["births"], outflows=["deaths"])],
+        "auxiliaries": [arrayed("start", "10")],
         "flows": [
             arrayed("births", "people * 0.4"),
             arrayed("deaths", "people * people * 0.004"),

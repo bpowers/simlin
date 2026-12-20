@@ -241,6 +241,118 @@ fn separate_elements_are_one_line_with_each_in_it() {
     }
 }
 
+/// Places that have nothing to do with each other, each with a rate at which its
+/// people are born and one at which they die.
+fn apart(places: &[(&str, f64, f64)]) -> TestProject {
+    let names: Vec<&str> = places.iter().map(|p| p.0).collect();
+    let numbers: Vec<_> = places
+        .iter()
+        .map(|p| (p.1.to_string(), p.2.to_string()))
+        .collect();
+    let rate = |of: fn(&(String, String)) -> &String| {
+        let each = names.iter().zip(&numbers);
+        each.map(|(name, n)| (*name, of(n).as_str()))
+            .collect::<Vec<_>>()
+    };
+    TestProject::new("apart")
+        .with_sim_time(0.0, 10.0, 1.0)
+        .named_dimension("place", &names)
+        .array_with_ranges("rate[place]", rate(|n| &n.0))
+        .array_with_ranges("loss[place]", rate(|n| &n.1))
+        .array_stock("people[place]", "100", &["births"], &["deaths"], None)
+        .array_flow("births[place]", "people * rate", None)
+        .array_flow("deaths[place]", "people * loss", None)
+}
+
+/// The mean of places that go their own way can have a leader that is true of none
+/// of them, and then it is said beside it what led in which.
+#[test]
+fn where_elements_have_other_leaders_it_is_said_what_led_in_which() {
+    let said = |places: &[(&str, f64, f64)]| {
+        let periods = loops_of(&apart(places)).list().periods;
+        let of = |p: &DominantPeriod| (p.dominant_loops.join(" "), p.elements_differ.clone());
+        periods.iter().map(of).collect::<Vec<_>>()
+    };
+    let says = |led: &str, differ: &str| vec![(led.to_string(), Some(differ.to_string()))];
+    let (grows, shrinks) = ((0.3, 0.05), (0.05, 0.2));
+    let place = |name: &'static str, (rate, loss): (f64, f64)| (name, rate, loss);
+    let two = [place("north", grows), place("south", shrinks)];
+    assert_eq!(said(&two), says("r2", "r2 in north; b1 in south"));
+    // Where all of them agree there is nothing more to say, however much more one
+    // does than the other.
+    let same = [place("north", grows), place("south", (0.4, 0.3))];
+    assert_eq!(said(&same), [("r2".to_string(), None)]);
+    // One that stands still is led by nothing.
+    let still = [place("north", grows), place("south", (0.0, 0.0))];
+    assert_eq!(said(&still), [("r2".to_string(), None)]);
+    let many: Vec<_> = ["a", "b", "c", "d", "e"].map(|p| place(p, shrinks)).into();
+    let many = [&two[..], &many].concat();
+    let differ = "b1 in south, a, b and 3 more; r2 in north";
+    assert_eq!(said(&many), says("b1", differ));
+}
+
+/// What led in an element over some rows is what led there for half of the time or
+/// more, and elements differ where no loop is that in all of them.
+#[test]
+fn an_element_is_led_by_what_led_there_for_long() {
+    let one = |of, variables, group, share| ElementLoop {
+        of,
+        group: Some(group),
+        variables,
+        share,
+    };
+    let of = |loops: Vec<ElementLoop>| Elements::new(loops.into_iter());
+    let led = |of: usize, elements: &[&str]| LedIn {
+        of,
+        elements: elements.iter().map(|e| e.to_string()).collect(),
+    };
+    let (up, down) = ([0.9; 4], [-0.1; 4]);
+    let (early, late) = ([0.9, 0.9, 0.9, 0.4], [-0.1, -0.1, -0.1, -0.6]);
+    let elements = of(vec![
+        one(0, vec!["x[a,k]"], 0, &up),
+        one(1, vec!["x[a,k]"], 0, &down),
+        one(0, vec!["x[b,k]"], 1, &early),
+        one(1, vec!["x[b,k]"], 1, &late),
+    ]);
+    assert_eq!(elements.leaders(0..4), []);
+    let differ = [led(0, &["a,k"]), led(1, &["b,k"])];
+    assert_eq!(elements.leaders(3..4), differ);
+    assert_eq!(elements.leaders(4..9), []);
+
+    // Two that lead together are each a leader, so that one that has the first
+    // alone and one that has the second do not have the same, and one with both
+    // has the same as either.
+    let (half, less) = ([0.4; 4], [0.35; 4]);
+    let both = || {
+        vec![
+            one(0, vec!["x[a]"], 0, &less),
+            one(1, vec!["x[a]"], 0, &half),
+        ]
+    };
+    let with = |of: usize| one(of, vec!["x[b]"], 1, &up);
+    let third = one(1, vec!["x[c]"], 2, &up);
+    assert_eq!(of([both(), vec![with(0)]].concat()).leaders(0..4), []);
+    assert_eq!(of([both(), vec![with(1)]].concat()).leaders(0..4), []);
+    let all = of([both(), vec![with(0), third]].concat());
+    assert_eq!(all.leaders(0..4), [led(1, &["a", "c"]), led(0, &["b"])]);
+
+    // An element is called by what all its variables have, and by each where they
+    // have nothing in common; one loop at two places of it is one there.
+    let part = [0.3; 4];
+    let coupled = of(vec![
+        one(0, vec!["old[a,x]", "all[a]"], 0, &part),
+        one(0, vec!["old[a,y]", "all[a]"], 0, &part),
+        one(1, vec!["old[c]", "old[d]", "rate"], 1, &up),
+    ]);
+    assert_eq!(coupled.leaders(0..4), [led(0, &["a"]), led(1, &["c > d"])]);
+
+    // Only so many are told by name.
+    let names = ["a", "b", "c", "d", "e"];
+    let many: Vec<LedIn> = (0..5).map(|l| led(l, &names[l..=l])).collect();
+    let told = led_in(&many, |l| format!("r{l}")).unwrap();
+    assert_eq!(told, "r0 in a; r1 in b; r2 in c; others in 2 more");
+}
+
 /// Where elements meet in a total none of their loops is said to lead: each is a
 /// small part of what limits them all.
 #[test]

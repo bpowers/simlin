@@ -3048,6 +3048,13 @@
                 "items": {
                   "$ref": "#/$defs/LoopShare"
                 }
+              },
+              "elementsDiffer": {
+                "description": "Which loop led in which elements of an array (`L1 in north; L2 in south`),\nwhere each has stocks of its own and no one loop was among those that led in\nall of them: `leaders` are then what leads on average, which may be true of\nnone. In an element those lead that together, with one polarity, make half\nof what goes on there, and the strongest is named. Not told with `through`.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [

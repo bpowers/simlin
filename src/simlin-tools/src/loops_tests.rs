@@ -1495,6 +1495,41 @@ fn the_loops_of_an_arrays_elements_are_one_with_each_in_it() {
     assert!(is_reinforcing("") && is_reinforcing("[south]") && !is_reinforcing("[west]"));
 }
 
+/// Where the elements of an array are led by other loops than each other, a span says
+/// what led in which, and the loops that it names are listed.
+#[test]
+fn a_span_says_where_elements_have_other_leaders() {
+    let spans = |rates: [(&str, &str); 2], through: Value| {
+        let regions = TestProject::new("regions")
+            .with_sim_time(0.0, 10.0, 1.0)
+            .named_dimension("region", &["north", "south"])
+            .array_with_ranges("rate[region]", rates.to_vec())
+            .array_stock("Population[region]", "10", &["births"], &["deaths"], None)
+            .array_flow("births[region]", "Population * rate", None)
+            .array_flow("deaths[region]", "Population * 0.1", None);
+        let mut host = Host::from_test_project(&regions);
+        let output = analyze(&mut host, &mut Session::new("main"), through);
+        let births = only_loop(&output, "reinforcing")["id"].clone();
+        let balancing = &output["partitions"][0]["loops"];
+        let deaths = balancing.as_array().unwrap().iter();
+        let deaths = deaths.filter(|l| l["polarity"] == "balancing");
+        let deaths = deaths.map(|l| l["id"].clone()).next();
+        let spans = output["partitions"][0]["dominance"].as_array().unwrap();
+        assert_eq!(spans.len(), 1, "{output}");
+        (births, deaths, spans[0].get("elementsDiffer").cloned())
+    };
+    let apart = [("north", "0.5"), ("south", "0.09")];
+    let (births, deaths, said) = spans(apart, json!({}));
+    let of = |id: Value| id.as_str().unwrap().to_string();
+    let differ = format!("{} in north; {} in south", of(births), of(deaths.unwrap()));
+    assert_eq!(said, Some(json!(differ)));
+    assert_eq!(
+        spans([("north", "0.5"), ("south", "0.4")], json!({})).2,
+        None
+    );
+    assert_eq!(spans(apart, json!({"through": "births"})).2, None);
+}
+
 /// The loop of an array has one id from structure as from a run, and so has that of
 /// each element.
 #[test]

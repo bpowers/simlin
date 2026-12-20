@@ -569,6 +569,11 @@ for loop in run.loops:
         print(f"{one.id}: {one.average_importance():.3f}")
 ```
 
+What `run.dominant_periods` says of an array is what holds of its elements on
+average. Where they go their own way and are led by different loops in a period,
+`period.elements_differ` says which led in which (`"r1 in north; b2 in south"`);
+it is `None` where they agree.
+
 Where the elements of an array meet in a total, no loop is said to lead and
 there are no dominant periods: each element's loop is a small part of what limits
 them all.

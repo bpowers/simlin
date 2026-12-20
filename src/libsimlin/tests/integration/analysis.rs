@@ -1993,6 +1993,18 @@ fn test_raw_loop_score_per_element_access() {
             assert!((bare[t] - mean).abs() < 1e-12, "step {t}: {}", bare[t]);
         }
 
+        // More die than are born in one of them, and not in the other.
+        let of_run = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        assert!(err.is_null());
+        let periods = std::slice::from_raw_parts((*of_run).periods, (*of_run).period_count);
+        assert_eq!(periods.len(), 1);
+        let differ = CStr::from_ptr(periods[0].elements_differ).to_str().unwrap();
+        assert!(
+            differ.contains(" in boston") && differ.contains(" in nyc"),
+            "{differ}"
+        );
+        simlin_free_loops(of_run);
+
         // Error surface is shared with the relative accessor.
         let res = read_raw_loop_series(sim, &format!("{loop_id}[Tokyo]"));
         assert!(
@@ -2334,6 +2346,7 @@ fn a_runs_loops_have_their_scores_and_say_that_they_are_all() {
         let led = c_string_array(periods[0].dominant_loops, periods[0].dominant_loop_count);
         assert_eq!((led, periods[0].partition), (vec!["r1".to_string()], 0));
         assert_eq!((periods[0].start, periods[0].end), (1.0, 20.0));
+        assert!(periods[0].elements_differ.is_null());
 
         let told = told_loops(loops);
         assert_eq!((told.len(), &told[0].id[..]), (1, "r1"));

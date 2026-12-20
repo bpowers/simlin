@@ -48,6 +48,12 @@ class DominantPeriod:
     (the same index space as :attr:`Loop.partition` /
     :attr:`Analysis.partitions`)."""
 
+    elements_differ: str | None = None
+    """Which loop led in which elements of an array (``"r1 in north; b2 in south"``),
+    where they go their own way and were not led by the same one:
+    :attr:`dominant_loops` are then what leads on average, which may be true of none
+    of them. ``None`` otherwise."""
+
     def duration(self) -> float:
         """Calculate the duration of this period.
 

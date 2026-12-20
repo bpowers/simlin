@@ -268,6 +268,11 @@ typedef struct {
   // Its place in the partitions of the same result, or -1 for a loop that is in
   // none.
   int32_t partition;
+  // Which loop led in which elements of an array, such as "r1 in north; b2 in
+  // south", where they go their own way and were not led by the same one: those
+  // above are then what leads on average, which may be true of none. Null
+  // otherwise.
+  char *elements_differ;
 } SimlinDominantPeriod;
 
 // List of loops returned by analysis

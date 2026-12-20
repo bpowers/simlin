@@ -57,7 +57,7 @@ use serde::{Deserialize, Serialize};
 use schemars::JsonSchema;
 
 use simlin_base::datamodel::{self, Variable};
-use simlin_engine::loops::{self as engine, LinkPolarity, LoopPolarity, StepSign};
+use simlin_engine::loops::{self as engine, LedIn, LinkPolarity, LoopPolarity, StepSign};
 use simlin_engine::ltm_dominance::{
     LEAD_TIE, MeanShares, leader_by_step, leader_timeline, strongest,
 };
@@ -279,6 +279,13 @@ pub struct DominanceSpan {
     pub from: f64,
     pub to: f64,
     pub leaders: Vec<LoopShare>,
+    /// Which loop led in which elements of an array (`L1 in north; L2 in south`),
+    /// where each has stocks of its own and no one loop was among those that led in
+    /// all of them: `leaders` are then what leads on average, which may be true of
+    /// none. In an element those lead that together, with one polarity, make half
+    /// of what goes on there, and the strongest is named. Not told with `through`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elements_differ: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1391,6 +1398,8 @@ struct Span {
     start: usize,
     end: usize,
     leaders: Vec<(usize, f64)>,
+    /// What led in which elements of an array, if not the same in all.
+    elements: Vec<LedIn>,
 }
 
 /// The dominance timeline of a partition's loops over a run of `steps` saved
@@ -1447,6 +1456,7 @@ fn timeline(loops: &[&AnalyzedLoop], steps: usize, counts: impl Fn(usize) -> boo
                     start: span.start,
                     end: span.end,
                     leaders: named,
+                    elements: vec![],
                 });
             }
         }
@@ -1559,13 +1569,18 @@ struct Group<'a> {
 
 impl Group<'_> {
     /// The members the timeline names, most important first: every span's
-    /// leader and rivals, or without `rivals` its leader alone.
+    /// leader and rivals, or without `rivals` its leader alone, and what led in
+    /// elements that differ.
     fn named(&self, rivals: bool) -> Vec<usize> {
         let per_span = if rivals { MAX_LEADERS } else { 1 };
         let mut named: Vec<usize> = self
             .spans
             .iter()
-            .flat_map(|span| span.leaders.iter().take(per_span).map(|&(i, _)| i))
+            .flat_map(|span| {
+                let of_elements = span.elements.iter().take(engine::FEW);
+                let leaders = span.leaders.iter().take(per_span).map(|&(i, _)| i);
+                leaders.chain(of_elements.map(|led| led.of))
+            })
             .collect();
         named.sort_unstable();
         named.dedup();
@@ -1613,11 +1628,25 @@ impl<'a> Selection<'a> {
                         .then(a.key.cmp(&b.key))
                 });
                 let matching: Vec<bool> = members.iter().map(|l| matches(l)).collect();
-                let spans = if analysis.can_lead(partition) {
+                let mut spans = if analysis.can_lead(partition) {
                     timeline(&members, analysis.times.len(), |i| matching[i])
                 } else {
                     vec![]
                 };
+                if matching.iter().all(|m| *m) {
+                    let elements =
+                        engine::Elements::new(members.iter().enumerate().flat_map(|(of, l)| {
+                            l.by_element().map(move |e| engine::ElementLoop {
+                                of,
+                                group: e.group,
+                                variables: e.chain.iter().map(|step| &step.node[..]).collect(),
+                                share: &e.rel,
+                            })
+                        }));
+                    for span in &mut spans {
+                        span.elements = elements.leaders(span.start..span.end);
+                    }
+                }
                 Group {
                     partition,
                     members,
@@ -1751,6 +1780,7 @@ impl<'a> Selection<'a> {
                                     share: rounded_share(s),
                                 })
                                 .collect(),
+                            elements_differ: engine::led_in(&span.elements, |i| ids[&i].clone()),
                         })
                         .collect(),
                     loops: members

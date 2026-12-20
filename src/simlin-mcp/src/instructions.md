@@ -101,6 +101,7 @@ ReadModel returns loop analysis data from the Loops That Matter (LTM) algorithm:
 - `dominantLoopsByPeriod`: Time intervals showing which loop dominates, computed per cycle partition (a loop's importance is its share WITHIN its partition, so dominance across partitions is not comparable). The list carries one period timeline per partition, in the order of the loops. A partition where elements of an array meet in a total (a `SUM` that every element reads) has no periods, since each element's loop is a small part of what limits them all and none of them leads. Each period has:
   - `startTime`, `endTime`: Time range
   - `dominantLoops`: The `loopId`s of the loops that dominate during this period
+  - `elementsDiffer`: Present where the elements of an array go their own way and were not led by the same loop: which loop led in which (`r1 in north; b2 in south`). `dominantLoops` is then what leads on average, which may be true of none of them, so name the loops by element
   - `partition`: Index into `partitions` naming which cycle partition this period describes (the same index space as each loop's `partition`); absent for loops with no partition metadata
 
 ### Naming loops with setLoopName
