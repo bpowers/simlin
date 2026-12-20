@@ -578,7 +578,20 @@ impl Lower<'_> {
             let map = self.flat.dims.read(d.dim, spelled, a.dim, &self.names);
             return Ok(Subscript::At(self.index_on(cx, a, map, d, v, false, span)?));
         }
-        not_over(self.names.str(name), span)
+        let mut wrong = not_over(self.names.str(name), span);
+        // What goes along an array can go along that one, by a star.
+        if let Err(wrong) = &mut wrong
+            && read == Read::Through
+            && self.star_of(name, d, span).is_ok()
+        {
+            let part = if spelled == d.dim {
+                String::new()
+            } else {
+                format!(":{}", self.names.str(name))
+            };
+            wrong.message += &format!(": write '*{part}' for all of its elements");
+        }
+        wrong
     }
 
     /// `*:Part`: the elements of another dimension that `d` has all of.

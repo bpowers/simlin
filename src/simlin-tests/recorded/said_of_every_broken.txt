@@ -1324,7 +1324,7 @@ a letter less: 2 1 2 #bb346215
 an element's name for another: 1 #45988de3
 a variable's name for another: 2 #d2c81095
 two equations swapped: 2 2 2 #f029c4ca
-one equation for a whole array: 2 2 3 #ec1aa39b
+one equation for a whole array: 2 2 3 #8e385a43
 something wrong after what is not ASCII: 2 2 2 #50f2edc1
 a circle and a name of nothing: 6 2 2 #561e1c60
 four at once: 3 3 3 #48aedf11
@@ -1353,7 +1353,7 @@ a letter less: 0 1 0 #b4c5801d
 an element's name for another: 0 #811c9dc5
 a variable's name for another: 1 #c2bf21e2
 two equations swapped: 3 2 3 #84371183
-one equation for a whole array: 1 2 2 #74a2cecc
+one equation for a whole array: 1 2 2 #2db35863
 something wrong after what is not ASCII: 1 1 1 #1ee12c14
 a circle and a name of nothing: 1 1 1 #d946bd62
 four at once: 2 3 5 #adf7603c
@@ -1458,7 +1458,7 @@ a letter less: 2 2 2 #656a829e
 an element's name for another: 2 2 #d461b205
 a variable's name for another: 1 2 #2d361edb
 two equations swapped: 2 3 5 #0b547312
-one equation for a whole array: 2 2 2 #d0d5cc3e
+one equation for a whole array: 2 2 2 #f05ce557
 something wrong after what is not ASCII: 2 2 1 #19363e77
 a circle and a name of nothing: 2 2 2 #4ddf2700
 four at once: 6 6 2 #908381f5
@@ -1487,7 +1487,7 @@ a letter less: 1 1 1 #2e58813f
 an element's name for another: 1 #24a17b4f
 a variable's name for another: 0 #811c9dc5
 two equations swapped: 1 3 2 #986fac2b
-one equation for a whole array: 3 1 1 #4460bd5d
+one equation for a whole array: 3 1 1 #be676a84
 something wrong after what is not ASCII: 1 1 1 #4087ec2f
 a circle and a name of nothing: 1 1 1 #b26c363b
 four at once: 5 5 4 #703dcd40
@@ -3157,7 +3157,7 @@ a letter less: 1 1 1 #a684caea
 an element's name for another: 1 1 1 #f3a8d057
 a variable's name for another: 0 1 #5ba1ef03
 two equations swapped: 2 1 2 #37ff24c4
-one equation for a whole array: 2 1 2 #ba7e3c85
+one equation for a whole array: 2 1 2 #c3961092
 no tables: 0 0 0 #811c9dc5
 something wrong after what is not ASCII: 1 1 1 #e28adef7
 a circle and a name of nothing: 1 1 1 #12cbce45
@@ -3189,7 +3189,7 @@ a letter less: 1 1 1 #33de8fa8
 an element's name for another: 1 1 #6684c72b
 a variable's name for another: 1 0 1 #a8f651b3
 two equations swapped: 2 0 0 #a51fb9dd
-one equation for a whole array: 1 2 2 #eafa9d0b
+one equation for a whole array: 1 2 2 #6bf7c96c
 no tables: 0 0 0 #811c9dc5
 something wrong after what is not ASCII: 1 1 1 #5c239c1e
 a circle and a name of nothing: 1 1 1 #a589b7f3
@@ -4775,7 +4775,7 @@ a name misspelt: 1 1 #1ce54152
 a letter less: 0 0 1 #9e9002a3
 a variable's name for another: 1 1 0 #35330429
 two equations swapped: 1 0 1 #76c4fb3f
-one equation for a whole array: 1 1 5 #bb15c281
+one equation for a whole array: 1 1 5 #da6065f2
 something wrong after what is not ASCII: 1 1 1 #003ac1ef
 a circle and a name of nothing: 8 1 1 #d56d9e4f
 four at once: 3 3 3 #e27f041b
@@ -9377,33 +9377,33 @@ something wrong after what is not ASCII: 1 1 1 #00fe0d6b
 a circle and a name of nothing: 1 1 1 #55574626
 four at once: 1 2 2 #3a16ec18
 == test/test-models/tests/min_max_1arg/test_min_max_1arg.xmile
-a variable is gone: 2 2 2 #c8c31c4f
-two variables of one name: 4 4 4 #7458f3da
-no equation: 3 3 3 #b8f72dd2
-a name of nothing: 3 3 3 #4d6a5f4b
-a subscript of nothing: 3 3 3 #4d6a5f4b
-no end: 3 3 3 #7612dfd3
-no equation's letter: 3 3 3 #bdb12b2c
-no such function: 3 3 3 #4d6a5f4b
-too few arguments: 3 3 3 #4d6a5f4b
-too many arguments: 3 3 3 #4d6a5f4b
-a circle: 3 3 3 #4d6a5f4b
+a variable is gone: 2 2 2 #d8a63590
+two variables of one name: 4 4 4 #b519fe52
+no equation: 3 3 3 #19f8381a
+a name of nothing: 3 3 3 #2bf1cb97
+a subscript of nothing: 3 3 3 #2bf1cb97
+no end: 3 3 3 #f7a893ea
+no equation's letter: 3 3 3 #522beb2b
+no such function: 3 3 3 #2bf1cb97
+too few arguments: 3 3 3 #2bf1cb97
+too many arguments: 3 3 3 #2bf1cb97
+a circle: 3 3 3 #2bf1cb97
 no dimension: 3 3 3 #7fdee7d1
-two dimensions of one name: 4 4 4 #a8757e57
-an element is gone: 3 3 3 #4d6a5f4b
+two dimensions of one name: 4 4 4 #b96780bb
+an element is gone: 3 3 3 #2bf1cb97
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 4 4 4 #6409c8ce
-a clock that stands still: 3 3 3 #4d6a5f4b
-a clock that goes back: 3 3 3 #4d6a5f4b
-an equation cut short: 3 2 3 #aca926d3
-a letter less: 3 3 3 #51ab51a7
-an element's name for another: 3 3 #6d1fd8df
-a variable's name for another: 3 3 #27c16136
-two equations swapped: 3 3 3 #a415bcff
+two models of one name: 4 4 4 #1a419392
+a clock that stands still: 3 3 3 #2bf1cb97
+a clock that goes back: 3 3 3 #2bf1cb97
+an equation cut short: 3 2 3 #cd21197c
+a letter less: 3 3 3 #900ea0e8
+an element's name for another: 3 3 #8027f923
+a variable's name for another: 3 3 #ec7eae19
+two equations swapped: 3 3 3 #104f4e07
 one equation for a whole array: 3 3 3 #a17baa77
-something wrong after what is not ASCII: 3 3 3 #0c04565b
-a circle and a name of nothing: 3 3 3 #4d6a5f4b
-four at once: 3 2 2 #76a1fdea
+something wrong after what is not ASCII: 3 3 3 #4e884557
+a circle and a name of nothing: 3 3 3 #2bf1cb97
+four at once: 3 2 2 #0aaee897
 == test/test-models/tests/model_doc/model_doc.mdl
 a variable is gone: 0 0 0 #811c9dc5
 two variables of one name: 1 1 1 #f0719ac6
@@ -10874,7 +10874,7 @@ a letter less: 1 1 1 #8d66a22c
 an element's name for another: 1 1 1 #61b25fc2
 a variable's name for another: 1 0 1 #8e49682d
 two equations swapped: 13 0 0 #d07ec41a
-one equation for a whole array: 2 1 1 #ed6c624d
+one equation for a whole array: 2 1 1 #d622aff5
 something wrong after what is not ASCII: 1 1 1 #2b9372b1
 a circle and a name of nothing: 1 1 1 #5a573001
 four at once: 3 4 2 #78de866a
@@ -10904,7 +10904,7 @@ a letter less: 7 6 6 #aefde107
 an element's name for another: 7 6 #dee5be2d
 a variable's name for another: 6 7 7 #1f881e07
 two equations swapped: 6 6 #d11c9dbd
-one equation for a whole array: 6 8 8 #c4e4d058
+one equation for a whole array: 6 8 8 #7dd6b2ac
 something wrong after what is not ASCII: 6 6 7 #e4006ef1
 a circle and a name of nothing: 6 6 6 #03a5cfd7
 four at once: 12 9 7 #c5875ccb
@@ -11984,7 +11984,7 @@ a letter less: 1 1 1 #56454d0a
 an element's name for another: 1 0 #694af473
 a variable's name for another: 1 1 #3c512303
 two equations swapped: 4 1 3 #462887ee
-one equation for a whole array: 2 2 1 #b4c91694
+one equation for a whole array: 2 2 1 #af9acfee
 something wrong after what is not ASCII: 1 1 1 #d17f258a
 a circle and a name of nothing: 1 1 5 #b9955318
 four at once: 1 4 3 #3fb4e045
@@ -12013,7 +12013,7 @@ a name misspelt: 1 1 #49c54f25
 a letter less: 1 1 1 #e298113b
 an element's name for another: 0 1 #552be25e
 two equations swapped: 0 #811c9dc5
-one equation for a whole array: 5 2 1 #a6efc19d
+one equation for a whole array: 5 2 1 #f8b6bbaa
 something wrong after what is not ASCII: 1 1 1 #6974d5b9
 a circle and a name of nothing: 5 5 1 #9cba3667
 four at once: 2 3 2 #ba73b3ad
@@ -12042,7 +12042,7 @@ a letter less: 1 0 1 #24128881
 an element's name for another: 1 #c8093f42
 a variable's name for another: 1 #14ad338e
 two equations swapped: 1 1 2 #407e2e3e
-one equation for a whole array: 1 2 2 #314f19d4
+one equation for a whole array: 1 2 2 #47cd73c2
 something wrong after what is not ASCII: 1 1 1 #f52c0c5b
 a circle and a name of nothing: 5 1 1 #87d41c4a
 four at once: 0 3 2 #fb213585
@@ -12946,7 +12946,7 @@ a letter less: 0 1 1 #66a0ab74
 an element's name for another: 0 1 #1a483f6c
 a variable's name for another: 1 0 1 #1be07c26
 two equations swapped: 0 11 16 #f8615b2d
-one equation for a whole array: 1 1 22 #4b7e75b1
+one equation for a whole array: 1 1 22 #72e43de3
 something wrong after what is not ASCII: 1 1 1 #a08ce1e2
 a circle and a name of nothing: 1 4 1 #1532de65
 four at once: 3 4 1 #61d46e87
@@ -13124,7 +13124,7 @@ a letter less: 1 1 1 #0f4d6a19
 an element's name for another: 1 1 #7d7ee893
 a variable's name for another: 0 1 #4d320f0f
 two equations swapped: 0 2 1 #6e905745
-one equation for a whole array: 1 1 1 #5b25b3ca
+one equation for a whole array: 1 1 1 #fdcf25d7
 something wrong after what is not ASCII: 1 1 1 #ae5eb5f1
 a circle and a name of nothing: 1 1 1 #c33dcc2a
 four at once: 1 3 2 #a1674812

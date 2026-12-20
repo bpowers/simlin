@@ -360,6 +360,22 @@ fn what_is_wrong_with_arrays() {
                 Dimensions,
                 "the equation is not over the dimension 'd'",
             ),
+            // Under a function that goes along an array that is easily meant (#1052).
+            (
+                "y = SUM(x[D])",
+                Dimensions,
+                "the equation is not over the dimension 'd': write '*' for all of its elements",
+            ),
+            (
+                "dim E = p of D\ny[D] = SUM(x[E] * 2)",
+                Dimensions,
+                "the equation is not over the dimension 'e': write '*:e' for all of its elements",
+            ),
+            (
+                "dim G = g\ny[D] = SUM(x[G])",
+                Dimensions,
+                "the equation is not over the dimension 'g'",
+            ),
             (
                 "y[p] = 1\ny[D] = 1\nz[D] = y[D,D]",
                 Dimensions,
