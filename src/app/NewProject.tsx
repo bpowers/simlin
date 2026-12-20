@@ -6,7 +6,7 @@ import * as React from 'react';
 import clsx from 'clsx';
 
 import { fromUint8Array } from '@simlin/core/base64';
-import { modelFileExtension, type ModelFile } from '@simlin/core/model-file';
+import { modelFileExtension, type ModelFile, type ModelFileExtension } from '@simlin/core/model-file';
 
 import {
   Accordion,
@@ -19,6 +19,7 @@ import {
   TextField,
   ExpandMoreIcon,
 } from '@simlin/diagram';
+import { formatToSaveInto } from '@simlin/diagram/imported-file';
 
 import { Project } from './Project';
 import { User } from './User';
@@ -113,6 +114,8 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | undefined>(undefined);
+  // The chosen file, once it is read and the server will be asked to keep it.
+  const [toKeep, setToKeep] = React.useState<{ name: string; extension: ModelFileExtension } | undefined>(undefined);
   // Created without the file it was imported from, which the person is told
   // before they go on to it.
   const [withoutFile, setWithoutFile] = React.useState<{ project: Project; fileName: string } | undefined>(undefined);
@@ -234,11 +237,14 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     }
     const reading = readModel(file);
     chosen.current = reading;
+    setToKeep(undefined);
     const read = await reading;
     // Another may have been chosen since.
     if (chosen.current === reading) {
       setErrorMsg(read.kind === 'read' ? undefined : read.problem);
       chosen.current = read.kind === 'read' ? reading : undefined;
+      const original = read.kind === 'read' ? read.imported.original : undefined;
+      setToKeep(original && { name: file.name, extension: original.extension });
     }
   };
 
@@ -347,6 +353,16 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
                   </Button>
                 </div>
                 <div className={styles.gridCol12}>
+                  {/* Always there, so that it is read out when it is filled. */}
+                  <p role="status" className={clsx(typography.body2, styles.toKeep)}>
+                    {toKeep
+                      ? `Simlin keeps a copy of ${toKeep.name}` +
+                        (formatToSaveInto(toKeep.extension) === undefined
+                          ? ''
+                          : ', so that you can download it with your changes') +
+                        '. Only you can get it.'
+                      : ''}
+                  </p>
                   <FormControlLabel
                     control={<Checkbox checked={isPublic} onChange={handlePublicChecked} />}
                     label="Publicly accessible"

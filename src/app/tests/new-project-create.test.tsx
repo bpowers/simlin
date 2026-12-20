@@ -184,6 +184,55 @@ describe('a model file that is imported', () => {
     expect(Buffer.from(sent[0].original!.text).equals(Buffer.from(contents))).toBe(true);
   });
 
+  describe('is said to be kept, before Create is pressed,', () => {
+    const latin1 = new Uint8Array(
+      Buffer.from(`${Buffer.from(bytesOf(FISH)).toString('latin1')}<!-- \u00e9 -->`, 'latin1'),
+    );
+    const said = (): string => screen.getByRole('status').textContent!;
+
+    async function choose(container: HTMLElement, name: string, contents: Uint8Array<ArrayBuffer>): Promise<void> {
+      const file = new File([contents], name);
+      fireEvent.change(container.querySelector('#xmile-model-file')!, { target: { files: [file] } });
+      // Until it is read there is nothing to say, nor is what was said of another.
+      expect(said()).toBe('');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    function form(): HTMLElement {
+      const user = { id: 'tester' } as unknown as User;
+      const { container } = render(<NewProject user={user} onProjectCreated={() => {}} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+      expect(said()).toBe('');
+      return container;
+    }
+
+    // What the menu will offer of each kind is in editor-download.test.tsx of src/diagram.
+    it.each([
+      ['fish.stmx', FISH, 'so that you can download it with your changes'],
+      ['fish.itmx', FISH, 'so that you can download it with your changes'],
+      ['fish.xmile', FISH, 'so that you can download it with your changes'],
+      ['tea.mdl', 'test/test-models/samples/teacup/teacup.mdl', undefined],
+    ])('for what it can be used for (%s)', async (name, file, use) => {
+      await choose(form(), name, bytesOf(file));
+      await waitFor(() =>
+        expect(said()).toBe(`Simlin keeps a copy of ${name}${use ? `, ${use}` : ''}. Only you can get it.`),
+      );
+    });
+
+    it('only while it is so: not of a file that is not UTF-8, or that is no model', async () => {
+      const container = form();
+      for (const [name, contents] of [
+        ['old.stmx', latin1],
+        ['no.stmx', new Uint8Array(Buffer.from('no model'))],
+      ] as const) {
+        await choose(container, 'fish.stmx', bytesOf(FISH));
+        await waitFor(() => expect(said()).toContain('keeps a copy of fish.stmx'));
+        await choose(container, name, contents);
+        expect(said()).toBe('');
+      }
+    });
+  });
+
   /** The person is told, and goes on from there. */
   async function isTold(name: string, onProjectCreated: ReturnType<typeof rs.fn>, project: unknown): Promise<void> {
     await waitFor(() => expect(screen.getByRole('heading').textContent).toBe('Your project is ready'));

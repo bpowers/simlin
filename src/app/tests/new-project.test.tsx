@@ -29,6 +29,7 @@ const { dispose, serializeProtobuf, serializeJson, open, openVensim, projectFrom
 
 rs.mock('@simlin/engine', () => ({
   Project: { open, openVensim },
+  SimlinSaveFormat: {},
 }));
 
 rs.mock('@simlin/core/datamodel', () => ({ projectFromJson }));

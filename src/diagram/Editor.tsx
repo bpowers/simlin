@@ -1413,7 +1413,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
 
   const handleDownloadImported = React.useCallback(async (): Promise<void> => {
     const { importedFile } = latest.current.props;
-    const format = formatToSaveInto(importedFile);
+    const format = importedFile && formatToSaveInto(importedFile.extension);
     if (importedFile === undefined || format === undefined) {
       return;
     }
@@ -1447,7 +1447,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const onDelete = !latest.current.props.readOnlyMode ? latest.current.props.onDeleteProject : undefined;
     const { importedFile } = latest.current.props;
     const imported =
-      importedFile !== undefined && formatToSaveInto(importedFile) !== undefined
+      importedFile !== undefined && formatToSaveInto(importedFile.extension) !== undefined
         ? { extension: importedFile.extension, download: handleDownloadImported }
         : undefined;
 

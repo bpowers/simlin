@@ -18,6 +18,7 @@ For product design context (users, brand, design principles, tokens), see [docs/
   `e2e/leaving.spec.ts` leaves projects and closes tabs with a slow engine, a slow server and one that refuses.
 - `NewProject.tsx` -- New project creation flow.
   A model file that is imported is sent along as it is, for the server to keep, if it is UTF-8 (any other could not be given back byte for byte).
+  The form says that it is kept as soon as it is read, and for what, by the table the editor offers the download from (`@simlin/diagram/imported-file`).
   When the server does not keep it, which its answer shows, the person is told before the project opens
 - `NewUser.tsx` -- New user onboarding
 - `index.tsx` -- Application entry point

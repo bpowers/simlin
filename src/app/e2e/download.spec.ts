@@ -31,7 +31,13 @@ async function importFile(page: Page, name: string, file: string | { name: strin
   await page.getByLabel('Project Name').fill(name);
   await page.getByRole('button', { name: 'Advanced' }).click();
   const chosen = typeof file === 'string' ? file : { ...file, mimeType: 'application/octet-stream' };
+  await expect(page.getByRole('status')).toHaveText('');
   await page.locator('#xmile-model-file').setInputFiles(chosen);
+  if (typeof file === 'string') {
+    await expect(page.getByRole('status')).toHaveText(
+      `Simlin keeps a copy of ${path.basename(file)}, so that you can download it with your changes. Only you can get it.`,
+    );
+  }
   await page.getByRole('button', { name: 'Create' }).click();
 }
 

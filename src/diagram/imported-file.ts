@@ -24,7 +24,7 @@ const FORMATS: Readonly<Partial<Record<ModelFileExtension, SimlinSaveFormat>>> =
   xmile: SimlinSaveFormat.Xmile,
 };
 
-/** The format of a file, if a project can be saved into it. */
-export function formatToSaveInto(file: ImportedFile | undefined): SimlinSaveFormat | undefined {
-  return file && FORMATS[file.extension];
+/** The format of a kind of file, if a project can be saved into one. */
+export function formatToSaveInto(extension: ModelFileExtension): SimlinSaveFormat | undefined {
+  return FORMATS[extension];
 }

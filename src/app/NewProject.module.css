@@ -56,3 +56,16 @@
 .gridCol12 {
   grid-column: span 12;
 }
+
+.toKeep {
+  /* As wide as the form is without it, which would else jump as it is filled. */
+  width: 0;
+  min-width: 100%;
+  color: var(--color-text-muted);
+  /* A file's name has no spaces to break at. */
+  overflow-wrap: anywhere;
+}
+
+.toKeep:not(:empty) {
+  margin-bottom: var(--spacing-2);
+}
