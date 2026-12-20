@@ -16,6 +16,7 @@ import { act, fireEvent } from '@testing-library/react';
 import type { JsonProject, JsonView } from '@simlin/engine';
 import { DiagramDocument } from '@simlin/engine/diagram-document';
 
+import * as newDiagramEditor from '../scene-canvas/open';
 import { DiagramSession } from '../scene-canvas/session';
 import { A, aux, B, by, M, NOTHING, PROJECT, X, Y } from './support/behaviour-project';
 import { loadEngine } from './support/engine';
@@ -155,6 +156,8 @@ describe('the new diagram editor', () => {
       expect(choice()!.checked).toBe(false);
       fireEvent.click(choice()!);
       expect(chosen).toEqual([true]);
+      p.set({ oldDiagramEditor: true });
+      expect(choice()!.checked).toBe(true);
       p.set({ onOldDiagramEditorChange: undefined });
       expect(choice()).toBeNull();
     });
@@ -193,6 +196,9 @@ describe('the new diagram editor', () => {
       expect(await p.element('y')).toMatchObject({ x: 480, y: 200 });
       p.drag(X, by(X, 0, 60));
       expect(await p.element('x')).toMatchObject({ x: 200, y: 260 });
+      // Nothing is asked of the diagram that is gone.
+      p.key('Delete');
+      expect(await p.element('x')).toBeUndefined();
     });
 
     it('the project is opened again only once no edit is on its way, and nothing is made meanwhile', async () => {
@@ -226,6 +232,18 @@ describe('the new diagram editor', () => {
       const elements = await p.elements();
       expect(['first', 'second'].map((name) => elements.find((el) => named(el) === name)?.uid)).toEqual([22, 23]);
       expect(await p.element('y')).toMatchObject({ x: 450, y: 200 });
+    });
+
+    it('that is also so when it cannot be loaded', async () => {
+      rs.spyOn(console, 'error').mockImplementation(() => {});
+      const p = await Person.open('svg', PROJECT);
+      rs.spyOn(newDiagramEditor, 'loadEngine').mockRejectedValue(new TypeError('Failed to fetch'));
+      p.set({ oldDiagramEditor: false });
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      await p.untilDrawn();
+      expect(document.body.textContent).toContain('so you have the old one until you reload');
+      p.drag(X, by(X, 0, 60));
+      expect(await p.element('x')).toMatchObject({ x: 200, y: 260 });
     });
 
     it('that is also so when it cannot open the project at all', async () => {
@@ -731,6 +749,21 @@ describe('the new diagram editor', () => {
   });
 
   it('H2: mounts twice, as React`s strict mode has it, and leaves nothing behind', async () => {
+    const listens: Array<readonly [EventTarget, string, unknown]> = [];
+    for (const target of [document, window]) {
+      const [add, remove] = [target.addEventListener.bind(target), target.removeEventListener.bind(target)];
+      rs.spyOn(target, 'addEventListener').mockImplementation((type: string, listener: unknown, options?: unknown) => {
+        listens.push([target, type, listener]);
+        add(type, listener as EventListener, options as boolean);
+      });
+      rs.spyOn(target, 'removeEventListener').mockImplementation(
+        (type: string, listener: unknown, options?: unknown) => {
+          const at = listens.findIndex(([t, e, l]) => t === target && e === type && l === listener);
+          listens.splice(at, at === -1 ? 0 : 1);
+          remove(type, listener as EventListener, options as boolean);
+        },
+      );
+    }
     const [opened, closed] = [rs.spyOn(DiagramDocument, 'open'), rs.spyOn(DiagramDocument.prototype, 'dispose')];
     const p = await Person.open('scene', PROJECT, {}, true);
     p.drag(Y, by(Y, 30, 0));
@@ -744,6 +777,8 @@ describe('the new diagram editor', () => {
     const follow = rs.spyOn(DiagramSession.prototype, 'follow');
     const live = p.surface()!;
     p.leaveEditor();
+    // React listens to this one for as long as there is a page.
+    expect(listens.map(([, type]) => type).filter((type) => type !== 'selectionchange')).toEqual([]);
     const paints = p.paints();
     expect(opened.mock.results.length).toBe(closed.mock.calls.length);
     p.clock.flush();

@@ -163,6 +163,16 @@ for (const canvas of ['svg', 'scene'] as readonly CanvasKind[]) {
       expect(p.details()).toBeUndefined();
     });
 
+    it('G9: a drag that comes to nothing leaves what is open as it is', async () => {
+      const p = await open();
+      p.clickOn(p.root.querySelector('[class*="status"]')!);
+      p.tool('Link');
+      p.drag(X, NOTHING);
+      expect(p.details()).toContain('error');
+      expect(p.selections).toEqual([]);
+      expect(p.patches).toEqual([]);
+    });
+
     it('P11: a click, a drag and a finished name leave the keyboard with the canvas', async () => {
       const p = await open();
       const field = document.body.appendChild(document.createElement('input'));
