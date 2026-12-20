@@ -29,9 +29,11 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   Where the last two are alike the file keeps its bytes, where they differ it takes the edit, and what only the file has stays, so no list of what is not read is kept anywhere.
   The result is read back and must be written as the edited project is, but for the rounding of a place in a drawing (a box with a size is placed by its corner); a save that cannot be made so is the project written alone, and says so.
   That check sees what the writer writes, so the writer writes all that the reader reads (`roundtrip.rs` in simlin-tests holds it to the corpus); a field that is read and not written would be an edit lost without a word.
+  Isee's provenance is the exception, read and never written (`ai_state`, and the file's AI information): it is signed, and what the file has of it is left alone.
+  What a project holds and XMILE has no place for is lost in any XMILE: a view's font, its lettered polarity and the part of it in sight, and a non-negative auxiliary.
   `xmile/source.rs` says where each part of an XML text is, by the parser the reader reads with.
   `xmile/as_in_file.rs` gives the writer's texts what the reader does not keep of the file's names, a ghost's number and the letters of a dimension.
-  `renames.rs` tells a rename from a variable deleted and another made, by what is drawn in one place, what an equation reads in the place of another, or one definition.
+  `renames.rs` tells a rename from a variable deleted and another made, by what equations read in the place of another or what is drawn in one place and computes the same; a variable that nothing reads and no view draws is not told.
   `xmile/mentions.rs` follows a rename to where only the file's own tool reads the name, a graph on an interface page, and warns of a name that no variable has any more.
   `saves_into_xmile.rs` in simlin-tests edits every thing in every XMILE file of the corpus and holds each save to all of this.
 - `mdl/` is the native Vensim parser and writer (`lexer` -> `normalizer` -> `parser` -> `reader`, `mdl/convert/`, `mdl/view/`, `writer.rs`); `mdl/xmile_compat.rs` formats expressions, and its restructuring arms for builtin-named calls run before macro resolution, so a like-named macro cannot shadow them.

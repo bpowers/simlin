@@ -8,14 +8,15 @@
 //! Every edit is a patch, as a host lands one, over every XMILE file under
 //! `test/`: the whole of it as a gate, and a few files in the default suite.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rayon::prelude::*;
 use simlin_base::ast::print_ident;
 use simlin_base::datamodel::{
-    Aux, Compat, DataSource, DataSourceKind, Dimension, DimensionElements, Dt, Equation, Module,
-    ModuleReference, Project, StockFlow, Variable, View, ViewElement, view_element,
+    Aux, Compat, DataSource, DataSourceKind, Dimension, DimensionElements, Dt, Equation, Flow,
+    Module, ModuleReference, Project, StockFlow, Variable, View, ViewElement, view_element,
 };
+use simlin_base::lexer::{Lexer, Token};
 use simlin_base::{ModelOperation, ModelPatch, ProjectOperation, ProjectPatch, canonicalize};
 use simlin_edit::apply_patch;
 use simlin_formats::{Saved, open_xmile, save_into_xmile, to_xmile};
@@ -152,10 +153,27 @@ fn edited(project: &Project, kind: &str, nth: usize) -> Option<Project> {
             compat: Compat::default(),
         }),
         "a variable deleted" => ModelOperation::DeleteVariable { ident: ident()? },
-        "a variable renamed" => ModelOperation::RenameVariable {
-            from: ident()?,
-            to: "Another name".to_string(),
-        },
+        // One that nothing reads and no view draws leaves nothing to tell it by.
+        "a variable renamed" => {
+            let view = model.views.first();
+            let drawn = view.map(|View::StockFlow(view)| view.elements.iter());
+            let drawn = drawn
+                .into_iter()
+                .flatten()
+                .filter_map(ViewElement::get_name);
+            let mut shown: HashSet<String> = drawn.map(|n| canonicalize(n).into()).collect();
+            let texts = model.variables.iter().flat_map(Variable::expression_texts);
+            for (_, token, _) in texts.flat_map(|(_, text)| Lexer::new(text).flatten()) {
+                if let Token::Ident(name) = token {
+                    shown.insert(canonicalize(name).into());
+                }
+            }
+            let is_shown = |v: &Variable| shown.contains(&*canonicalize(v.get_ident()));
+            ModelOperation::RenameVariable {
+                from: of(&is_shown)?.get_ident().to_string(),
+                to: "Another name".to_string(),
+            }
+        }
         "a stock's flows in another order" => {
             let of_two = |v: &Variable| matches!(v, Variable::Stock(s) if s.inflows.len() > 1 || s.outflows.len() > 1);
             let Variable::Stock(mut stock) = of(&of_two)?.clone() else {
@@ -312,6 +330,8 @@ fn landed(
         matches!(
             op,
             ModelOperation::UpsertAux(_)
+                | ModelOperation::UpsertFlow(_)
+                | ModelOperation::UpsertStock(_)
                 | ModelOperation::DeleteVariable { .. }
                 | ModelOperation::RenameVariable { .. }
         )
@@ -575,6 +595,19 @@ fn constant(name: &str, equation: &str) -> Aux {
     }
 }
 
+fn flow(name: &str, equation: &str) -> Flow {
+    Flow {
+        ident: name.to_string(),
+        equation: Equation::Scalar(equation.to_string()),
+        documentation: String::new(),
+        units: None,
+        gf: None,
+        ai_state: None,
+        uid: None,
+        compat: Compat::default(),
+    }
+}
+
 fn rename(from: &str, to: &str) -> ModelOperation {
     ModelOperation::RenameVariable {
         from: from.to_string(),
@@ -666,8 +699,10 @@ fn a_file_keeps_the_way_it_is_written() {
     let text = ranged("<eqn>1</eqn>");
     assert_eq!(save_edit(&text, set("a", "")).0, ranged(""));
     // What a name holds is escaped for the quotes it is between.
-    let (saved, _) = save_edit(&text, rename("a", "it's \"a\""));
-    assert_eq!(saved, text.replace("'a'", "'it&apos;s \"a\"'"));
+    let text = of("<aux name='a'><eqn>1</eqn></aux><aux name=\"b\"><eqn>a</eqn></aux>");
+    let (saved, _) = save_edit(&text, rename("a", "it's"));
+    let renamed = text.replace("name='a'", "name='it&apos;s'");
+    assert_eq!(saved, renamed.replace("<eqn>a<", "<eqn>\"it's\"<"));
 
     // What is new has the prefix that the file's own elements have, and one that
     // the file does not declare is declared once.
@@ -794,17 +829,16 @@ fn a_renamed_variable_keeps_what_only_the_file_knows_of_it() {
 			</aux>
 "#,
     );
-    // Nothing is drawn, so what reads it says who it was; or else what it is.
+    // Nothing is drawn, so what reads it says who it was.
     let renamed = |text: &str| {
         text.replace("name=\"a\"", "name=\"c\"")
             .replace("a + 1", "c + 1")
     };
     assert_eq!(save_edit(&text, rename("a", "c")).0, renamed(&text));
-    let unread = text.replace("a + 1", "2");
-    assert_eq!(save_edit(&unread, rename("a", "c")).0, renamed(&unread));
 
-    // A variable that takes the place of another is not the other, even where it is
-    // drawn.
+    // Or else where it is drawn does, though a variable that takes the place of
+    // another there is not the other.
+    let unread = text.replace("a + 1", "2");
     let drawn = r#"		<views>
 			<view>
 				<aux x="9" y="9" name="a"/>
@@ -847,19 +881,262 @@ fn equations_agree_on_a_rename() {
         file("", &[a, z, ("b", "", b), ("d", "", d)].map(one).concat())
     };
     let new = |name: &str| ModelOperation::UpsertAux(constant(name, "7"));
+    let as_flow = |name: &str| ModelOperation::UpsertFlow(flow(name, "7"));
     let rows = [
-        (("a + 1", "a + 2"), ("c + 1", "c + 2"), true),
-        (("a + 1", "a + 2"), ("c + 1", "e + 2"), false),
-        (("a + z", "z"), ("c + c", "c"), false),
+        (("a + 1", "a + 2"), ("c + 1", "c + 2"), new("c"), true),
+        (("a + 1", "a + 2"), ("c + 1", "e + 2"), new("c"), false),
+        (("a + z", "z"), ("c + c", "c"), new("c"), false),
+        // One of another kind is another.
+        (("a + 1", "a + 2"), ("c + 1", "c + 2"), as_flow("c"), false),
     ];
-    for (was, is, is_it) in rows {
+    for (was, is, new_c, is_it) in rows {
         let text = text(was.0, was.1);
-        let ops = vec![delete("a"), delete("z"), new("c"), new("e")];
+        let ops = vec![delete("a"), delete("z"), new_c, new("e")];
         let ops = [ops, vec![set("b", is.0), set("d", is.1)]].concat();
         let saved = save(&text, &landed(&open(&text), vec![], ops).unwrap());
         assert_eq!(saved.written_anew, None);
         assert_eq!(saved.text.contains("isee:x"), is_it, "{was:?} {is:?}");
     }
+}
+
+/// Nothing but its value says that a new variable is an old one renamed, and many
+/// have one value.
+#[test]
+fn a_new_variable_of_the_same_value_is_another() {
+    let page = "\t\t<views>\n\t\t\t<view type=\"interface\">\n\t\t\t\t<slider><entity name=\"tax_rate\"/></slider>\n\t\t\t</view>\n\t\t</views>\n\t</model>\n";
+    let of = |variable: &str| file("", variable).replace("\t</model>\n", page);
+    let text = of("\t\t\t<aux name=\"tax rate\"><eqn>0</eqn><isee:range max=\"9\"/></aux>\n");
+    let new = ModelOperation::UpsertAux(constant("initial population", "0"));
+    let edited = landed(&open(&text), vec![], vec![delete("tax rate"), new]).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(
+        without_views(&saved.text),
+        without_views(&of(
+            "\t\t\t<aux name=\"initial population\">\n\t\t\t\t<eqn>0</eqn>\n\t\t\t</aux>\n"
+        ))
+    );
+    assert!(saved.text.contains("<entity name=\"tax_rate\"/>"));
+    let left = "the model has no 'tax_rate' any more, and 1 slider in the file still names it";
+    let said: Vec<String> = saved.warnings.into_iter().map(|w| w.message).collect();
+    assert_eq!(said, [left]);
+}
+
+/// The text of a file before what it draws.
+fn without_views(text: &str) -> &str {
+    text.split("<views>").next().unwrap_or(text)
+}
+
+/// A variable of another kind is the one it was, and so is its drawing: all that is
+/// not of the kind stays.
+#[test]
+fn a_variable_that_becomes_another_kind_keeps_the_rest() {
+    let of = |tag: &str, eqn: &str, more: &str| {
+        let own = format!(
+            "\t\t\t<{tag} name=\"a\" isee:x=\"1\">\n\t\t\t\t<eqn>{eqn}</eqn>\n{more}\t\t\t\t<isee:range max=\"9\"/>\n\t\t\t</{tag}>\n"
+        );
+        file("", &(own + "\t\t\t<aux name=\"b\"><eqn>a</eqn></aux>\n"))
+    };
+    let as_flow = |eqn: &str| ModelOperation::UpsertFlow(flow("a", eqn));
+    let as_aux = |eqn: &str| ModelOperation::UpsertAux(constant("a", eqn));
+    let sum = "\t\t\t\t<isee:summing/>\n";
+    let zero = "\t\t\t\t<non_negative/>\n";
+    for (text, op, expected) in [
+        (of("aux", "1", ""), as_flow("1"), of("flow", "1", "")),
+        (of("aux", "1", sum), as_flow("1"), of("flow", "1", "")),
+        (of("flow", "1", zero), as_aux("2"), of("aux", "2", "")),
+        (of("stock", "1", zero), as_flow("b"), of("flow", "b", "")),
+    ] {
+        assert_eq!(save_edit(&text, op).0, expected);
+    }
+
+    // One that is a single tag has its new name at both its ends.
+    let text = file("", "\t\t\t<aux name=\"a\" isee:x=\"1\"/>\n");
+    let (saved, _) = save_edit(&text, as_flow("1"));
+    let opened = "\t\t\t<flow name=\"a\" isee:x=\"1\">\n\t\t\t\t<eqn>1</eqn>\n\t\t\t</flow>\n";
+    assert_eq!(saved, file("", opened));
+
+    // Drawn, it keeps its colour.
+    let text = with_pages();
+    let was = "<aux color=\"red\" x=\"437.675\" y=\"169.143\" name=\"baseline contact\\nrate\"/>";
+    let text = text.replacen(&was.replace(" color=\"red\"", ""), was, 1);
+    assert!(text.contains(was));
+    let (saved, _) = save_edit(
+        &text,
+        ModelOperation::UpsertFlow(flow("baseline contact\\nrate", "1")),
+    );
+    let drawn = saved
+        .lines()
+        .find(|line| line.contains("name=\"baseline contact\\nrate\"") && line.contains("x="));
+    let drawn = drawn.expect("it is drawn").trim();
+    assert!(drawn.starts_with("<flow color=\"red\" x="), "{drawn}");
+    assert!(!saved.contains(was));
+}
+
+/// A view that is given a name is the one it was.
+#[test]
+fn a_view_that_is_named_keeps_its_style() {
+    let text = with_pages();
+    let project = open(&text);
+    let View::StockFlow(mut view) = project.models[0].views[0].clone();
+    view.name = Some("Whole model".to_string());
+    let view = View::StockFlow(view);
+    let (saved, _) = save_edit(&text, ModelOperation::UpsertView { index: 0, view });
+    let is_changed = |(was, is): &(&str, &str)| was != is;
+    let changed: Vec<(&str, &str)> = text.lines().zip(saved.lines()).filter(is_changed).collect();
+    let [(was, is)] = changed[..] else {
+        panic!("{changed:#?}");
+    };
+    assert_eq!(is, was.replace(">", " name=\"Whole model\">"));
+    assert_eq!(saved.lines().count(), text.lines().count());
+}
+
+/// A page can hold an element that is called a model and is none.
+#[test]
+fn a_rename_is_followed_after_a_model_that_is_none() {
+    let path = "../../test/conveyors/sir_social_distancing_mixnot.stmx";
+    let text = std::fs::read_to_string(path).unwrap();
+    let submodel = "\t<model name=\"Not_Mixing\">\n";
+    let shown = format!("{submodel}\t\t<isee:x><model name=\"Top-Level\"/></isee:x>\n");
+    assert_eq!(text.matches(submodel).count(), 1);
+    let text = text.replace(submodel, &shown);
+    let mut project = open(&text);
+    let model = ModelPatch {
+        name: "Not_Mixing".to_string(),
+        ops: vec![rename("susceptible", "healthy")],
+    };
+    let patch = ProjectPatch {
+        project_ops: vec![],
+        models: vec![model],
+    };
+    apply_patch(&mut project, patch).unwrap();
+    let saved = save(&text, &project).text;
+    let own = |text: &str, name: &str| text.matches(&format!("<entity name=\"{name}\"/>")).count();
+    let others = own(&text, "susceptible") - own(&saved, "susceptible");
+    assert_eq!((others, own(&saved, "healthy")), (1, 1));
+}
+
+/// Older files of Stella say what each variable reads, which an edit of an
+/// equation makes false.
+#[test]
+fn a_record_of_what_equations_read_goes_with_them() {
+    let of = |eqn: &str, record: &str| {
+        let variables = format!("\t\t\t<aux name=\"a\"><eqn>{eqn}</eqn></aux>\n{record}");
+        file("", &variables)
+    };
+    let record =
+        "\t\t\t<isee:dependencies>\n\t\t\t\t<var name=\"a\"/>\n\t\t\t</isee:dependencies>\n";
+    let text = of("1", record);
+    assert_eq!(save_edit(&text, set("a", "2")).0, of("2", ""));
+    let notes = ModelOperation::SetNotes {
+        ident: "a".to_string(),
+        notes: "one".to_string(),
+    };
+    let noted = text.replace("</eqn>", "</eqn><doc>one</doc>");
+    assert_eq!(save_edit(&text, notes).0, noted);
+}
+
+/// Several edits that are saved at once each land in their place.
+#[test]
+fn edits_that_are_saved_together_each_land() {
+    let all = |edits: &[(&str, &str)], text: &str| {
+        edits.iter().fold(text.to_string(), |text, (was, is)| {
+            assert_eq!(text.matches(was).count(), 1, "{was}");
+            text.replace(was, is)
+        })
+    };
+    let variables = r#"			<stock name="level">
+				<doc>What is there</doc>
+				<eqn>100</eqn>
+				<inflow>filling</inflow>
+				<outflow>use</outflow>
+				<isee:range min="0" max="9"/>
+			</stock>
+			<flow name="filling" isee:x="1">
+				<eqn>rate</eqn>
+			</flow>
+			<flow name="use">
+				<eqn>level / 5</eqn>
+				<units>l/s</units>
+			</flow>
+			<aux name="rate"><eqn>2</eqn></aux>
+			<aux name="left over"><eqn>level</eqn></aux>
+"#;
+    let text = file("", variables);
+    let mut specs = open(&text).sim_specs.clone();
+    (specs.time_units, specs.stop) = (None, 20.0);
+    let ops = vec![
+        rename("level", "Water"),
+        set("filling", "rate * 2"),
+        ModelOperation::SetUnits {
+            ident: "use".to_string(),
+            units: None,
+        },
+        delete("left over"),
+        ModelOperation::UpsertAux(constant("zeal", "Water + 1")),
+    ];
+    let project_ops = vec![ProjectOperation::SetSimSpecs(specs)];
+    let edited = landed(&open(&text), project_ops, ops).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(saved.written_anew, None);
+    let expected = all(
+        &[
+            (" time_units=\"Months\"", ""),
+            ("<stop>13</stop>", "<stop>20</stop>"),
+            ("<stock name=\"level\">", "<stock name=\"Water\">"),
+            ("<eqn>rate</eqn>", "<eqn>rate * 2</eqn>"),
+            (
+                "<eqn>level / 5</eqn>\n\t\t\t\t<units>l/s</units>",
+                "<eqn>water / 5</eqn>",
+            ),
+            ("\t\t\t<aux name=\"left over\"><eqn>level</eqn></aux>\n", ""),
+            // After the one before it by name.
+            (
+                "\t\t\t</stock>\n",
+                "\t\t\t</stock>\n\t\t\t<aux name=\"zeal\">\n\t\t\t\t<eqn>Water + 1</eqn>\n\t\t\t</aux>\n",
+            ),
+        ],
+        &text,
+    );
+    assert_eq!(saved.text, expected);
+
+    // In a large file, with its pages.
+    let text = with_pages();
+    let ops = vec![
+        rename("baseline contact rate", "Encounters"),
+        set("tested_adjustment", "0.25"),
+        ModelOperation::SetNotes {
+            ident: "global_change_duration".to_string(),
+            notes: "In days".to_string(),
+        },
+    ];
+    let edited = landed(&open(&text), vec![], ops).unwrap();
+    let saved = save(&text, &edited);
+    assert_eq!(saved.written_anew, None);
+    // By name on the pages and in the arrows, and as the patch writes it in what
+    // reads it.
+    let expected = text
+        .replace("name=\"baseline contact\\nrate\"", "name=\"Encounters\"")
+        .replace("<from>baseline_contact_rate<", "<from>Encounters<")
+        .replace(
+            "<entity name=\"baseline_contact_rate\"/>",
+            "<entity name=\"Encounters\"/>",
+        )
+        .replace("baseline_contact_rate", "encounters");
+    let expected = all(
+        &[
+            (
+                "<aux name=\"tested\\nadjustment\">\n\t\t\t\t<eqn>0.005</eqn>",
+                "<aux name=\"tested\\nadjustment\">\n\t\t\t\t<eqn>0.25</eqn>",
+            ),
+            (
+                "duration\">\n\t\t\t\t<eqn>14</eqn>",
+                "duration\">\n\t\t\t\t<eqn>14</eqn>\n\t\t\t\t<doc>In days</doc>",
+            ),
+        ],
+        &expected,
+    );
+    let differ = lines_beyond(&saved.text, &expected);
+    assert!(saved.text == expected, "{differ:#?}");
 }
 
 /// The points of a table that is edited have between them what they had.
@@ -974,12 +1251,14 @@ fn an_edit_finds_its_place_among_what_is_not_read() {
     assert_eq!(saved, views(70));
 
     // A name that is renamed inside a variable that goes, goes with it.
-    let own = "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n";
+    let own =
+        "\t\t\t<aux name=\"a\"><eqn>1</eqn></aux>\n\t\t\t<aux name=\"d\"><eqn>a</eqn></aux>\n";
     let shown = "\t\t\t<aux name=\"b\"><eqn>a</eqn><isee:x><entity name=\"a\"/></isee:x></aux>\n";
     let text = file("", &format!("{own}{shown}"));
     let ops = vec![rename("a", "c"), delete("b")];
     let saved = save(&text, &landed(&open(&text), vec![], ops).unwrap());
-    assert_eq!(saved.text, file("", &own.replace("\"a\"", "\"c\"")));
+    let own = own.replace("\"a\"", "\"c\"").replace("<eqn>a<", "<eqn>c<");
+    assert_eq!(saved.text, file("", &own));
 }
 
 /// ISEE's AI information is signed for the model, so an edit makes it false, and
@@ -1371,7 +1650,7 @@ fn a_file_that_is_written_anew_is_said_to_be() {
 fn a_save_into_a_large_file_takes_time_that_grows_with_it() {
     const MANY: usize = 5_000;
     let several = |one: &dyn Fn(usize) -> String| (0..MANY).map(one).collect::<String>();
-    let variables = several(&|n| format!("<aux name=\"v {n}\"><eqn>{n}</eqn></aux>"));
+    let variables = several(&|n| format!("<aux name=\"v {n}\"><eqn>v_{}</eqn></aux>", n / 2));
     let deep = "<b>".repeat(MANY) + &"</b>".repeat(MANY);
     let entities = several(&|n| format!("<entity name=\"v_{n}\">")) + &"</entity>".repeat(MANY);
     let same = "<isee:c x='1'/>".repeat(MANY);
@@ -1384,5 +1663,6 @@ fn a_save_into_a_large_file_takes_time_that_grows_with_it() {
     let saved = save(&text, &edited);
     assert_eq!(saved.written_anew, None);
     let expected = text.replace("<aux name=\"v 7\">", "<aux name=\"seven\">");
+    let expected = expected.replace("<eqn>v_7<", "<eqn>seven<");
     assert!(saved.text == expected.replace("<entity name=\"v_7\">", "<entity name=\"seven\">"));
 }

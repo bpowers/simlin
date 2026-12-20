@@ -46,17 +46,18 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
     let mut left: BTreeMap<String, BTreeMap<(String, String), usize>> = BTreeMap::new();
     let instances = instances(before);
     let root = canonical_model_name(before.default_model_name()).into_owned();
-    // The model that the walk is in; what holds things in it (a view, the
+    // The model that the walk is in, what holds things in it (a view, the
     // variables), and the thing that it is in there, or the element itself where
-    // nothing holds it, each with where it ends.
-    let mut model = root;
+    // nothing holds it; each with where it ends. A page can name a model in an
+    // element of that name, which is none.
+    let mut model = (root, 0);
     let mut place = (0, 0);
     let mut thing = (0, 0);
     for e in file.all() {
         let (tag, end) = (file.tag(e), file.next(e));
-        if matches!(tag, "model" | "macro") {
+        if matches!(tag, "model" | "macro") && e >= model.1 {
             let name = file.value(e, "name").unwrap_or_default();
-            model = canonical_model_name(&name).into_owned();
+            model = (canonical_model_name(&name).into_owned(), end);
         }
         if e >= thing.1 {
             thing = (e, if e < place.1 { end } else { e });
@@ -70,7 +71,7 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
             };
             match renamed(
                 &file.decoded(at.clone()),
-                &model,
+                &model.0,
                 &instances,
                 renames,
                 &gone,

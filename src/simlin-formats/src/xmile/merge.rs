@@ -60,13 +60,13 @@ pub(super) fn merged(
         model: None,
         edits,
         prefixes: BTreeSet::new(),
+        retagged: HashMap::new(),
         step: step(&file),
         crlf: file.text.contains("\r\n"),
-        refused: false,
     };
     merge.element(Source::ROOT, Some(Source::ROOT), Source::ROOT);
     merge.declare_prefixes();
-    (!merge.refused).then(|| (with_edits(file.text, merge.edits), said))
+    Some((with_edits(file.text, merge.edits), said))
 }
 
 /// A place in a text and what stands there instead.
@@ -136,13 +136,18 @@ fn identity(source: &Source, e: usize, follow: &dyn Fn(&str) -> String) -> (Stri
         }
         _ => name(&value("name").unwrap_or_default()),
     };
+    // One that becomes another kind is the variable it was.
+    let tag = match tag {
+        "stock" | "flow" | "aux" => "variable",
+        tag => tag,
+    };
     (tag.to_string(), id)
 }
 
 /// The elements that take each other's place in a list whose order says
 /// something, so that one which is called otherwise than the one it stands
 /// where is that one, changed.
-const KNOWN_BY_PLACE: &[&str] = &["dim", "element", "connect"];
+const KNOWN_BY_PLACE: &[&str] = &["dim", "element", "connect", "view"];
 
 struct Merge<'a> {
     file: &'a Source<'a>,
@@ -154,12 +159,12 @@ struct Merge<'a> {
     edits: Vec<Edit>,
     /// The prefixes of what is new, which the file may not declare.
     prefixes: BTreeSet<String>,
+    /// The elements of the file that have another name now.
+    retagged: HashMap<usize, String>,
     /// How much further in the file writes what is in an element.
     step: String,
     /// Whether the file ends its lines as Windows does.
     crlf: bool,
-    /// Whether an edit cannot be made in the file.
-    refused: bool,
 }
 
 impl Merge<'_> {
@@ -170,6 +175,7 @@ impl Merge<'_> {
             let name = self.is.value(is, "name").unwrap_or_default();
             self.model = Some(canonical_model_name(&name).into_owned());
         }
+        self.set_tag(to, tag);
         self.attributes(to, was, is);
         if self.is.children(is).next().is_none() {
             let text = |source: &Source<'_>, e: Option<usize>| {
@@ -188,7 +194,8 @@ impl Merge<'_> {
         // What Stella says of the kind of equation that a variable has, a sum of what
         // is drawn into it or a delay, is of the one it had.
         if let ("stock" | "flow" | "aux", Some(was)) = (tag, was)
-            && !same_but_for_names(&equations(self.was, was), &equations(self.is, is))
+            && (self.was.tag(was) != tag
+                || !same_but_for_names(&equations(self.was, was), &equations(self.is, is)))
         {
             self.remove_children(to, &["summing", "delay_aux"]);
         }
@@ -198,6 +205,18 @@ impl Merge<'_> {
             && was.is_none_or(|was| equations(self.was, was) != equations(self.is, is))
         {
             self.remove_children(to, &["dependencies"]);
+        }
+    }
+
+    /// Gives an element another name, at both its ends.
+    fn set_tag(&mut self, to: usize, tag: &str) {
+        let old = self.file.tag(to);
+        if old != tag {
+            for at in self.file.names(to) {
+                let place = at.end - old.len()..at.end;
+                self.edits.push((place, tag.to_string()));
+            }
+            self.retagged.insert(to, tag.to_string());
         }
     }
 
@@ -340,7 +359,11 @@ impl Merge<'_> {
     /// Makes the one tag of an element two, with this between them.
     fn open(&mut self, e: usize, inside: String) {
         let end = self.file.start_tag(e).end;
-        let tag = self.file.full_tag(e);
+        let mut tag = self.file.full_tag(e).to_string();
+        if let Some(new) = self.retagged.get(&e) {
+            tag.truncate(tag.len() - self.file.tag(e).len());
+            tag.push_str(new);
+        }
         self.edits
             .push((self.end_of_attributes(e)..end, format!(">{inside}</{tag}>")));
     }
@@ -404,10 +427,9 @@ impl Merge<'_> {
                     self.children(to, fellow, child);
                 }
                 // A macro that the file writes as one expression, which another tool
-                // would go on reading beside what the edit made of it.
-                None if self.is.tag(child) == "variables" && self.is.tag(is) == "macro" => {
-                    self.refused = true;
-                }
+                // would go on reading beside what the edit made of it. Without the
+                // edit the text does not read back, and the file is written anew.
+                None if self.is.tag(child) == "variables" && self.is.tag(is) == "macro" => {}
                 None => {
                     let new = self.rendered(child, &lead);
                     match kept.last_mut() {

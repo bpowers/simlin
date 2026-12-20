@@ -131,6 +131,14 @@ impl<'a> Source<'a> {
         start + 1..start + 1 + length.unwrap_or(rest.len())
     }
 
+    /// Where the name is in each of an element's tags, with its prefix.
+    pub fn names(&self, e: usize) -> impl Iterator<Item = Range<usize>> {
+        let name = self.name(e);
+        let end_tag = self.elements[e].end_tag.as_ref();
+        let in_end = end_tag.map(|tag| tag.start + 2..tag.start + 2 + name.len());
+        std::iter::once(name).chain(in_end)
+    }
+
     /// An element's name as it is written, with its prefix.
     pub fn full_tag(&self, e: usize) -> &'a str {
         &self.text[self.name(e)]

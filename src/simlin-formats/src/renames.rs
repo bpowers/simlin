@@ -73,7 +73,7 @@ fn of_model(before: &Model, after: &Model) -> Renames {
         renamed: BTreeMap::new(),
     };
     found.by_use(&was, &is);
-    found.by_definition(before, after);
+    found.by_place(before, after);
     let spelled = |name: String| is[&name].get_ident().to_string();
     Renames {
         deleted: found.gone.into_keys().cloned().collect(),
@@ -130,39 +130,25 @@ impl Found<'_> {
         }
     }
 
-    /// The only one that is defined as the only other was: of those in one place, by
-    /// what they compute, then of all, unless a view draws both, in two places. The
+    /// The only one that is drawn where the other was and computes the same. The
     /// place alone says nothing, since the layout may give a new variable that of a
     /// deleted one.
-    fn by_definition(&mut self, before: &Model, after: &Model) {
-        let (was, is) = (places(before), places(after));
-        for by_place in [true, false] {
-            let known_by = |name: &str, variable: &Variable, places: &Places| {
-                let place = places.get(name).filter(|_| by_place).copied();
-                if place.is_some() {
-                    let computes = match variable {
-                        Variable::Module(module) => module.model_name.clone(),
-                        _ => format!("{:?}", variable.expression_texts()),
-                    };
-                    return (place, computes);
-                }
-                let mut variable = variable.clone();
-                variable.set_ident(String::new());
-                (place, format!("{variable:?}"))
-            };
-            let all = |all: &BTreeMap<&String, &&Variable>, places| {
-                only(
-                    all.iter()
-                        .map(|(n, v)| (known_by(n, v, places), n.to_string())),
-                )
-            };
-            let come = all(&self.come, &is);
-            for (known_by, from) in all(&self.gone, &was) {
-                if let (Some(from), Some(Some(to))) = (from, come.get(&known_by))
-                    && (by_place || !(was.contains_key(&from) && is.contains_key(to)))
-                {
-                    self.pair(&from, to);
-                }
+    fn by_place(&mut self, before: &Model, after: &Model) {
+        let all = |all: &BTreeMap<&String, &&Variable>, model| {
+            let places = places(model);
+            let known = all.iter().filter_map(|(name, variable)| {
+                let computes = match variable {
+                    Variable::Module(module) => module.model_name.clone(),
+                    _ => format!("{:?}", variable.expression_texts()),
+                };
+                Some(((*places.get(*name)?, computes), name.to_string()))
+            });
+            only(known)
+        };
+        let come = all(&self.come, after);
+        for (known_by, from) in all(&self.gone, before) {
+            if let (Some(from), Some(Some(to))) = (from, come.get(&known_by)) {
+                self.pair(&from, to);
             }
         }
     }
