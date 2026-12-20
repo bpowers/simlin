@@ -338,6 +338,21 @@ test('an edit the worker refuses goes back, says so, and leaves what was saved',
   await expect.poll(async () => element(await site.saved('refused'), 'one')).toMatchObject({ x: 420, y: 500 });
 });
 
+test('on a slow line the page says that it loads, until the diagram is there', async ({ page }) => {
+  await site.keep('slow', { views: [{ elements: [], viewBox }] });
+  const says = page.getByRole('status').filter({ hasText: 'Loading model' });
+  site.line = 2500;
+  try {
+    const opened = site.open(page, 'slow');
+    await expect(says).toBeVisible({ timeout: 20_000 });
+    await expect(canvas(page)).toHaveCount(0);
+    await opened;
+    await expect(says).toHaveCount(0);
+  } finally {
+    site.line = 0;
+  }
+});
+
 test('the zoom, and undo and redo beside it, are each on one line', async ({ page }) => {
   await site.keep('aligned', { views: [{ elements: [], viewBox }] });
   await site.open(page, 'aligned');

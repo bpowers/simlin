@@ -258,6 +258,22 @@ describe('the new diagram editor', () => {
     });
   });
 
+  it('says that it loads, until it is drawn', async () => {
+    const p = await Person.open('svg', PROJECT);
+    const says = (): string | undefined => p.root.querySelector('[class*="diagramLoads"]')?.textContent ?? undefined;
+    expect(says()).toBeUndefined();
+    const { loadEngine: load } = newDiagramEditor;
+    let go!: () => void;
+    const line = new Promise<void>((resolve) => (go = resolve));
+    rs.spyOn(newDiagramEditor, 'loadEngine').mockImplementation(() => line.then(load));
+    await p.ask();
+    expect(says()).toBe('Loading model');
+    expect(p.surface()).toBeNull();
+    go();
+    await p.turn('scene');
+    expect(says()).toBeUndefined();
+  });
+
   it('tells a screen reader what is in the diagram, as it changes', async () => {
     const p = await Person.open('scene', PROJECT);
     const told = (): string[] =>

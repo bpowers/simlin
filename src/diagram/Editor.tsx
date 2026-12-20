@@ -12,6 +12,7 @@ import Snackbar from './components/Snackbar';
 import { ClearIcon, EditIcon } from './components/icons';
 import SpeedDial, { CloseReason, SpeedDialAction, SpeedDialIcon } from './components/SpeedDial';
 import Button from './components/Button';
+import CircularProgress from './components/CircularProgress';
 import { canonicalize } from '@simlin/core/canonicalize';
 
 import { Project as EngineProject, ready as engineReady } from '@simlin/engine';
@@ -2663,6 +2664,19 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   const diagramWaits = (): boolean =>
     wantsDiagram && diagram === undefined && latest.current.state.controllerSnapshot.editsQueued;
 
+  // While the project is opened, or the engine on this thread loaded: with a slow
+  // line there is nothing to see for a while.
+  const getDiagramLoads = (): React.ReactElement | undefined => {
+    const { opening } = latest.current.state.controllerSnapshot;
+    const loads = opening || (wantsDiagram && newEditor === undefined && diagram === undefined && !diagramWaits());
+    return props.embedded || !loads ? undefined : (
+      <div className={styles.diagramLoads} role="status">
+        <CircularProgress label="Loading model" />
+        <p aria-hidden>Loading model</p>
+      </div>
+    );
+  };
+
   const getDiagramWaitsNotice = (): React.ReactElement | undefined =>
     !diagramWaits() ? undefined : (
       <div className={styles.diagramWaits} role="status">
@@ -2935,6 +2949,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         {getSharedModelBanner(sharedModelBannerInfo)}
         {getEngineUnavailableNotice()}
         {getDiagramWaitsNotice()}
+        {getDiagramLoads()}
         {getCanvas()}
         {getSnackbar()}
         {getEditorControls()}

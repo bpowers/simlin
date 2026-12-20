@@ -152,6 +152,8 @@ export interface ProjectSnapshot {
   // The committed project as it is stored: what another copy of the project has
   // to hold to be in step with the engine. Undefined until the project is open.
   readonly committed: Readonly<Uint8Array> | undefined;
+  // True until the project is open, or could not be opened.
+  readonly opening: boolean;
   // True while an edit or an undo/redo is queued, and so on its way to
   // `committed`. A copy of the project is only ever opened while this is false:
   // one that lacks an edit under way would give what it makes next the uid of
@@ -947,6 +949,7 @@ export class ProjectController {
       modelName: this.modelName,
       modelStack: this.modelStack,
       committed: this.committedBytes,
+      opening: this.queue.some((item) => item.kind === 'open'),
       editsQueued: this.editsQueued(),
       canUndo: this.canUndo(),
       canRedo: this.canRedo(),

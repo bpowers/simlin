@@ -191,8 +191,11 @@ describe('ProjectController open lifecycle', () => {
     controller.subscribe(() => {
       notifies++;
     });
-    await controller.openInitialProject();
+    const opened = controller.openInitialProject();
+    expect(controller.getSnapshot().opening).toBe(true);
+    await opened;
     const s = controller.getSnapshot();
+    expect(s.opening).toBe(false);
     expect(s.project?.name).toBe('test');
     expect(s.serverVersion).toBe(3);
     expect(notifies).toBeGreaterThan(0);
@@ -203,7 +206,7 @@ describe('ProjectController open lifecycle', () => {
     const { config, errors } = makeControllerConfig({ openThrows: new Error('bad bytes') });
     const controller = new ProjectController(config);
     await controller.openInitialProject();
-    expect(controller.getSnapshot().project).toBeUndefined();
+    expect(controller.getSnapshot()).toMatchObject({ project: undefined, opening: false });
     expect(errors.map((e) => e.message)).toEqual(['opening the project in the engine failed: bad bytes']);
     await controller.dispose();
   });

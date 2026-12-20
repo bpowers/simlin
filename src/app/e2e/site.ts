@@ -39,6 +39,8 @@ export class Site {
   saves = 0;
   /** A script that the engine's worker runs before its own. */
   beforeWorker = '';
+  /** How long the engine is on its way to the page, in ms, each time it is asked for. */
+  line = 0;
 
   private constructor(
     private readonly server: http.Server,
@@ -102,7 +104,7 @@ export class Site {
     if (request.headers['sec-fetch-dest'] === 'worker') {
       response.write(`{${this.beforeWorker}}\n`);
     }
-    fs.createReadStream(file).pipe(response);
+    setTimeout(() => fs.createReadStream(file).pipe(response), path.extname(url) === '.wasm' ? this.line : 0);
   }
 
   /** Keeps a project of one model under a name. */

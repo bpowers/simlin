@@ -320,10 +320,28 @@
 .diagramWaits {
   font-size: 0.8125rem;
   line-height: 1.5;
-  animation: diagramWaits 0s 1s backwards;
+  animation: afterASecond 0s 1s backwards;
 }
 
-@keyframes diagramWaits {
+.diagramLoads {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-1);
+  pointer-events: none;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  animation: afterASecond 0s 1s backwards;
+}
+
+.diagramLoads p {
+  margin: 0;
+}
+
+@keyframes afterASecond {
   from {
     visibility: hidden;
   }
