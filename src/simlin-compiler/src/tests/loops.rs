@@ -1673,6 +1673,17 @@ fn what_is_on_a_full_conveyor_does_not_change() {
     assert!(on.iter().any(|v| *v != on[0]), "it is rounded: {on:?}");
     let told = loops_of(&run.history());
     assert_eq!(chains(&told), ["net v"]);
+
+    // What is a billionth of what is on one is a change.
+    let much = "run 0 to 3 by 1\nconveyor s = 4000000 + in - out | len 4\nin = 1000000 + TIME * 0.004 + 0 * s";
+    assert_eq!(link(much, "in", "s").score, [0.0, 1.0, 1.0, 1.0]);
+}
+
+/// One at rest has the loops of its structure, as any stock has.
+#[test]
+fn a_conveyor_at_rest_has_the_loops_of_its_structure() {
+    let told = loops("run 0 to 9 by 0.25\nconveyor s = 40 + in - out | len 4\nin = s / 4");
+    assert_eq!((told.structure, told.found), (true, 2));
 }
 
 /// What leaves a conveyor for a stock, and comes back by it.

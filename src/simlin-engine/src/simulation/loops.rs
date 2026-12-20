@@ -72,9 +72,9 @@ pub struct LoopSummary {
     pub scored: bool,
     /// Its score at each saved row, and its share of all that the loops of its
     /// partition did then, from -1 to 1: zero where it did nothing, and empty
-    /// where nothing was scored or it has no score. The share of an element's is of what went on among
-    /// the stocks that it feeds, which are its own where elements go their own way;
-    /// that of them all is then the mean of theirs.
+    /// where nothing was scored or it has no score. The share of an element's is of
+    /// what went on among the stocks that it feeds, which are its own where elements
+    /// go their own way; that of them all is then the mean of theirs.
     pub score: Vec<f64>,
     pub share: Vec<f64>,
     /// The mean of its share's size over the rows at which its partition acts.

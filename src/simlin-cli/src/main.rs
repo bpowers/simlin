@@ -512,7 +512,8 @@ fn report_formatted_errors(formatted: &FormattedErrors) {
 /// underlined.
 ///
 /// `FormattedErrors::push` owns the severity rule, so an advisory `Warning`
-/// (a unit mismatch) is reported to the user but never raises `has_model_errors` / `has_variable_errors`.
+/// (a unit mismatch) is reported to the user but never raises
+/// `has_model_errors` / `has_variable_errors`.
 fn formatted_diagnostics(
     compilation: &Compilation,
     project: &DatamodelProject,

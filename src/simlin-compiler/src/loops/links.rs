@@ -468,7 +468,7 @@ impl<'a> Finder<'a> {
         }
         for (k, &x) in args.iter().enumerate() {
             // The more a leak's own fraction is, the more it takes.
-            let is_own = part != belt::Part::Slat && port == Some(Op::Const(k as f64));
+            let is_own = port == Some(Op::Const(k as f64));
             let weight = if is_own { 1.0 } else { f64::NAN };
             exprs.reads(x, &mut |of, access| unscored.push(read(of, access, weight)));
         }

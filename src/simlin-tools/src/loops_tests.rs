@@ -2423,6 +2423,23 @@ fn a_loop_that_no_rule_scores_is_listed_and_said_to_have_no_score() {
     let (holds, why) = cite(json!({"cites": "no_loop_through", "variable": "leaving"}));
     assert!(!holds && !why.contains("inactive"), "{why}");
 
+    // It is not taken for one of those that did too little to speak of.
+    let trickles = xml(10).replace(
+        "<inflow>graduating</inflow></stock>",
+        "<inflow>graduating</inflow><inflow>friends</inflow><inflow>trickle</inflow></stock>
+         <flow name=\"friends\"><eqn>Alumni * 0.1</eqn></flow>
+         <flow name=\"trickle\"><eqn>Alumni * 0.0000001</eqn></flow>",
+    );
+    let trickles = simlin_formats::open_xmile(&mut std::io::BufReader::new(trickles.as_bytes()));
+    let mut host = Host::new(trickles.unwrap());
+    let output = analyze(&mut host, &mut Session::new("main"), json!({}));
+    let note = output["note"].as_str().unwrap();
+    assert!(note.contains("leaves out 1 loop that never held"), "{note}");
+    assert_eq!(
+        (&output["found"], &output["complete"]),
+        (&json!(4), &json!(false))
+    );
+
     // A model with too many loops to list those of its structure has some of them.
     let covid = corpus_model("../../test/conveyors/covid19_severity.stmx");
     let output = analyze(&mut Host::new(covid), &mut Session::new("main"), json!({}));

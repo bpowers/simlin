@@ -994,10 +994,10 @@ fn a_link_that_is_mostly_of_a_sign_has_it() {
     assert_eq!(of("each"), LinkPolarity::Unknown);
 }
 
-/// Students who graduate, or leave before, and graduates who bring in others; and a
-/// debt of nothing that would grow.
+/// Students who graduate, later where there are more, or leave before, and graduates
+/// who bring in others; and some debts of nothing that would grow.
 fn pipeline() -> datamodel::Project {
-    let mut project = TestProject::new("pipeline")
+    let project = TestProject::new("pipeline")
         .with_sim_time(0.0, 12.0, 0.25)
         .stock(
             "students",
@@ -1009,16 +1009,23 @@ fn pipeline() -> datamodel::Project {
         .flow("entering", "graduates * 0.1", None)
         .flow("graduating", "", None)
         .flow("leaving", "0.05", None)
-        .stock("graduates", "10", &["graduating"], &[], None)
-        .stock("debt", "0", &["interest"], &[], None)
-        .flow("interest", "debt * 0.1", None)
+        .stock("graduates", "10", &["graduating"], &[], None);
+    let debts = ["a", "b"].iter();
+    let mut project = debts
+        .fold(project, |project, k| {
+            let [debt, interest, fines] = ["debt", "interest", "fines"].map(|n| format!("{n}_{k}"));
+            project
+                .stock(&debt, "0", &[&interest, &fines], &[], None)
+                .flow(&interest, &format!("{debt} * 0.1"), None)
+                .flow(&fines, &format!("{debt} * 0.2"), None)
+        })
         .build_datamodel();
     project.models[0].variables.rewrite(|all| {
         for v in all {
             match v {
                 datamodel::Variable::Stock(s) if s.ident == "students" => {
                     s.compat.conveyor = Some(datamodel::Conveyor {
-                        transit_time: "4".to_string(),
+                        transit_time: "4 + students / 1000".to_string(),
                         capacity: None,
                         inflow_limit: None,
                         sample: None,
@@ -1057,35 +1064,41 @@ fn a_loop_without_a_score_is_listed_and_said_to_have_none() {
     assert_eq!((&run.error, run.time.len()), (&None, 49));
     assert!(run.has_scores() && run.is_complete() && !run.leaves_out_unscored());
     let list = run.list();
-    let of = |l: &LoopSummary| {
-        let scores = (l.score.len(), l.share.len(), l.mean > 0.0);
-        (l.id.clone(), l.scored, l.has_acted(), scores)
-    };
-    let all: Vec<_> = list.loops.iter().map(of).collect();
     let around = |l: &LoopSummary| l.variables().join(" ");
     let mut chains: Vec<String> = list.loops.iter().map(around).collect();
-    chains[..2].sort();
-    let grows = "entering students graduating graduates";
-    let others = ["graduating students", "leaving students", "debt interest"];
-    assert_eq!(
-        (&chains[0][..], &chains[1..]),
-        (grows, &others.map(String::from)[..])
-    );
-    for (l, scored, has_acted, rows) in [
-        (0, true, true, (49, 49, true)),
-        (1, true, true, (49, 49, true)),
-        (2, false, false, (0, 0, false)),
-        (3, true, false, (49, 49, false)),
-    ] {
-        let id = all[l].0.clone();
-        assert_eq!(all[l], (id, scored, has_acted, rows), "{chains:?}");
+    for same in [0..2, 2..5, 5..9] {
+        chains[same].sort();
     }
-    assert_eq!(list.loops[2].polarity, LoopPolarity::Balancing);
-    assert_eq!((list.total, list.is_whole()), (Some(4), true));
+    assert_eq!(
+        chains,
+        [
+            "entering students graduating graduates",
+            "graduating students",
+            "entering students graduating graduates",
+            "graduating students",
+            "leaving students",
+            "debt_a fines_a",
+            "debt_a interest_a",
+            "debt_b fines_b",
+            "debt_b interest_b",
+        ]
+    );
+    let of = |l: &LoopSummary| {
+        let scores = (l.score.len(), l.share.len(), l.mean > 0.0);
+        (l.scored, l.has_acted(), scores)
+    };
+    let of: Vec<_> = list.loops.iter().map(of).collect();
+    let (acts, idle) = ((true, true, (49, 49, true)), (true, false, (49, 49, false)));
+    let unscored = (false, false, (0, 0, false));
+    let all = [[acts; 2].as_slice(), &[unscored; 3], &[idle; 4]].concat();
+    assert_eq!(of, all);
+    let leaving = list.loops.iter().find(|l| around(l) == "leaving students");
+    assert_eq!(leaving.unwrap().polarity, LoopPolarity::Balancing);
+    assert_eq!((list.total, list.is_whole()), (Some(9), true));
     // It is in the partition of the others, and what leads there is told all the
     // same.
     assert_eq!(list.partitions[0].stocks, ["graduates", "students"]);
-    assert_eq!(list.partitions[0].loop_count, 3);
+    assert_eq!(list.partitions[0].loop_count, 5);
     assert!(!list.periods.is_empty() && list.periods.iter().all(|p| p.partition == Some(0)));
     for t in 1..49 {
         let shares = list.loops[..2].iter().map(|l| l.share[t].abs());
@@ -1103,7 +1116,7 @@ fn a_loop_without_a_score_is_listed_and_said_to_have_none() {
         all.map(|l| l.id).collect::<Vec<_>>()
     };
     assert_eq!(unscored(&structure), unscored(&run));
-    assert_eq!(structure.list().loops.len(), 4);
+    assert_eq!(structure.list().loops.len(), 9);
 
     // Its links are told with their signs, and those there is no rule for with
     // no scores.

@@ -1996,7 +1996,7 @@ fn note(
                 notes.push(format!(
                     "The analysis keeps {} of {}: those that did the most in each partition and \
                      at each time, then the most important others.",
-                    loops(analysis.loops.len() - unscored),
+                    loops(analysis.loops.len()),
                     match analysis.worth {
                         Some(worth) => format!("the {worth} that the run has"),
                         None => "those that the run has, which nobody counted".to_string(),
