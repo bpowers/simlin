@@ -462,22 +462,37 @@ fn display_name_for_ident(ident: &str, display_names: &HashMap<String, String>) 
 
 /// Arrayed element keys encode multidimensional indices as comma-separated
 /// canonical names (for example `c,a,f`). Preserve tuple structure so MDL
-/// parsers can split indices, and format each token independently: as the
-/// dimension of `dims` at its position spells the element
+/// parsers can split indices, and format each name ([`element_names`])
+/// independently: as the dimension of `dims` at its position spells the element
 /// ([`WriterContext::declared_element`]), so the modeler's spelling survives a
 /// save, and a position over an indexed dimension, which holds a number, as
 /// the name the dimension's definition gives that element
 /// ([`WriterContext::element_at`]).
 fn format_mdl_element_key(element_key: &str, dims: &[String], ctx: &WriterContext) -> String {
-    element_key
-        .split(',')
+    element_names(element_key, dims, ctx)
+        .iter()
         .enumerate()
-        .map(|(at, part)| match dims.get(at) {
-            Some(dim) => format_mdl_element(part, dim, ctx),
-            None => format_mdl_ident(part),
+        .map(|(at, name)| match dims.get(at) {
+            Some(dim) => format_mdl_element(name, dim, ctx),
+            None => format_mdl_ident(name),
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+/// The names in the element key `key` of a variable over `dims`, one for each.
+/// A key that has more pieces than that has a name with a comma in it, which
+/// the dimensions tell ([`CanonicalElementName::readings`]); one that comes to no
+/// element of theirs is its pieces.
+fn element_names(key: &str, dims: &[String], ctx: &WriterContext) -> Vec<String> {
+    if key.split(',').count() > dims.len()
+        && let [names] = &mut ctx.readings(key, dims)[..]
+    {
+        return std::mem::take(names);
+    }
+    key.split(',')
+        .map(|piece| piece.trim().to_owned())
+        .collect()
 }
 
 /// One part of an element key, an element of `dim`, as it is written
@@ -486,6 +501,33 @@ fn format_mdl_element(part: &str, dim: &str, ctx: &WriterContext) -> String {
     ctx.indexed_element(dim, part.trim())
         .or_else(|| ctx.declared_element(dim, part))
         .unwrap_or_else(|| format_mdl_ident(part))
+}
+
+/// Refuses a save of an equation for one of two elements that nobody can tell
+/// apart: `a,b,c` where one dimension has `a,b` and `a`, and the next `c` and
+/// `b,c`.
+fn refuse_what_can_be_two_elements(model: &datamodel::Model, ctx: &WriterContext) -> Result<()> {
+    for var in &model.variables {
+        let Some(datamodel::Equation::Arrayed(dims, elements, _, _)) = var.get_equation() else {
+            continue;
+        };
+        let two = elements.iter().find_map(|(key, ..)| {
+            (key.split(',').count() > dims.len() && ctx.readings(key, dims).len() > 1)
+                .then_some(key)
+        });
+        if let Some(key) = two {
+            return Err(Error::new(
+                ErrorKind::Import,
+                ErrorCode::Generic,
+                Some(format!(
+                    "the model is not saved: '{}' has an equation for '{key}', which can be \
+                     two elements of its dimensions: give one of them a name without a comma",
+                    var.get_ident()
+                )),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The left-hand side an equation is written under: what a name in it that
@@ -550,11 +592,12 @@ pub(super) fn lhs_element(
     dims: &[String],
     ctx: &WriterContext,
 ) -> Vec<(LhsSubscript, String)> {
-    key.split(',')
+    element_names(key, dims, ctx)
+        .iter()
         .zip(dims)
         .map(|(part, dim)| {
             (
-                LhsSubscript::Element(CanonicalElementName::from_raw(part.trim())),
+                LhsSubscript::Element(CanonicalElementName::from_raw(part)),
                 format_mdl_element(part, dim, ctx),
             )
         })
@@ -985,6 +1028,15 @@ impl WriterContext {
                     != along_dim.get_offset(&element).map(|offset| offset + 1)
             })
             .then_some(along.name.as_str())
+    }
+
+    /// The elements of a variable over `dims` that the element key `key` can be
+    /// ([`CanonicalElementName::readings`]).
+    fn readings(&self, key: &str, dims: &[String]) -> Vec<Vec<String>> {
+        CanonicalElementName::from_subscript(key).readings(dims.len(), |at, name| {
+            self.indexed_element(&dims[at], name).is_some()
+                || self.declared_element(&dims[at], name).is_some()
+        })
     }
 
     /// How `dim` spells its element `element` (any spelling of it), written;
@@ -4798,6 +4850,8 @@ impl MdlWriter {
         let ctx = WriterContext::from_model(model, &project.dimensions)
             .with_macros(project)
             .with_written_names(model, &display_names);
+
+        refuse_what_can_be_two_elements(model, &ctx)?;
 
         // Reconstruct each Phase-4-materialized multi-output cluster
         // (`<lhs> = <macro>(<args> : <bindings>)`) and collect the idents

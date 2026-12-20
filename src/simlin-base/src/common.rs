@@ -2924,17 +2924,16 @@ impl CanonicalElementName {
     /// two-dimensional combination as `a1,b1`; a comma inside quotes is part
     /// of an element name.
     ///
-    /// Readers may store any spelling: the JSON, protobuf and XMILE readers
-    /// store the canonical key, the MDL reader stores the source spelling
-    /// (`mdl/convert/helpers.rs`), and every consumer re-keys through this
-    /// owner, so the datamodel invariant is only that a subscript names its
-    /// element under this rule.
+    /// Every reader stores the canonical key, and every consumer re-keys
+    /// through this owner, so the datamodel invariant is only that a
+    /// subscript names its element under this rule.
     ///
-    /// Standing limitation: the key is the parts joined with `,`, so an
-    /// element whose NAME contains a comma is indistinguishable from the
-    /// combination of its pieces -- `"ny,c"` on a one-dimensional variable
-    /// keys as `ny,c`, the same key the pair (`ny`, `c`) would have on a
-    /// two-dimensional one; `parts` splits it back the same way.
+    /// The key is the parts joined with `,` and without their quotes, so an
+    /// element whose NAME contains a comma is told from the combination of
+    /// its pieces only by the dimensions it is an element of
+    /// ([`Self::readings`]): `"ny,c"` on a one-dimensional variable keys as
+    /// `ny,c`, the same key the pair (`ny`, `c`) has on a two-dimensional
+    /// one.
     pub fn from_subscript(subscript: &str) -> Self {
         let mut parts: Vec<String> = Vec::new();
         let mut current = String::new();
@@ -2967,10 +2966,44 @@ impl CanonicalElementName {
     }
 
     /// The key's parts, one canonical element name per dimension: the
-    /// inverse of [`Self::from_parts`] under the comma limitation noted on
-    /// [`Self::from_subscript`].
+    /// inverse of [`Self::from_parts`] where no name has a comma in it.
     pub fn parts(&self) -> impl Iterator<Item = &str> {
         self.as_str().split(',')
+    }
+
+    /// The elements of `dims` dimensions the key can be, each as its
+    /// canonical name on every one of them, where `is_element` says whether a
+    /// dimension has an element of a name. More than one is where names with
+    /// commas in them make two elements one key (`a,b` and `c`, or `a` and
+    /// `b,c`): no more than two are given, since either is a guess.
+    pub fn readings(
+        &self,
+        dims: usize,
+        is_element: impl Fn(usize, &str) -> bool,
+    ) -> Vec<Vec<String>> {
+        let pieces: Vec<&str> = self.parts().collect();
+        // By how many pieces are used up, what those are on the dimensions so
+        // far.
+        let mut found: Vec<Vec<Vec<String>>> = vec![Vec::new(); pieces.len() + 1];
+        found[0].push(Vec::new());
+        for dim in 0..dims {
+            let mut next = vec![Vec::new(); pieces.len() + 1];
+            for to in 1..=pieces.len() {
+                for from in (0..to).filter(|&from| !found[from].is_empty()) {
+                    let name = pieces[from..to].join(",");
+                    if is_element(dim, &name) {
+                        next[to].extend(found[from].iter().map(|so_far| {
+                            let mut names = so_far.clone();
+                            names.push(name.clone());
+                            names
+                        }));
+                        next[to].truncate(2);
+                    }
+                }
+            }
+            found = next;
+        }
+        found.pop().unwrap_or_default()
     }
 
     /// Get the underlying canonical string
@@ -3588,6 +3621,32 @@ mod element_subscript_key_tests {
             CanonicalElementName::from_raw("nyc, young").as_str(),
             "nyc,young"
         );
+    }
+
+    #[test]
+    fn a_key_is_read_by_the_names_its_dimensions_have() {
+        type Row<'a> = (&'a str, &'a [&'a [&'a str]], &'a [&'a [&'a str]]);
+        let two: &[&[&str]] = &[&["a,b", "a"], &["c", "b,c"]];
+        let rows: &[Row] = &[
+            ("NYC, Young", &[&["nyc"], &["young"]], &[&["nyc", "young"]]),
+            ("NYC, Young", &[&["nyc"], &["old"]], &[]),
+            ("nyc", &[&["nyc"], &["young"]], &[]),
+            ("nyc,young", &[&["nyc"]], &[]),
+            ("nyc", &[], &[]),
+            // A comma in a name, in the first, the last and both.
+            ("\"A, b\"", &[&["a,_b", "c"]], &[&["a,_b"]]),
+            ("a,_b,c", &[&["a,_b"], &["c"]], &[&["a,_b", "c"]]),
+            ("c,a,_b", &[&["c"], &["a,_b"]], &[&["c", "a,_b"]]),
+            ("a,b,c,d", &[&["a,b"], &["c,d"]], &[&["a,b", "c,d"]]),
+            // Two elements with one key.
+            ("a,b,c", two, &[&["a", "b,c"], &["a,b", "c"]]),
+            ("a,c", two, &[&["a", "c"]]),
+        ];
+        for (key, dims, want) in rows {
+            let got = CanonicalElementName::from_subscript(key)
+                .readings(dims.len(), |dim, name| dims[dim].contains(&name));
+            assert_eq!(&got, want, "{key} of {dims:?}");
+        }
     }
 }
 

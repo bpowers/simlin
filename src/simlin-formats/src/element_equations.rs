@@ -276,15 +276,16 @@ fn axes_of(model: &Model, dims: &[String]) -> Option<Vec<Axis>> {
 
 /// The position on each of `axes` of the element `key` names.
 fn element_at(axes: &[Axis], key: &str) -> Option<Vec<usize>> {
-    let key = CanonicalElementName::from_subscript(key);
-    let parts: Vec<&str> = key.parts().collect();
-    if parts.len() != axes.len() {
+    let position = |at: usize, name: &str| axes[at].elements.iter().position(|e| e == name);
+    let readings = CanonicalElementName::from_subscript(key)
+        .readings(axes.len(), |at, name| position(at, name).is_some());
+    let [names] = &readings[..] else {
         return None;
-    }
-    parts
+    };
+    names
         .iter()
-        .zip(axes)
-        .map(|(part, axis)| axis.elements.iter().position(|e| e == part))
+        .enumerate()
+        .map(|(at, name)| position(at, name))
         .collect()
 }
 

@@ -34,6 +34,7 @@ The compilation pipeline these pieces are the first stages of is in [the engine'
     Sub-model variables are addressed as `module·var` (U+00B7).
   - `CanonicalElementName::from_subscript` / `from_parts` is the one owner of what a per-element subscript names (split on commas outside quotes, each part canonicalized, joined with `,`): every side of an element-arm match -- the arm keys, the declared-combination keys, the per-element gf tables, the conveyor init lists, the two arrayed-arm advisories, the readers -- goes through it.
     Never key one side by canonicalizing the whole subscript.
+    `readings` says which elements of some dimensions a key can be, which its pieces alone do not where a name has a comma in it.
     `variable::elements_without_an_arm` is likewise the one owner of which declared elements have no arm (parsed arms plus per-element tables plus a live EXCEPT default).
 - `results.rs` -- `Results` (offsets plus step-major series; `step_count` is the rows a run saved, each a step it evaluated) and `Specs`, the one statement of the step grid (pipeline stage 6): which steps a run takes, the time of each, and which of them it saves.
   `Results::print_tsv` prints one column per key of the results-offset map, in slot order; a slot the map has no key for is not printed.

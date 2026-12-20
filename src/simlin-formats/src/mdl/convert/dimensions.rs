@@ -23,9 +23,9 @@ pub(super) struct DefinedElements {
     pub(super) dims: Vec<String>,
     /// The subscripts as written, one for each of `dims`.
     pub(super) subscripts: Vec<String>,
-    /// The elements as comma-joined keys in row-major order, less those the
-    /// left-hand side excepts.
-    pub(super) keys: Vec<String>,
+    /// The elements in row-major order, each as its name on each of `dims`, less
+    /// those the left-hand side excepts.
+    pub(super) keys: Vec<Vec<String>>,
 }
 
 impl<'input> ConversionContext<'input> {

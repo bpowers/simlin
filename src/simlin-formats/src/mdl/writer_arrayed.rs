@@ -39,7 +39,7 @@ use simlin_base::datamodel::{self, GraphicalFunction};
 use simlin_base::lexer::LexerType;
 
 use super::{
-    ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, equation_to_mdl,
+    ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, element_names, equation_to_mdl,
     format_mdl_element_key, format_mdl_ident, is_external_data_placeholder,
     is_lookup_only_equation, lhs_element, lhs_range, stock_rhs, wrap_active_initial,
     wrap_equation_with_continuations, wrap_initial, write_lookup, write_lookup_body,
@@ -78,10 +78,12 @@ pub(super) struct Arrayed<'a> {
     pub doc: &'a str,
 }
 
-/// An element key's canonical parts, one per dimension.
-fn key_parts(key: &str) -> Vec<String> {
-    key.split(',')
-        .map(|part| simlin_base::common::canonicalize(part.trim()).into_owned())
+/// The canonical names in the element key `key` of a variable over `dims`
+/// ([`element_names`]).
+fn key_parts(key: &str, dims: &[String], ctx: &WriterContext) -> Vec<String> {
+    element_names(key, dims, ctx)
+        .iter()
+        .map(|name| simlin_base::common::canonicalize(name).into_owned())
         .collect()
 }
 
@@ -113,7 +115,11 @@ fn axis_keys(dim: &str, ctx: &WriterContext) -> Option<Vec<String>> {
 /// parts are compared because a key part's spelling is not its order (`_`
 /// and a space).
 pub(super) fn order_arrayed_entries(entries: &mut [Slot]) {
-    entries.sort_by_cached_key(|(key, _, _, _)| (key_parts(key), key.clone()));
+    entries.sort_by_cached_key(|(key, _, _, _)| {
+        let canonical = CanonicalElementName::from_subscript(key);
+        let parts: Vec<String> = canonical.parts().map(str::to_owned).collect();
+        (parts, key.clone())
+    });
 }
 
 /// Write `var`'s equations to `buf`, the last carrying its units and
@@ -287,7 +293,10 @@ fn dims_read_back(var: &Arrayed<'_>, slots: &[Slot], ctx: &WriterContext) -> Opt
     if var.has_except_default || slots.is_empty() {
         return None;
     }
-    let keys: Vec<Vec<String>> = slots.iter().map(|(key, _, _, _)| key_parts(key)).collect();
+    let keys: Vec<Vec<String>> = slots
+        .iter()
+        .map(|(key, _, _, _)| key_parts(key, var.dims, ctx))
+        .collect();
     let mut read_back = Vec::with_capacity(var.dims.len());
     let mut changed = false;
     for (axis, dim) in var.dims.iter().enumerate() {
@@ -563,10 +572,10 @@ fn except_plan(
     let (covered, outside): (Vec<Slot>, Vec<Slot>) = slots
         .iter()
         .cloned()
-        .partition(|slot| covers(&key_parts(&slot.0)));
+        .partition(|slot| covers(&key_parts(&slot.0, &lhs, ctx)));
     let mut excepted: Vec<Slot> = covered
         .iter()
-        .filter(|slot| !default.is_some_and(|ast| defined_by_default(ast, slot, &lhs)))
+        .filter(|slot| !default.is_some_and(|ast| defined_by_default(ast, slot, &lhs, ctx)))
         .cloned()
         .collect();
     let covered_count: usize = axes.iter().map(Vec::len).product();
@@ -576,7 +585,9 @@ fn except_plan(
             .map(|elements| elements.last().cloned())
             .collect::<Option<_>>()
             .ok_or("is over a dimension with no elements")?;
-        let own = covered.iter().find(|slot| key_parts(&slot.0) == last);
+        let own = covered
+            .iter()
+            .find(|slot| key_parts(&slot.0, &lhs, ctx) == last);
         excepted.push(own.cloned().unwrap_or_else(|| {
             let (text, _) = at_element(default, &lhs, &axes, &last, ctx);
             (last.join(","), text, None, None)
@@ -595,12 +606,12 @@ fn except_plan(
 /// Whether `slot` is what the `:EXCEPT:` equation of `default` over `lhs`
 /// (canonical ranges) makes of its element: no initial or table, and the
 /// default with each of `lhs` replaced by the slot's element.
-fn defined_by_default(default: &Expr0, slot: &Slot, lhs: &[String]) -> bool {
+fn defined_by_default(default: &Expr0, slot: &Slot, lhs: &[String], ctx: &WriterContext) -> bool {
     let (key, eqn, initial, gf) = slot;
     initial.is_none()
         && gf.is_none()
         && matches!(Expr0::new(eqn, LexerType::Equation), Ok(Some(slot))
-            if same_with_elements(default, &slot, lhs, &key_parts(key)))
+            if same_with_elements(default, &slot, lhs, &key_parts(key, lhs, ctx)))
 }
 
 /// Write the `:EXCEPT:` equation, the equations of the elements it excepts,
@@ -754,7 +765,10 @@ fn number_lists(
         if initial.is_some() || gf.is_some() {
             return None;
         }
-        if by_key.insert(key_parts(key), number_text(eqn)?).is_some() {
+        if by_key
+            .insert(key_parts(key, dims, ctx), number_text(eqn)?)
+            .is_some()
+        {
             return None;
         }
     }
@@ -833,7 +847,10 @@ fn lhs_groups<'a>(
     let Some(axes) = axes else {
         return elementwise();
     };
-    let keys: Vec<Vec<String>> = slots.iter().map(|(key, _, _, _)| key_parts(key)).collect();
+    let keys: Vec<Vec<String>> = slots
+        .iter()
+        .map(|(key, _, _, _)| key_parts(key, dims, ctx))
+        .collect();
     if keys.iter().any(|key| key.len() != axes.len()) {
         return elementwise();
     }
@@ -962,7 +979,7 @@ pub(super) fn per_element_for_vensim(
     let mut slots: Vec<Slot> = arms
         .iter()
         .map(|(key, text, initial, gf)| {
-            let parts = key_parts(key);
+            let parts = key_parts(key, dims, ctx);
             // An element with a table and no equation of its own is the
             // default through its table, here at the element.
             let text = match default {
@@ -982,7 +999,10 @@ pub(super) fn per_element_for_vensim(
     let mut kept_default = default.cloned();
     if default_needs {
         let default = default.expect("a default that needs writing out");
-        let held: HashSet<Vec<String>> = slots.iter().map(|slot| key_parts(&slot.0)).collect();
+        let held: HashSet<Vec<String>> = slots
+            .iter()
+            .map(|slot| key_parts(&slot.0, dims, ctx))
+            .collect();
         let mut every: Vec<Vec<String>> = vec![Vec::new()];
         for axis in &axes {
             every = every
@@ -1078,7 +1098,7 @@ pub(super) fn with_the_variables_table(
     let slots: Vec<Slot> = every
         .into_iter()
         .filter_map(|key| {
-            let own = arms.iter().find(|arm| key_parts(&arm.0) == key);
+            let own = arms.iter().find(|arm| key_parts(&arm.0, dims, ctx) == key);
             let (text, initial, table) = match own {
                 Some((_, text, initial, table)) => {
                     let text = match default {

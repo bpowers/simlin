@@ -165,9 +165,12 @@ const MAX_ELEMENTS: usize = 1 << 22;
 
 /// Compute the Cartesian product of multiple vectors in row-major order.
 ///
-/// For example: `[[a, b], [1, 2]]` produces `["a,1", "a,2", "b,1", "b,2"]`
-/// (first dimension varies slowest).
-pub(super) fn cartesian_product(dim_elements: &[Vec<String>]) -> Result<Vec<String>, ConvertError> {
+/// For example: `[[a, b], [1, 2]]` produces `[[a, 1], [a, 2], [b, 1], [b, 2]]`
+/// (first dimension varies slowest). An element is one name for each dimension,
+/// never these joined: a name in quotes can have a comma in it.
+pub(super) fn cartesian_product(
+    dim_elements: &[Vec<String>],
+) -> Result<Vec<Vec<String>>, ConvertError> {
     if dim_elements.is_empty() {
         return Ok(vec![]);
     }
@@ -177,31 +180,21 @@ pub(super) fn cartesian_product(dim_elements: &[Vec<String>]) -> Result<Vec<Stri
     if count.is_none_or(|n| n > MAX_ELEMENTS) {
         return Err(too_many());
     }
-    if dim_elements.len() == 1 {
-        return Ok(dim_elements[0].clone());
-    }
 
-    // Start with the first dimension
-    let mut result: Vec<Vec<&str>> = dim_elements[0].iter().map(|e| vec![e.as_str()]).collect();
-
-    // Multiply in each subsequent dimension
-    for dim in &dim_elements[1..] {
-        let mut new_result = Vec::with_capacity(result.len() * dim.len());
+    let mut result: Vec<Vec<String>> = vec![Vec::new()];
+    for dim in dim_elements {
+        let mut longer = Vec::with_capacity(result.len() * dim.len());
         for prefix in &result {
             for elem in dim {
-                let mut new_combo = prefix.clone();
-                new_combo.push(elem.as_str());
-                new_result.push(new_combo);
+                let mut combo = Vec::with_capacity(dim_elements.len());
+                combo.extend_from_slice(prefix);
+                combo.push(elem.clone());
+                longer.push(combo);
             }
         }
-        result = new_result;
+        result = longer;
     }
-
-    // Join each combination into a comma-separated string, in the source's
-    // spelling: every consumer re-keys a stored subscript through
-    // `CanonicalElementName::from_subscript`, so the reader owes it only a
-    // subscript that names its element under that rule.
-    Ok(result.into_iter().map(|combo| combo.join(",")).collect())
+    Ok(result)
 }
 
 fn too_many() -> ConvertError {

@@ -464,7 +464,7 @@ impl<'input> ConversionContext<'input> {
 
         // Expand LHS subscripts to get dimensions and element keys
         let mut all_defined: Vec<DefinedElements> = Vec::new();
-        let mut element_rates: HashMap<String, String> = HashMap::new();
+        let mut element_rates: HashMap<Vec<String>, String> = HashMap::new();
 
         for eq in stock_equations {
             let lhs = match get_lhs(&eq.equation) {
@@ -499,8 +499,7 @@ impl<'input> ConversionContext<'input> {
             // slice of it, else `<stock>_net_flow` is MismatchedDimensions
             // (#559; C-LEARN's `c_in_deep_ocean_net_flow`).
             for key in &defined.keys {
-                let element_parts: Vec<&str> = key.split(',').collect();
-                let ctx = self.build_element_context(&defined.subscripts, &element_parts);
+                let ctx = self.build_element_context(&defined.subscripts, key);
                 let rate = self.formatter.format_expr_with_context(rate_expr, &ctx);
                 element_rates.insert(key.clone(), rate);
             }
