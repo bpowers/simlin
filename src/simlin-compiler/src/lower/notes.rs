@@ -88,7 +88,7 @@ impl Lower<'_> {
                     _ => "no equation",
                 };
                 let message = format!(
-                    "it has {missing}{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and nor is what is worked out from it"
+                    "it has {missing}{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on"
                 );
                 say(FindingKind::Unwritten, None, message);
             }

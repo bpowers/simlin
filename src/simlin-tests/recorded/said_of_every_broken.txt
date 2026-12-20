@@ -319,7 +319,7 @@ an equation cut short: 1 1 1 #0c769867
 a name misspelt: 1 1 #8d020dee
 a letter less: 1 1 1 #e4c36004
 an element's name for another: 1 1 #ba0ce095
-a variable's name for another: 1 1 #41680309
+a variable's name for another: 1 1 #b7b6d87e
 two equations swapped: 2 1 1 #d2ab7ffb
 one equation for a whole array: 0 3 0 #6813c6f5
 something wrong after what is not ASCII: 1 1 1 #8d5a614e
@@ -374,7 +374,7 @@ a name misspelt: 7 7 #f21dd116
 a letter less: 7 6 6 #8abab597
 an element's name for another: 7 7 #da83f742
 a variable's name for another: 6 #bc538d93
-two equations swapped: 8 7 6 #59e4c620
+two equations swapped: 8 7 6 #69508b0f
 no tables: 14 14 14 #dc51803a
 something wrong after what is not ASCII: 7 7 7 #163f44a1
 a circle and a name of nothing: 7 7 7 #7bf1426e
@@ -478,7 +478,7 @@ an equation cut short: 1 1 1 #3a77a47d
 a name misspelt: 1 1 #7b4c9d1f
 a letter less: 1 0 1 #9727e18a
 an element's name for another: 1 1 #d0dfde5f
-a variable's name for another: 0 0 1 #133195eb
+a variable's name for another: 0 0 1 #92110f6a
 two equations swapped: 1 1 1 #00fc2ed2
 one equation for a whole array: 1 2 1 #bed3dfc1
 something wrong after what is not ASCII: 1 1 1 #1dba926e
@@ -825,7 +825,7 @@ a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
 an equation cut short: 1 1 1 #6b2233dd
 a name misspelt: 1 1 1 #20632b1d
-a letter less: 1 1 1 #1ee6c205
+a letter less: 1 1 1 #c3dcd210
 an element's name for another: 1 1 1 #58a3e71f
 a variable's name for another: 0 0 1 #718e030a
 two equations swapped: 1 1 1 #04f1acb4
@@ -1358,53 +1358,53 @@ something wrong after what is not ASCII: 1 1 1 #1ee12c14
 a circle and a name of nothing: 1 1 1 #d946bd62
 four at once: 2 3 5 #adf7603c
 == test/metasd/FREE/FREE6/FREE6-corrected/energy_pos_loop.mdl
-a variable is gone: 31 31 31 #faf8624f
-two variables of one name: 33 33 33 #4c739ae1
-no equation: 32 32 32 #5150e481
-a name of nothing: 32 32 32 #d95f2c35
-a subscript of nothing: 32 32 32 #d6fa4e58
-no end: 32 32 32 #28c23320
-no equation's letter: 32 32 32 #45a4f379
-no such function: 32 32 32 #1b5d4ff1
-too few arguments: 32 32 32 #4be2ae96
-too many arguments: 32 32 32 #73754cab
-a circle: 32 32 32 #14cf9af0
+a variable is gone: 31 31 31 #07b71219
+two variables of one name: 33 33 33 #5c87f1a9
+no equation: 32 32 32 #ff0b8d4b
+a name of nothing: 32 32 32 #286f11cb
+a subscript of nothing: 32 32 32 #bef29b62
+no end: 32 32 32 #2eaeca1a
+no equation's letter: 32 32 32 #514f0c83
+no such function: 32 32 32 #ecf423bf
+too few arguments: 32 32 32 #aeae4ce8
+too many arguments: 32 32 32 #cd217549
+a circle: 32 32 32 #6fd20a56
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 33 33 33 #04be65f6
-a clock that stands still: 32 32 32 #57b7b58f
-a clock that goes back: 32 32 32 #57b7b58f
-an equation cut short: 32 32 32 #1f36e2db
-a name misspelt: 32 32 32 #6bfb7d02
-a letter less: 32 32 32 #6ae52698
-an element's name for another: 32 32 32 #cfb6d636
-a variable's name for another: 31 31 31 #6cb3fcb8
-something wrong after what is not ASCII: 32 32 32 #ea125b55
-a circle and a name of nothing: 32 32 32 #476f4784
-four at once: 31 32 32 #2dc1c463
+two models of one name: 33 33 33 #eb91ce0e
+a clock that stands still: 32 32 32 #ab9cc357
+a clock that goes back: 32 32 32 #ab9cc357
+an equation cut short: 32 32 32 #00ded595
+a name misspelt: 32 32 32 #9f34bf74
+a letter less: 32 32 32 #56fb7526
+an element's name for another: 32 32 32 #c17cf708
+a variable's name for another: 31 31 31 #0739305a
+something wrong after what is not ASCII: 32 32 32 #f696a54b
+a circle and a name of nothing: 32 32 32 #7e3798a6
+four at once: 31 32 32 #56551639
 == test/metasd/FREE/FREE6/FREE6-corrected/energy_tech_cld.mdl
-a variable is gone: 14 14 14 #f18a3870
-two variables of one name: 16 16 16 #371a3e11
-no equation: 15 15 15 #e9b95728
-a name of nothing: 15 15 15 #d811ab80
-a subscript of nothing: 15 15 15 #ae220d0d
-no end: 15 15 15 #7394f6ff
-no equation's letter: 15 15 15 #9299c190
-no such function: 15 15 15 #13d64e6e
-too few arguments: 15 15 15 #47623b1f
-too many arguments: 15 15 15 #61c10d64
-a circle: 15 15 15 #9e3704b7
+a variable is gone: 14 14 14 #cde8614c
+two variables of one name: 16 16 16 #3bb0aa2b
+no equation: 15 15 15 #4d765698
+a name of nothing: 15 15 15 #3299ae8c
+a subscript of nothing: 15 15 15 #e2827ebd
+no end: 15 15 15 #c1537587
+no equation's letter: 15 15 15 #489619ac
+no such function: 15 15 15 #1b376e4a
+too few arguments: 15 15 15 #6fc6dcf3
+too many arguments: 15 15 15 #610cb230
+a circle: 15 15 15 #79e4203b
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 16 16 16 #e2f43b2f
-a clock that stands still: 15 15 15 #de8a041a
-a clock that goes back: 15 15 15 #de8a041a
-an equation cut short: 15 15 15 #d746f2b4
-a name misspelt: 15 15 15 #b187c30f
-a letter less: 15 15 15 #ee5016ed
-an element's name for another: 15 15 15 #8c2a6315
-a variable's name for another: 14 14 14 #e111c7c1
-something wrong after what is not ASCII: 15 15 15 #f8bf9822
-a circle and a name of nothing: 15 15 15 #7fbf8303
-four at once: 14 15 14 #280e9979
+two models of one name: 16 16 16 #72f9e9c1
+a clock that stands still: 15 15 15 #f0c969c8
+a clock that goes back: 15 15 15 #f0c969c8
+an equation cut short: 15 15 15 #0b568cfc
+a name misspelt: 15 15 15 #0a905e0b
+a letter less: 15 15 15 #6f480a31
+an element's name for another: 15 15 15 #184e58c9
+a variable's name for another: 14 14 14 #611340ed
+something wrong after what is not ASCII: 15 15 15 #2b57b18a
+a circle and a name of nothing: 15 15 15 #fd5c60eb
+four at once: 14 15 14 #bead2caf
 == test/metasd/FREE/FREE6/FREE6-corrected/tech_data.mdl
 a variable is gone: 1 0 1 #df4fe357
 two variables of one name: 1 1 1 #e98e756b
@@ -1416,7 +1416,7 @@ no equation's letter: 1 1 1 #28ce0b3e
 no such function: 1 1 1 #df4287e4
 too few arguments: 1 1 1 #e0b42089
 too many arguments: 1 1 1 #9844d1c9
-a circle: 5 1 5 #eed68f9c
+a circle: 2 1 2 #46bd2a94
 no dimension: 2 2 2 #9d9a0ff1
 two dimensions of one name: 1 1 1 #9c6280b1
 an element is gone: 1 1 1 #75dac303
@@ -1492,53 +1492,53 @@ something wrong after what is not ASCII: 1 1 1 #4087ec2f
 a circle and a name of nothing: 1 1 1 #b26c363b
 four at once: 5 5 4 #703dcd40
 == test/metasd/FREE/FREE6/FREE6-original/energy_pos_loop.mdl
-a variable is gone: 31 31 31 #faf8624f
-two variables of one name: 33 33 33 #4c739ae1
-no equation: 32 32 32 #5150e481
-a name of nothing: 32 32 32 #d95f2c35
-a subscript of nothing: 32 32 32 #d6fa4e58
-no end: 32 32 32 #28c23320
-no equation's letter: 32 32 32 #45a4f379
-no such function: 32 32 32 #1b5d4ff1
-too few arguments: 32 32 32 #4be2ae96
-too many arguments: 32 32 32 #73754cab
-a circle: 32 32 32 #14cf9af0
+a variable is gone: 31 31 31 #07b71219
+two variables of one name: 33 33 33 #5c87f1a9
+no equation: 32 32 32 #ff0b8d4b
+a name of nothing: 32 32 32 #286f11cb
+a subscript of nothing: 32 32 32 #bef29b62
+no end: 32 32 32 #2eaeca1a
+no equation's letter: 32 32 32 #514f0c83
+no such function: 32 32 32 #ecf423bf
+too few arguments: 32 32 32 #aeae4ce8
+too many arguments: 32 32 32 #cd217549
+a circle: 32 32 32 #6fd20a56
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 33 33 33 #04be65f6
-a clock that stands still: 32 32 32 #57b7b58f
-a clock that goes back: 32 32 32 #57b7b58f
-an equation cut short: 32 32 32 #a3028f3b
-a name misspelt: 32 32 32 #6bfb7d02
-a letter less: 32 32 32 #4afb95f3
-an element's name for another: 32 32 32 #cfb6d636
-a variable's name for another: 31 31 31 #fc9da76c
-something wrong after what is not ASCII: 32 32 32 #ea125b55
-a circle and a name of nothing: 32 32 32 #476f4784
-four at once: 32 30 31 #2fdbf33c
+two models of one name: 33 33 33 #eb91ce0e
+a clock that stands still: 32 32 32 #ab9cc357
+a clock that goes back: 32 32 32 #ab9cc357
+an equation cut short: 32 32 32 #401703a5
+a name misspelt: 32 32 32 #9f34bf74
+a letter less: 32 32 32 #90a13f2d
+an element's name for another: 32 32 32 #c17cf708
+a variable's name for another: 31 31 31 #d5f08452
+something wrong after what is not ASCII: 32 32 32 #f696a54b
+a circle and a name of nothing: 32 32 32 #7e3798a6
+four at once: 32 30 31 #b46930a0
 == test/metasd/FREE/FREE6/FREE6-original/energy_tech_cld.mdl
-a variable is gone: 14 14 14 #e0d25a8c
-two variables of one name: 16 16 16 #52dd681f
-no equation: 15 15 15 #ea18719a
-a name of nothing: 15 15 15 #a5c0e8aa
-a subscript of nothing: 15 15 15 #cb33e565
-no end: 15 15 15 #84e035f5
-no equation's letter: 15 15 15 #d3f4a80e
-no such function: 15 15 15 #2f61b1e4
-too few arguments: 15 15 15 #24a79e1f
-too many arguments: 15 15 15 #dfaeba34
-a circle: 15 15 15 #ae151ca8
+a variable is gone: 14 14 14 #62ab8ca4
+two variables of one name: 16 16 16 #a0280f71
+no equation: 15 15 15 #b9a858a6
+a name of nothing: 15 15 15 #fa8bd442
+a subscript of nothing: 15 15 15 #660d5abd
+no end: 15 15 15 #d93e5729
+no equation's letter: 15 15 15 #45dcf056
+no such function: 15 15 15 #54fbe870
+too few arguments: 15 15 15 #ab9d7293
+too many arguments: 15 15 15 #38889f78
+a circle: 15 15 15 #d5b3ccf8
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 16 16 16 #e2f43b2f
-a clock that stands still: 15 15 15 #de8a041a
-a clock that goes back: 15 15 15 #de8a041a
-an equation cut short: 15 15 15 #d4e88a4e
-a name misspelt: 15 15 15 #a30f5789
-a letter less: 15 15 15 #8365dbc8
-an element's name for another: 15 15 15 #56036353
-a variable's name for another: 14 14 14 #7f81ea1b
-something wrong after what is not ASCII: 15 15 15 #c031a506
-a circle and a name of nothing: 15 15 15 #2abb7370
-four at once: 15 15 15 #706e09f8
+two models of one name: 16 16 16 #72f9e9c1
+a clock that stands still: 15 15 15 #f0c969c8
+a clock that goes back: 15 15 15 #f0c969c8
+an equation cut short: 15 15 15 #86588d2a
+a name misspelt: 15 15 15 #c2588bb9
+a letter less: 15 15 15 #9659fc98
+an element's name for another: 15 15 15 #d1b4c7ff
+a variable's name for another: 14 14 14 #ebc81cf7
+something wrong after what is not ASCII: 15 15 15 #585259e2
+a circle and a name of nothing: 15 15 15 #24fca048
+four at once: 15 15 15 #7e8ba890
 == test/metasd/FREE/FREE6/FREE6-original/free 6.mdl
 a variable is gone: 10 39 40 #b2c49572
 two variables of one name: 10 10 10 #c4fa2c52
@@ -1584,7 +1584,7 @@ no equation's letter: 1 1 1 #4f394706
 no such function: 1 1 1 #1396036e
 too few arguments: 1 1 1 #04b98eed
 too many arguments: 1 1 1 #9844d1c9
-a circle: 5 1 5 #eed68f9c
+a circle: 2 1 2 #46bd2a94
 no dimension: 2 2 2 #9d9a0ff1
 two dimensions of one name: 1 1 1 #9c6280b1
 an element is gone: 1 1 1 #75dac303
@@ -1930,11 +1930,11 @@ a name misspelt: 14 14 #df7b37bd
 a letter less: 14 13 13 #a51237c9
 an element's name for another: 14 #59b121be
 a variable's name for another: 14 #0c55dd37
-two equations swapped: 13 14 14 #1c48383b
+two equations swapped: 13 14 14 #9789abc5
 one equation for a whole array: 14 14 #bc2fc3af
 something wrong after what is not ASCII: 14 14 14 #d59551fb
 a circle and a name of nothing: 14 14 14 #ff6f6f46
-four at once: 18 14 16 #766d7bec
+four at once: 18 14 16 #fa5df122
 == test/metasd/social-network-valuation/groupon 2.mdl
 a variable is gone: 20 18 24 #b1ab88d8
 two variables of one name: 18 18 18 #e7b32409
@@ -1964,7 +1964,7 @@ two equations swapped: 18 19 #263fe3ed
 one equation for a whole array: 15 #2564f244
 something wrong after what is not ASCII: 18 18 18 #9a8206d7
 a circle and a name of nothing: 18 18 18 #67e49942
-four at once: 20 19 19 #5c83e5bc
+four at once: 20 19 19 #ff53ea82
 == test/metasd/social-network-valuation/groupon 3.mdl
 a variable is gone: 19 24 23 #74df0f64
 two variables of one name: 18 18 18 #c833be1f
@@ -1990,7 +1990,7 @@ a name misspelt: 18 #ffb5cd86
 a letter less: 18 17 18 #20d51e9d
 an element's name for another: 17 #a5354a6e
 a variable's name for another: 17 #a5354a6e
-two equations swapped: 18 18 #ee57805e
+two equations swapped: 18 18 #0a6ad8d2
 one equation for a whole array: 18 #778e19cd
 something wrong after what is not ASCII: 18 18 18 #7aee55a4
 a circle and a name of nothing: 18 18 18 #4f342906
@@ -2333,7 +2333,7 @@ an equation cut short: 1 1 0 #4909278d
 a letter less: 1 1 1 #5cedf033
 an element's name for another: 1 0 #2732095e
 a variable's name for another: 2 1 #a0bd2c68
-two equations swapped: 1 14 1 #1ee8600c
+two equations swapped: 1 8 1 #cc6f7a7a
 one equation for a whole array: 3 1 2 #585f326e
 something wrong after what is not ASCII: 1 1 1 #140c4aa2
 a circle and a name of nothing: 1 12 1 #9dbe8eb7
@@ -2674,7 +2674,7 @@ a name misspelt: 1 1 1 #b39aa36b
 a letter less: 1 1 0 #4e40a873
 an element's name for another: 0 #811c9dc5
 a variable's name for another: 1 1 #8267734f
-two equations swapped: 0 1 0 #42d24b8b
+two equations swapped: 0 1 0 #d44e0047
 one equation for a whole array: 3 1 3 #bc473fd1
 something wrong after what is not ASCII: 1 1 1 #6ca76397
 a circle and a name of nothing: 1 1 1 #9cdc1694
@@ -3320,7 +3320,7 @@ no equation's letter: 1 1 1 #6a6667e6
 no such function: 1 1 1 #0ac3111d
 too few arguments: 1 1 1 #cb333b55
 too many arguments: 1 1 1 #602e6306
-a circle: 1 4 4 #15af4ef1
+a circle: 1 2 2 #5155ce2f
 no dimension: 4 0 0 #b7adeee5
 two dimensions of one name: 1 1 1 #86681ec9
 an element is gone: 0 0 2 #0672370f
@@ -3452,7 +3452,7 @@ an equation cut short: 1 1 1 #ea1451e5
 a name misspelt: 1 1 #09ef75b5
 a letter less: 0 1 1 #d2801cb4
 an element's name for another: 1 #7de91bff
-a variable's name for another: 1 1 1 #a77caeb1
+a variable's name for another: 1 1 1 #33997bb8
 one equation for a whole array: 0 0 0 #811c9dc5
 something wrong after what is not ASCII: 1 1 1 #2f55efaf
 a circle and a name of nothing: 3 3 3 #97a96c72
@@ -3539,7 +3539,7 @@ an equation cut short: 1 1 1 #26fa823e
 a name misspelt: 1 1 1 #53753f31
 a letter less: 1 1 1 #e1e86c96
 an element's name for another: 0 1 #e7b0c88b
-a variable's name for another: 0 1 #8af86dec
+a variable's name for another: 0 1 #ad848023
 two equations swapped: 1 0 0 #5194f1be
 one equation for a whole array: 1 4 1 #a8eab72d
 something wrong after what is not ASCII: 1 1 1 #7dc2fe7e
@@ -3618,7 +3618,7 @@ an equation cut short: 1 1 1 #23e157c1
 a name misspelt: 1 1 1 #c2e8ac51
 a letter less: 1 1 1 #e8be5e8f
 an element's name for another: 1 #9aceb4ea
-a variable's name for another: 0 1 #ed66a955
+a variable's name for another: 0 1 #b6314243
 two equations swapped: 1 1 1 #ac52d12e
 one equation for a whole array: 2 1 2 #06126f76
 something wrong after what is not ASCII: 1 1 1 #6ecf528d
@@ -4236,11 +4236,11 @@ an equation cut short: 1 1 1 #9835caf5
 a name misspelt: 1 #bd804b99
 a letter less: 1 0 1 #7debf0bc
 an element's name for another: 1 1 #2c7720e1
-a variable's name for another: 0 0 1 #96f79e73
+a variable's name for another: 0 0 1 #4316a97b
 one equation for a whole array: 1 3 1 #7cf0d8f6
 something wrong after what is not ASCII: 1 1 1 #b9e3b6e5
 a circle and a name of nothing: 3 1 3 #20240b0b
-four at once: 2 1 2 #8056fb14
+four at once: 2 1 2 #2a7233ac
 == test/sdeverywhere/models/ref/ref.xmile
 a variable is gone: 2 3 2 #3ac1bef4
 two variables of one name: 1 1 1 #7587af1f
@@ -4264,7 +4264,7 @@ an equation cut short: 0 1 0 #b787ec37
 a name misspelt: 1 1 #9446ed23
 a letter less: 1 1 1 #80ca2f94
 an element's name for another: 0 1 1 #deef2162
-a variable's name for another: 1 1 #2354ccd9
+a variable's name for another: 1 1 #bf39abb9
 one equation for a whole array: 2 3 2 #272b2b79
 something wrong after what is not ASCII: 1 1 1 #1f295d82
 a circle and a name of nothing: 3 3 3 #e2075829
@@ -4341,11 +4341,11 @@ an equation cut short: 1 1 1 #947a9fb5
 a name misspelt: 1 1 #87b2f0f1
 a letter less: 1 1 1 #e4c4c1c7
 an element's name for another: 1 0 #a95fcc26
-a variable's name for another: 1 1 #2b2c7df7
+a variable's name for another: 1 1 #d83f4e7d
 one equation for a whole array: 0 0 0 #811c9dc5
 something wrong after what is not ASCII: 1 1 1 #0a83d42f
 a circle and a name of nothing: 3 3 3 #5d3ca9fc
-four at once: 1 1 1 #06adc7a6
+four at once: 1 1 1 #f59f9bb0
 == test/sdeverywhere/models/sir/model/sir.mdl
 a variable is gone: 3 1 1 #536c25c2
 two variables of one name: 1 1 1 #22dbea14
@@ -6732,7 +6732,7 @@ a name misspelt: 1 1 1 #2325c0fc
 a letter less: 1 0 1 #3d1c68f8
 an element's name for another: 1 1 1 #3f3cdf7f
 a variable's name for another: 1 1 1 #e4628255
-two equations swapped: 1 1 #fdea7353
+two equations swapped: 1 1 #35d4e8af
 something wrong after what is not ASCII: 1 1 1 #a0a4bcba
 a circle and a name of nothing: 1 1 1 #c86a8a6e
 four at once: 2 2 1 #0d3fef5f
@@ -6808,7 +6808,7 @@ a name misspelt: 1 1 1 #be503934
 a letter less: 1 0 1 #de4fb901
 an element's name for another: 1 1 #782fc733
 a variable's name for another: 0 0 1 #c8353acb
-two equations swapped: 1 0 0 #cf01d84b
+two equations swapped: 1 0 0 #b73dd107
 something wrong after what is not ASCII: 1 1 1 #8e9419ad
 a circle and a name of nothing: 1 1 1 #adb23437
 four at once: 3 1 2 #e1ab27b9
@@ -10184,7 +10184,7 @@ a name misspelt: 2 2 1 #0fce1f6f
 a letter less: 2 2 2 #a4b65cfb
 an element's name for another: 2 2 #7f38edc5
 a variable's name for another: 1 2 2 #a168442b
-two equations swapped: 1 2 1 #96edf223
+two equations swapped: 1 2 1 #6f5f7832
 something wrong after what is not ASCII: 2 2 2 #b1459315
 a circle and a name of nothing: 2 2 2 #d8687ae5
 four at once: 4 4 3 #634a0ad1

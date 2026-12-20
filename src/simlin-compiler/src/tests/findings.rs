@@ -387,6 +387,88 @@ fn what_is_wrong_with_arrays() {
     );
 }
 
+/// What helps is said with a circle: a smooth or a delay that starts where its input does
+/// is to be given a start, and where an element is worked out as the model runs there
+/// may be no circle at all.
+#[test]
+fn a_circle_is_told_with_what_helps() {
+    let start = |kind: &str| {
+        format!(
+            "starts where its input does: give it a value to start from as its last argument|the {kind} "
+        )
+    };
+    let nothing = String::new();
+    for (function, helps) in [
+        ("SMTH1(b, 3)", start("smooth")),
+        ("SMTH3(b, 3)", start("smooth")),
+        ("SMTHN(b, 3, 2)", start("smooth")),
+        ("DELAY1(b, 3)", start("delay")),
+        ("DELAYN(b, 3, 2)", start("delay")),
+        ("DELAY(b, 3)", start("delay")),
+        // It starts from what it is given, or from what is no argument of it.
+        ("SMTH1(1, 3, b)", nothing.clone()),
+        ("DELAY(1, 3, b)", nothing.clone()),
+        ("TREND(b, 3)", nothing.clone()),
+        ("INIT(b)", nothing),
+    ] {
+        let text = format!("a = {function}\nb = 100 - a * 0.5");
+        let found = check(&text::read(&text).0).findings;
+        let [one] = &found[..] else {
+            panic!("{function}: {found:?}")
+        };
+        let circle = "'a' depends on itself at one time: a \u{2192} b \u{2192} a";
+        let (_, rest) = one.message.split_once(circle).unwrap_or_else(|| {
+            panic!("{function}: {}", one.message);
+        });
+        assert_eq!(rest.is_empty(), helps.is_empty(), "{function}: {rest}");
+        assert!(
+            helps.split('|').all(|h| rest.contains(h)),
+            "{function}: {rest}"
+        );
+    }
+    ready("a = SMTH1(b, 3, 10)\nb = 100 - a * 0.5");
+
+    let head = "dim T = a b c\nidx[T] = T - 1\n";
+    let says = |whose: &str| {
+        format!(
+            "at an element that is worked out as the model runs, so {whose} elements cannot be put in an order: "
+        )
+    };
+    for (rest, want) in [
+        (
+            "x[T] = IF T = 1 THEN 1 ELSE x[idx[T]] + 1",
+            format!("'x' reads itself {}x \u{2192} x", says("its")),
+        ),
+        (
+            "x[T] = IF T = 1 THEN 1 ELSE y[idx[T]] + 1\ny[T] = x[T] * 2",
+            format!("'x' reads 'y' {}x \u{2192} y \u{2192} x", says("their")),
+        ),
+    ] {
+        let found = check(&text::read(&format!("{head}{rest}")).0).findings;
+        assert_eq!((found.len(), &found[0].message), (1, &want), "{rest}");
+    }
+    // One that waits for itself whatever is worked out.
+    let found = check(&text::read("dim T = a b\nx[T] = x[T] + 1").0).findings;
+    assert!(
+        found[0]
+            .message
+            .starts_with("'x' depends on itself at one time")
+    );
+    // Two functions that call each other say so, and so does one that calls itself.
+    for (text, want) in [
+        (
+            "y = f(1)\nmodel f(p) = f\np = 0\nf = f(p) + 1",
+            "this function calls itself",
+        ),
+        (
+            "y = f(1)\nmodel f(p) = o\np = 0\no = f(p) + 1",
+            "this function calls itself",
+        ),
+    ] {
+        refuse(&[(text, FindingKind::Circle, want)]);
+    }
+}
+
 /// A variable with the name of a dimension would be the one here and the other there: an
 /// equation over the dimension reads `other` as its place along it, whatever the
 /// variable is. It is told where it is defined, of whatever kind it is and in whatever
@@ -1260,7 +1342,7 @@ fn a_circle_is_told_by_a_way_around_it() {
             "'a' depends on itself at one time: a \u{2192} b \u{2192} a",
         ),
         (
-            "x = PREVIOUS(x, 0) + SMTH1(x, 1)",
+            "x = PREVIOUS(x, 0) + SMTH1(x, 1, x)",
             "the initial value of 'x' depends on itself at one time: x \u{2192} x",
         ),
     ] {
@@ -1416,7 +1498,7 @@ fn what_a_model_is_written_like_is_told() {
 
 fn unwritten(what: &str) -> String {
     format!(
-        "Unwritten: it has no equation{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and nor is what is worked out from it"
+        "Unwritten: it has no equation{what} yet, only a NaN where that belongs, as Vensim's 'A FUNCTION OF(...)' is read: so it is not a number, and what is worked out from it is not to be relied on"
     )
 }
 

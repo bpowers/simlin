@@ -181,8 +181,8 @@ fn functions_that_are_models() {
     refuse(&[
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = f(x)",
-            FindingKind::UnknownFunction,
-            "there is no function named 'f'",
+            FindingKind::Circle,
+            "this function calls itself",
         ),
         (
             "y = f(1)\nmodel f(x) = o\nx = 0\no = g(x)\nmodel g(x) = o\nx = 0\no = f(x)",

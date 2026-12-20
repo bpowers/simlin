@@ -464,6 +464,25 @@ fn an_array_has_one_unit() {
                     "x: the equation computes to units 'w/day', but the variable's specified units are 'w'",
                 ],
             ),
+            // Those that have one equation have made one mistake.
+            (
+                "x[a] = rate ~ w\nx[b] = 1\nx[c] = rate",
+                &[
+                    "x: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'c'",
+                ],
+            ),
+            (
+                "x[a] = rate ~ w\nx[b] = rate\nx[c] = rate",
+                &[
+                    "x: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'b' and 'c'",
+                ],
+            ),
+            (
+                "dim E = d e f g h i j k\ny[d] = rate ~ w\ny[e] = rate\ny[f] = rate\ny[g] = rate\ny[h] = rate\ny[i] = rate\ny[j] = rate\ny[k] = rate",
+                &[
+                    "y: the equation computes to units 'w/day', but the variable's specified units are 'w'; and so for 'e', 'f', 'g', 'h', 'i' and 2 others",
+                ],
+            ),
             (
                 "x[a] = rate\nx[b] = g\nx[c] = 1",
                 &[

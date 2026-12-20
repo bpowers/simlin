@@ -191,6 +191,10 @@ fn a_transit_time_between_two_steps_is_told_of() {
             (one.variable.as_deref(), one.severity),
             (Some("s"), DiagnosticSeverity::Warning)
         );
+        // A person who reads it alone is told of which conveyor it is.
+        let formatted = crate::errors::format_diagnostic(one);
+        let line = formatted.message.unwrap_or_default();
+        assert!(line.contains("model 'main' variable 's': "), "{line}");
         one.reason().map(str::to_string)
     };
     let says = "the transit time 4.1 is not a whole number of time steps of 0.25: what enters rides 16 of them, which is 4";

@@ -436,20 +436,22 @@ impl Lower<'_> {
         if let Some(x) = self.library_call(cx, &name, args, read, span)? {
             return Ok(x);
         }
-        let Some(v) = self.find(cx.scope, f) else {
-            return fault(
-                FindingKind::UnknownFunction,
-                span,
-                format!("there is no function named '{name}'"),
-            );
+        let table = self.find(cx.scope, f);
+        let table = table.filter(|v| self.flat.var(*v).tables.1 > 0);
+        let Some(v) = table else {
+            // In a function's own equations its name is not among what can be called.
+            let model = self.flat.scopes[cx.scope as usize].model;
+            if self.calls.get(&f) == Some(&model) {
+                let message = "this function calls itself".to_string();
+                return fault(FindingKind::Circle, span, message);
+            }
+            let message = if self.find(cx.scope, f).is_some() {
+                format!("'{name}' is a variable, not a function")
+            } else {
+                format!("there is no function named '{name}'")
+            };
+            return fault(FindingKind::UnknownFunction, span, message);
         };
-        if self.flat.var(v).tables.1 == 0 {
-            return fault(
-                FindingKind::UnknownFunction,
-                span,
-                format!("'{name}' is a variable, not a function"),
-            );
-        }
         let &[at] = args else {
             let given = args.len();
             let message = format!(

@@ -220,16 +220,20 @@ fn format_diagnostic_inner(diag: &Diagnostic, var: Option<&Variable>) -> Formatt
         ),
     };
     let summary = match &diag.error {
-        // A model-level error's summary names no variable. One filed under no
-        // model is a fact about the project (its sim specs, its macros).
+        // One filed under no model is a fact about the project (its sim specs, its
+        // macros).
         DiagnosticError::Model(_) if model.is_empty() => format!(
             "{word} in the project: {}",
             code_and_reason(code, diag.reason())
         ),
-        DiagnosticError::Model(_) => format!(
-            "{word} in {place}: {}",
-            code_and_reason(code, diag.reason())
-        ),
+        DiagnosticError::Model(_) => {
+            let of = presented.map(|name| format!(" variable '{name}'"));
+            format!(
+                "{word} in {place}{}: {}",
+                of.unwrap_or_default(),
+                code_and_reason(code, diag.reason())
+            )
+        }
         // The declaration of a unit, whose name is where a variable's would be,
         // and is in the reason.
         DiagnosticError::Equation(_) | DiagnosticError::Unit(_) if of_model.is_none() => {

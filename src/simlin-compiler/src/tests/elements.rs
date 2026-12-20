@@ -98,7 +98,7 @@ fn each_element_waits_for_the_one_before() {
         (
             "dim D = a b c\ny[a] = 1\ny[b] = y[TIME + 1]",
             Circle,
-            "'y' depends on itself at one time: y \u{2192} y",
+            "'y' reads itself at an element that is worked out as the model runs",
         ),
         (
             "dim D = a b c\ny[D] = 1 + SUM(y[*])",
