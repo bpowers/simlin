@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Timestamp } from 'google-protobuf/google/protobuf/timestamp_pb';
 import { NextFunction, Request, Response } from 'express';
-import * as admin from 'firebase-admin';
+import type { Auth, DecodedIdToken, UserRecord } from 'firebase-admin/auth';
 
 import { Application } from './application';
 import { handleSessionDelete } from './auth-helpers';
@@ -55,7 +55,7 @@ function firebaseErrorCode(err: unknown): string | undefined {
 
 async function getOrCreateUserFromProfile(
   users: Table<User>,
-  firebaseAuthn: admin.auth.Auth,
+  firebaseAuthn: Auth,
   firebaseIdToken: string,
 ): Promise<[User, undefined] | [undefined, SessionFailure]> {
   if (!firebaseIdToken) {
@@ -63,7 +63,7 @@ async function getOrCreateUserFromProfile(
     return [undefined, { status: 400, message: MISSING_CREDENTIALS, logDetail: 'no idToken in body' }];
   }
 
-  let decodedToken: admin.auth.DecodedIdToken;
+  let decodedToken: DecodedIdToken;
   try {
     decodedToken = await firebaseAuthn.verifyIdToken(firebaseIdToken);
   } catch (exception) {
@@ -75,7 +75,7 @@ async function getOrCreateUserFromProfile(
     ];
   }
 
-  let fbUser: admin.auth.UserRecord;
+  let fbUser: UserRecord;
   try {
     fbUser = await firebaseAuthn.getUser(decodedToken.uid);
   } catch (exception) {
@@ -193,7 +193,7 @@ async function getOrCreateUserFromProfile(
   return [user, undefined];
 }
 
-export const authn = (app: Application, firebaseAuthn: admin.auth.Auth): void => {
+export const authn = (app: Application, firebaseAuthn: Auth): void => {
   app.use(sessionAuth(app.db.user));
 
   // login: exchange a Firebase idToken for an authenticated session

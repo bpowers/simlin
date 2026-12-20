@@ -59,9 +59,9 @@ export class FirestoreDatabase implements Database {
 export async function createFirestoreDatabase(_opts: DatabaseOptions): Promise<Database> {
   // getFirestore() resolves against the default Firebase app and throws
   // `app/no-app` if none has been initialized. App bootstrap calls
-  // admin.initializeApp() before building the DB, but standalone callers (e.g.
+  // initializeApp() before building the DB, but standalone callers (e.g.
   // scripts/debug-import.mjs) do not -- so initialize on demand when no app
-  // exists yet. The previous `new Firestore()` had no such prerequisite.
+  // exists yet.
   if (getApps().length === 0) {
     initializeApp();
   }

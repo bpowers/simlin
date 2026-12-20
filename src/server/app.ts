@@ -5,9 +5,10 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import * as admin from 'firebase-admin';
 import cors from 'cors';
 import express from 'express';
+import { initializeApp } from 'firebase-admin/app';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import helmet from 'helmet';
 import { isReady } from '@simlin/engine';
 import { seshcookie } from './seshcookie/seshcookie';
@@ -42,14 +43,14 @@ export async function createApp(): Promise<App> {
 
 class App {
   private readonly app: Application;
-  private readonly authn: admin.auth.Auth;
+  private readonly authn: Auth;
 
   constructor() {
     this.app = express() as unknown as Application;
 
     // initialize firebase
-    admin.initializeApp();
-    this.authn = admin.auth();
+    initializeApp();
+    this.authn = getAuth();
   }
 
   listen(): void {

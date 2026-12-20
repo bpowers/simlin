@@ -5,7 +5,7 @@
 // getFirestore() resolves against the default Firebase app, so
 // createFirestoreDatabase must ensure one exists -- standalone callers (e.g.
 // scripts/debug-import.mjs) reach createDatabase without App bootstrap having
-// run admin.initializeApp(). These tests pin that on-demand init contract.
+// run initializeApp(). These tests pin that on-demand init contract.
 
 import { describe, test, expect, beforeEach, rs } from '@rstest/core';
 import type { Mock } from '@rstest/core';
