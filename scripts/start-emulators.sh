@@ -128,23 +128,23 @@ check_gcloud() {
 
 # firebase-tools lives in its own lockfile-pinned install under
 # tools/firebase-emulators (outside the pnpm workspace) so that a normal
-# `pnpm install` never pays for its ~600-package dependency tree; it is
+# `pnpm install` never pays for its ~500-package dependency tree; it is
 # installed here, on demand, only on machines that run the emulators.
 FIREBASE_TOOLS_DIR="$PROJECT_DIR/tools/firebase-emulators"
 FIREBASE_BIN="$FIREBASE_TOOLS_DIR/node_modules/.bin/firebase"
 
 ensure_firebase() {
-    if [ ! -x "$FIREBASE_BIN" ]; then
-        echo "Installing firebase-tools (one-time, pinned by $FIREBASE_TOOLS_DIR/pnpm-lock.yaml)..."
-        # cd + an explicit --ignore-workspace: from anywhere inside the
-        # repo, pnpm walks up to pnpm-workspace.yaml and would otherwise
-        # perform a workspace install (polluting the main lockfile)
-        # instead of a standalone one against this directory's lockfile.
-        if ! (cd "$FIREBASE_TOOLS_DIR" && pnpm install --frozen-lockfile --ignore-workspace); then
-            echo "Error: failed to install firebase-tools."
-            EXIT_STATUS=1
-            exit 1
-        fi
+    # Each time, so that a newer lockfile reaches a machine that has an older
+    # install; with nothing to change this takes a moment and no network.
+    echo "Installing firebase-tools (pinned by $FIREBASE_TOOLS_DIR/pnpm-lock.yaml)..."
+    # cd + an explicit --ignore-workspace: from anywhere inside the
+    # repo, pnpm walks up to pnpm-workspace.yaml and would otherwise
+    # perform a workspace install (polluting the main lockfile)
+    # instead of a standalone one against this directory's lockfile.
+    if ! (cd "$FIREBASE_TOOLS_DIR" && pnpm install --frozen-lockfile --ignore-workspace); then
+        echo "Error: failed to install firebase-tools."
+        EXIT_STATUS=1
+        exit 1
     fi
     if [ ! -x "$FIREBASE_BIN" ]; then
         echo "Error: firebase CLI not found at $FIREBASE_BIN after install."

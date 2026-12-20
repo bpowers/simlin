@@ -13,7 +13,7 @@ perf.data.old
 
 /target
 
-/src/server/firebase-debug.log
+firebase-debug.log
 
 *~
 .~*
@@ -75,7 +75,6 @@ yarn-error.log*
 /website/tsconfig.tsbuildinfo
 /website/docs/components/*.js
 
-/src/app/firebase-debug.log
 /src/app/ui-debug.log
 
 # Python virtualenvs and artifacts
