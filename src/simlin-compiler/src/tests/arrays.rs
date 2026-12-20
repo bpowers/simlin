@@ -423,7 +423,8 @@ fn functions_that_give_arrays() {
 /// everything in it moves with the element.
 #[test]
 fn an_argument_is_what_a_variable_of_it_would_be() {
-    let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D";
+    let head = "dim D = a b c\ndim P = b c of D\ndim E = p q\ndim F = c a b\nmap F -> D: c=c a=a b=b\nx[a] = 30\nx[b] = 20\nx[c] = 11\ns[D] = x[D] * 10\nw[F] = x[F]\nm[D,E] = IF E = 1 THEN x[D] ELSE x[D] * D\npr[D] = 4 - D\n\
+        dim H = d e f h\ndim Q = d e f of H\nmap Q -> D:\ndim K = d f e\nmap K -> D: d=b f=a e=c\nu[Q] = 20 + 5 * SIN(Q * 2)\nv[H] = 20 + 5 * SIN(H * 3)";
     let functions = [
         "VECTOR SORT ORDER(#, 1)",
         "RANK(#, 1)",
@@ -443,6 +444,23 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
         "x[D] * PREVIOUS(D, D)",
         "x[D - 1] * D",
         "m[D,q]",
+        // A star goes with the equation's element, of whichever dimension it is.
+        "x[*]",
+        "x[*] * D",
+        "x[1:3]",
+        "w[*]",
+        "w[1:3]",
+        "w[*] * D",
+        "x[D] * w[*]",
+        "w[*] * x[*]",
+        "x[*] * w",
+        "m[*,q]",
+        "u[*]",
+        "u[*] * D",
+        "x[*] * u[*] * w[F]",
+        "u[*:K]",
+        "v[*:Q]",
+        "v[*:Q] * x[*]",
     ] {
         for function in functions {
             let run = |inside: &str| {
@@ -501,6 +519,17 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
                 &[1.0],
             ),
             ("y[E,D] = VECTOR SORT ORDER(m[D,E], 1)", "y[p,a]", &[0.0]),
+            // Numbered dimensions of one length go together.
+            (
+                "dim N = 3\ndim O = 3\nn[O] = SIN(O * 2)\ny[N] = RANK(n[*], 1)",
+                "y[1]",
+                &[3.0],
+            ),
+            (
+                "dim N = 3\ndim O = 3\nl[O,N] = SIN(5 * O + 7 * N)\ny[N,O] = RANK(l[*,*], 1)",
+                "y[3,3]",
+                &[1.0],
+            ),
         ],
     );
     refuse_with(
@@ -521,6 +550,28 @@ fn an_argument_is_what_a_variable_of_it_would_be() {
                 "y[P] = ALLOCATE BY PRIORITY(x[P], pr, 2, 1, 50)",
                 Dimensions,
                 "the priorities are over more than the requests",
+            ),
+            // A part has no element for each of the equation's.
+            (
+                "y[D] = RANK(x[1:2], 1)",
+                Dimensions,
+                "3 elements of 'd' and 2: give each as many",
+            ),
+            (
+                "y[D] = RANK(w[1:2], 1)",
+                Dimensions,
+                "3 elements of 'f' and 2: give each as many",
+            ),
+            // A line for each element of another dimension is no one number.
+            (
+                "l[D,F] = D * F\ny[D] = RANK(l[*,*], 1)",
+                Dimensions,
+                "an array over 'f' where one value belongs",
+            ),
+            (
+                "l[D,F] = D * F\ny[F] = RANK(l[*,*], 1)",
+                Dimensions,
+                "an array over 'd' where one value belongs",
             ),
         ],
     );

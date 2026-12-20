@@ -239,6 +239,10 @@ impl Lower<'_> {
     /// one value belongs, that of the equation's element, and otherwise an axis
     /// of the reduction it is in. `claimed` are the equation's dimensions that
     /// the reference has named already.
+    ///
+    /// In the arguments of an array function the dimension of the equation that it
+    /// goes along is at an axis of the function's own ([`Lower::with_own_axis`]),
+    /// and there is a star that goes with that one, of whichever dimension it is.
     #[expect(
         clippy::too_many_arguments,
         reason = "each is a different thing, and a struct for them would have one use"
@@ -254,13 +258,26 @@ impl Lower<'_> {
         indexes: &mut [Index],
         span: Span,
     ) -> Lowered<()> {
+        let pairs = self.pair_stars(cx, v, stars, claimed);
         if read == Read::Each {
-            return self.pair_stars(cx, v, dims, stars, claimed, indexes, span);
+            return self.one_value(cx, v, dims, stars, &pairs, indexes, span);
         }
         // A range whose ends move has an axis of its own.
         let mut used: Vec<AxisId> = self.axes.inner.ranges.iter().map(|r| r.0).collect();
         let before = self.axes.inner.through.clone();
-        for (i, star) in stars {
+        let own = cx.active.iter().enumerate().find_map(|(j, a)| match a.at {
+            Where::Axis(a) if before.contains(&a) => Some((j, a)),
+            _ => None,
+        });
+        used.extend(own.map(|own| own.1));
+        for ((i, star), pair) in stars.iter().zip(&pairs) {
+            if let Some((j, a)) = own.filter(|own| *pair == Some(own.0)) {
+                if star.range.is_some() && star.len != self.axes[a].len {
+                    return self.not_as_many(a, star.dim, star.len, span);
+                }
+                indexes[*i] = self.star_at(cx, v, dims[*i], star, j, true, span)?;
+                continue;
+            }
             let (a, map) = match self.partner(star, &mut used) {
                 Some(found) => found,
                 None => (self.go_along(star, &mut used, span)?, star.map),
@@ -272,18 +289,23 @@ impl Lower<'_> {
         for a in used.iter().filter(|a| !before.contains(a)) {
             let here = self.axes[*a];
             let there = before.iter().filter(|b| !used.contains(b));
-            let mut there = there.map(|b| self.axes[*b]);
-            if let Some(other) = there.find(|other| other.dim == here.dim) {
-                let message = format!(
-                    "these are gone through together, and are {} elements of '{}' and {}: give each as many",
-                    other.len,
-                    self.names.str(self.flat.dims.name(here.dim)),
-                    here.len
-                );
-                return fault(FindingKind::Dimensions, span, message);
+            let mut there = there.filter(|b| self.axes[**b].dim == here.dim);
+            if let Some(&other) = there.next() {
+                return self.not_as_many(other, here.dim, here.len, span);
             }
         }
         Ok(())
+    }
+
+    /// Says that a part of a dimension is gone through beside an axis of more or
+    /// fewer elements.
+    fn not_as_many<T>(&self, other: AxisId, dim: DimId, len: u32, span: Span) -> Lowered<T> {
+        let message = format!(
+            "these are gone through together, and are {} elements of '{}' and {len}: give each as many",
+            self.axes[other].len,
+            self.names.str(self.flat.dims.name(dim)),
+        );
+        fault(FindingKind::Dimensions, span, message)
     }
 
     /// The axis of the requests that a priority's dimension goes with, though it
@@ -714,43 +736,54 @@ impl Lower<'_> {
         }
     }
 
-    /// Lines up what a reference goes through with the dimensions of the
-    /// equation, where one value belongs: with those that its other subscripts
-    /// have not named, if those will do. In `x[D,*]` over `D` twice the star is
-    /// the second.
+    /// Which dimension of the equation each that a reference goes through lines up
+    /// with: of those that its other subscripts have not named, if those will do.
+    /// In `x[D,*]` over `D` twice the star is the second.
+    fn pair_stars(
+        &self,
+        cx: &Context,
+        v: VarId,
+        stars: &[(usize, Star)],
+        claimed: &[usize],
+    ) -> Vec<Option<usize>> {
+        let source: Vec<DimId> = stars.iter().map(|s| s.1.dim).collect();
+        let active = active_dims(cx);
+        let pair = |among: Vec<usize>| -> Vec<Option<usize>> {
+            let dims: Vec<DimId> = among.iter().map(|&j| active[j]).collect();
+            let pairs = self.flat.dims.pair(&source, &dims, Pairing::Full);
+            pairs.into_iter().map(|p| p.map(|i| among[i])).collect()
+        };
+        let pairs = pair((0..active.len()).filter(|j| !claimed.contains(j)).collect());
+        // What an array function gives is over each of its dimensions by itself.
+        if pairs.contains(&None) && !self.flat.var(v).made {
+            return pair((0..active.len()).collect());
+        }
+        pairs
+    }
+
+    /// Puts what a reference goes through where the equation is, for one value. The
+    /// `pairs` are those of [`Lower::pair_stars`].
     #[expect(
         clippy::too_many_arguments,
         reason = "each is a different thing, and a struct for them would have one use"
     )]
-    fn pair_stars(
+    fn one_value(
         &mut self,
         cx: &Context,
         v: VarId,
         dims: &[Axis],
         stars: &[(usize, Star)],
-        claimed: &[usize],
+        pairs: &[Option<usize>],
         indexes: &mut [Index],
         span: Span,
     ) -> Lowered<()> {
-        let source: Vec<DimId> = stars.iter().map(|s| s.1.dim).collect();
-        let active = active_dims(cx);
-        let pair = |among: Vec<usize>| {
-            let dims: Vec<DimId> = among.iter().map(|&j| active[j]).collect();
-            let pairs = self.flat.dims.pair(&source, &dims, Pairing::Full);
-            pairs.into_iter().map(|p| p.map(|i| among[i])).collect()
-        };
-        let free = (0..active.len()).filter(|j| !claimed.contains(j));
-        let mut pairs: Vec<Option<usize>> = pair(free.collect());
-        if pairs.contains(&None) {
-            pairs = pair((0..active.len()).collect());
-        }
-        for (k, ((i, star), pair)) in stars.iter().zip(&pairs).enumerate() {
+        for (k, ((i, star), pair)) in stars.iter().zip(pairs).enumerate() {
             // A range of another dimension is lined up by position, cut short or
             // missing at the end where it does not match (XMILE 1.0 section
             // 3.7.1.2).
             let by_position = star.range.is_some() && stars.len() == cx.active.len();
             let Some(j) = pair.or(by_position.then_some(k)) else {
-                let without = stars.iter().zip(&pairs).filter(|(_, p)| p.is_none());
+                let without = stars.iter().zip(pairs).filter(|(_, p)| p.is_none());
                 let without: Vec<DimId> = without.map(|((_, s), _)| s.dim).collect();
                 let over = without.iter().map(|&d| self.flat.dims.name(d));
                 let over: Vec<String> = over.map(|n| format!("'{}'", self.names.str(n))).collect();
@@ -762,45 +795,52 @@ impl Lower<'_> {
                 let wrong = Fault::of_all(FindingKind::Dimensions, message).at(span);
                 return Err(self.unpaired(cx, v, &without, wrong));
             };
-            let a = cx.active[j];
-            let d = dims[*i];
-            let map = match star.range {
-                // The equation's element by its name, where the range has it,
-                // else by its position in the range.
-                Some((start, end)) => {
-                    let named = self
-                        .flat
-                        .dims
-                        .read(d.dim, a.dim, a.dim, &self.names)
-                        .filter(|_| pair.is_some());
-                    let inside = |at: u32| if (start..end).contains(&at) { at } else { NONE };
-                    Some(match named {
-                        Some(m) => self.flat.dims.map(m).iter().map(|&at| inside(at)).collect(),
-                        None => (start..start + self.flat.dims.len(a.dim))
-                            .map(inside)
-                            .collect(),
-                    })
-                }
-                None => self
-                    .flat
-                    .dims
-                    .read(star.dim, a.dim, a.dim, &self.names)
-                    .map(|m| {
-                        let on_star = self.flat.dims.map(m);
-                        let Some(own) = star.map else {
-                            return on_star.to_vec();
-                        };
-                        let own = self.flat.dims.map(own);
-                        on_star
-                            .iter()
-                            .map(|&at| own.get(at as usize).copied().unwrap_or(NONE))
-                            .collect::<Vec<u32>>()
-                    }),
-            };
-            let map = map.map(|m| self.flat.dims.intern(m));
-            indexes[*i] = self.index_on(cx, a, map, d, v, star.range.is_some(), span)?;
+            indexes[*i] = self.star_at(cx, v, dims[*i], star, j, pair.is_some(), span)?;
         }
         Ok(())
+    }
+
+    /// The index on `d` of what a reference goes through where the equation is along
+    /// its `j`th dimension, by the elements' names where the two are `related`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each is a different thing, and a struct for them would have one use"
+    )]
+    fn star_at(
+        &mut self,
+        cx: &Context,
+        v: VarId,
+        d: Axis,
+        star: &Star,
+        j: usize,
+        related: bool,
+        span: Span,
+    ) -> Lowered<Index> {
+        let a = cx.active[j];
+        let dims = &mut self.flat.dims;
+        let map = match star.range {
+            // The equation's element by its name, where the range has it, else by
+            // its position in the range.
+            Some((start, end)) => {
+                let named = related.then(|| dims.read(d.dim, a.dim, a.dim, &self.names));
+                let inside = |at: u32| if (start..end).contains(&at) { at } else { NONE };
+                Some(match named.flatten() {
+                    Some(m) => dims.map(m).iter().map(|&at| inside(at)).collect(),
+                    None => (start..start + dims.len(a.dim)).map(inside).collect(),
+                })
+            }
+            None => dims.read(star.dim, a.dim, a.dim, &self.names).map(|m| {
+                let on_star = dims.map(m);
+                let Some(own) = star.map else {
+                    return on_star.to_vec();
+                };
+                let own = dims.map(own);
+                let on_own = |&at: &u32| own.get(at as usize).copied().unwrap_or(NONE);
+                on_star.iter().map(on_own).collect::<Vec<u32>>()
+            }),
+        };
+        let map = map.map(|m| dims.intern(m));
+        self.index_on(cx, a, map, d, v, star.range.is_some(), span)
     }
 
     /// The axis of the reduction that one dimension a reference goes through is

@@ -189,12 +189,17 @@ impl Lower<'_> {
         // same dimension or not.
         let of_equation = read == Read::Each || starred.last() == Some(&false);
         let goes = if of_equation { &shape[..] } else { &[] };
+        // As a star is lined up with the equation, or a dimension by its name.
+        let pairing = match starred.last() {
+            Some(true) => Pairing::Full,
+            _ => Pairing::Direct,
+        };
         let mut xs = vec![0; args.len()];
         let mut moved = None;
         let mut own = 0;
         let (_, inner) = self.under(|l| {
             let inside;
-            (inside, moved) = l.with_own_axis(cx, goes, span)?;
+            (inside, moved) = l.with_own_axis(cx, goes, pairing, span)?;
             xs[0] = l.expression(&inside, args[0], Read::Elements)?;
             own = l.axes.inner.axes();
             if arrays == 2 {
@@ -439,13 +444,14 @@ impl Lower<'_> {
         &mut self,
         cx: &Context,
         shape: &[DimId],
+        pairing: Pairing,
         span: Span,
     ) -> Lowered<(Context, Option<(usize, AxisId)>)> {
         let active: Vec<DimId> = cx.active.iter().map(|a| a.dim).collect();
         // A dimension that is written twice is the equation's second of it, if
         // it has two.
         let pair = |some: &[DimId]| {
-            let pairs = self.flat.dims.pair(some, &active, Pairing::Direct);
+            let pairs = self.flat.dims.pair(some, &active, pairing);
             pairs.last().copied().flatten()
         };
         let last = pair(shape).or_else(|| pair(&shape[shape.len().saturating_sub(1)..]));
