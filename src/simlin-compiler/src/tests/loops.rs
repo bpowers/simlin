@@ -838,6 +838,14 @@ fn a_link_that_never_acts_has_the_sign_of_what_the_run_was() {
         ("IF s < 0 OR s <= 0 THEN 0 - k ELSE k", up, none),
         ("IF s >= 1 AND NOT(s < 1) THEN k ELSE 0 - k", up, none),
         ("IF s > 3 OR s > 5 THEN k ELSE 0 - k", none, none),
+        // What is no number is neither more nor less than anything.
+        ("IF one[TIME] > 0 THEN k ELSE 0 - k", none, none),
+        ("IF one[TIME + 1] > 0 THEN k ELSE 0 - k", up, up),
+        ("IF one[1] > 0 THEN k ELSE 0 - k", up, up),
+        ("IF SQRT(k - 3) >= 0 THEN k ELSE 0 - k", none, none),
+        ("IF SQRT(k) >= 0 THEN k ELSE 0 - k", up, up),
+        ("IF MAX(SQRT(k - 3), 0) > 0 THEN k ELSE 0 - k", none, none),
+        ("one[TIME] * k", up, up),
         ("other * k", none, none),
         // What a constant is made of is on the side of zero that its value is.
         ("k * k; half", up, up),
@@ -853,7 +861,8 @@ fn a_link_that_never_acts_has_the_sign_of_what_the_run_was() {
             k => k,
         };
         let text = format!(
-            "run 0 to 3 by 1\nk = {k}\nstock s = {first} + grow\ngrow = 2\nstock other = 1 + drift\ndrift = -1\nf = {flow}"
+            "run 0 to 3 by 1\nk = {k}\nstock s = {first} + grow\ngrow = 2\nstock other = 1 + drift\ndrift = -1\n\
+             dim R = 4\none[R] = 1\nf = {flow}"
         );
         let sign_of = |history: &History| {
             let links = links(history).unwrap().links;
