@@ -240,6 +240,8 @@ for (const [field, y, text] of [
     await page.goBack();
     await expect(home(page)).toBeVisible();
     await expect.poll(async () => (await site.saved('text')).auxiliaries[0][field]).toBe(shown);
+    // The page hears of it a moment after the server has it.
+    await page.waitForTimeout(300);
     expect(await closeTab(page, true)).toBe(false);
   });
 }
@@ -258,6 +260,8 @@ test('a name being typed is saved by leaving, and asked for before the tab is cl
   await page.goBack();
   await expect(home(page)).toBeVisible();
   await expect.poll(async () => (await site.saved('named')).stocks?.map(({ name }) => name)).toEqual(['caught']);
+  // The page hears of it a moment after the server has it.
+  await page.waitForTimeout(300);
   expect(await closeTab(page, true)).toBe(false);
 });
 
