@@ -37,6 +37,8 @@ type HeldWindow = Window & { heldWorker: WorkerHold };
 export class Site {
   private readonly projects = new Map<string, { data: Uint8Array; version: number }>();
   saves = 0;
+  /** A script that the engine's worker runs before its own. */
+  beforeWorker = '';
 
   private constructor(
     private readonly server: http.Server,
@@ -97,6 +99,9 @@ export class Site {
       return;
     }
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] ?? 'application/octet-stream' });
+    if (request.headers['sec-fetch-dest'] === 'worker') {
+      response.write(`{${this.beforeWorker}}\n`);
+    }
     fs.createReadStream(file).pipe(response);
   }
 
