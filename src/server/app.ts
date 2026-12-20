@@ -4,7 +4,6 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { IncomingMessage, ServerResponse } from 'http';
 
 import * as admin from 'firebase-admin';
 import cors from 'cors';
@@ -29,19 +28,6 @@ import { createProjectRouteHandler } from './route-handlers';
 import { initializeServerDependencies } from './server-init';
 import { getStaticDirectory, validateStaticDirectory } from './static-config';
 import { forgetUnparsedBody } from './unparsed-body';
-
-// redefinition from Helmet, as they don't export it
-interface ContentSecurityPolicyDirectiveValueFunction {
-  (req: IncomingMessage, res: ServerResponse): string;
-}
-
-// redefinition from Helmet, as they don't export it
-type ContentSecurityPolicyDirectiveValue = string | ContentSecurityPolicyDirectiveValueFunction;
-
-// redefinition from Helmet, as they don't export it
-interface ContentSecurityPolicyDirectives {
-  [directiveName: string]: Iterable<ContentSecurityPolicyDirectiveValue>;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -170,7 +156,7 @@ class App {
     }
 
     // copy of the default from helmet, with font + style changed from 'https:' to specific google font hosts
-    const directives: ContentSecurityPolicyDirectives = {
+    const directives: Record<string, string[]> = {
       'default-src': ["'self'"],
       'frame-src': ["'self'", 'https://simlin.firebaseapp.com', 'https://auth.simlin.com'],
       'base-uri': ["'self'"],
