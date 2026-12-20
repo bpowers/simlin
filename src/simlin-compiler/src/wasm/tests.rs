@@ -13,6 +13,7 @@ use super::*;
 use crate::compiled::compile;
 use crate::finding::Limits;
 use crate::run::{Method, Specs};
+use crate::tests::many_conveyors::Maker;
 use crate::tests::{compile as compile_text, in_loops, in_parts, text, written_out};
 
 /// A host that does what a module would by the interpreter, as far as it is told how
@@ -82,15 +83,21 @@ fn instructions_are_what_they_are_read_as() {
         models.push(format!("{head}y = {all}\nz = 2 + {all} / 3 + {all}"));
         models.push(format!("{head}y[D] = {reducer}(x[D] * w[*]) + D"));
     }
+    models.extend((1..=50).map(|seed| Maker::model(seed, false, true)));
     let count = read(models.into_iter());
-    assert!(count > 150, "{count}");
+    assert!(count > 300, "{count}");
 }
 
 #[test]
 #[ignore = "thousands of models; run under the gates profile"]
 fn many_instructions_are_what_they_are_read_as() {
-    let count = read((1..=20_000).map(written_out::arrays));
-    assert!(count > 30_000, "{count}");
+    let around_conveyors = (1..=5000).map(|seed| Maker::model(seed, false, true));
+    let count = read(
+        (1..=20_000)
+            .map(written_out::arrays)
+            .chain(around_conveyors),
+    );
+    assert!(count > 40_000, "{count}");
 }
 
 #[test]

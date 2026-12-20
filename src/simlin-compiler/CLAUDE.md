@@ -165,7 +165,7 @@ What holds there:
 
 - **It gives the interpreter's numbers to the last bit.**
   An operation is an instruction of WebAssembly that is defined to give the same, or a call of the function that the interpreter calls (`arithmetic.rs`, `table::between`).
-  When an operation or an instruction is added, add it to the models that both are run on.
+  When an operation or an instruction is added, add it to `everyOperation` or the random models in `src/engine/tests/random-models.ts`.
 - **What is not known goes to the interpreter,** a stretch of instructions at a time: what is rare, and what works on more than 64 elements, which its loops do as fast.
   Before one all that is known is in memory and after it nothing is, so a new instruction needs only a line in `values::elements`.
 - **An equation does not read what it writes, and temporaries end with it** (`Program::starts`).
@@ -177,7 +177,7 @@ What holds there:
   The one that is not is a selection's action: a run that has another than the code was made for is interpreted (`Known::assumed`).
 
 Nothing in this crate can run a module.
-The tests of `@simlin/engine` do, and hold it to the interpreter over random models, and as a gate over every model under `test/` and the random models of this crate, which `tests/json.rs` writes for it.
+`src/engine/tests/generated.test.ts` does, and holds it to the interpreter over random models, and as a gate over every model under `test/` and the random models of this crate, which `tests/json.rs` writes for it.
 
 ## The words
 

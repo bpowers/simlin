@@ -22,6 +22,8 @@ export interface Compared {
   generated: number;
   still: number;
   edits: number;
+  /** The runs that a conveyor stopped. */
+  stopped: number;
   runs: number;
   numbers: number;
 }
@@ -71,19 +73,35 @@ function edited(variable: Written, how: number): Written {
   };
 }
 
-/** Edits a variable of the main model, if the project still runs with it so. */
+/**
+ * Edits a variable of the main model, if the project still runs with it so: an auxiliary,
+ * and in the end what the leaks of a conveyor take, which no equation has.
+ */
 function edit(backend: DirectBackend, project: ProjectHandle, how: number): boolean {
   const { models } = JSON.parse(new TextDecoder().decode(backend.projectSerializeJson(project, 0))) as {
-    models: { name: string; auxiliaries?: Written[] }[];
+    models: {
+      name: string;
+      auxiliaries?: Written[];
+      stocks?: { compat?: { conveyor?: { exponentialLeak?: boolean } } }[];
+    }[];
   };
   const main = models.find((model) => model.name === 'main') ?? models[0];
+  const conveyor = main.stocks?.find((stock) => stock.compat?.conveyor);
   const all = main.auxiliaries ?? [];
-  if (all.length === 0) {
+  let op;
+  if (how === 2 && conveyor?.compat?.conveyor) {
+    const { compat } = conveyor;
+    const exponentialLeak = !compat.conveyor!.exponentialLeak;
+    const stock = { ...conveyor, compat: { ...compat, conveyor: { ...compat.conveyor, exponentialLeak } } } as never;
+    op = { type: 'upsertStock' as const, payload: { stock } };
+  } else if (all.length > 0) {
+    // One from each third of them.
+    const aux = edited(all[Math.floor(((how + 0.5) / 3) * all.length)], how) as never;
+    op = { type: 'upsertAux' as const, payload: { aux } };
+  } else {
     return false;
   }
-  // One from each third of them.
-  const aux = edited(all[Math.floor(((how + 0.5) / 3) * all.length)], how) as never;
-  const patch = { models: [{ name: main.name, ops: [{ type: 'upsertAux' as const, payload: { aux } }] }] };
+  const patch = { models: [{ name: main.name, ops: [op] }] };
   try {
     backend.projectApplyPatch(project, patch, false, false);
   } catch {
@@ -133,7 +151,14 @@ export function bothWays(
     const watch = (what: (sim: SimHandle, seen: Seen) => void): Seen[] =>
       (['never', 'always'] as const).map((how) => runOne(backend, model, how, what));
     const all = (sim: SimHandle, seen: Seen) => {
-      backend.simRunToEnd(sim);
+      try {
+        backend.simRunToEnd(sim);
+      } catch (e) {
+        // A conveyor can stop a run on its way, which then has the rows up to there; or
+        // as it starts, and then it has none.
+        seen.push(String(e));
+        compared.stopped++;
+      }
       const { varNames, stepCount, values } = backend.simGetResults(sim);
       names.splice(0, names.length, ...varNames);
       seen.push(stepCount);

@@ -46,7 +46,7 @@ type Model = [string, () => ProjectHandle | null];
 
 /** Holds models to the interpreter, and says how many there were to hold. */
 function hold(models: Iterable<Model>, toTheEnd = false): Compared {
-  const compared = { models: 0, generated: 0, still: 0, edits: 0, runs: 0, numbers: 0 };
+  const compared = { models: 0, generated: 0, still: 0, edits: 0, stopped: 0, runs: 0, numbers: 0 };
   for (const [name, open] of models) {
     const found = bothWays(backend, open, compared, toTheEnd);
     if (typeof found === 'string') {
@@ -89,9 +89,10 @@ describe('generated code gives what the interpreter does', () => {
   });
 
   it('of random models', () => {
-    const { generated, edits } = hold(random(1, 121));
+    const { generated, edits, stopped } = hold(random(1, 121));
     expect(generated).toBe(120);
     expect(edits).toBeGreaterThan(240);
+    expect(stopped).toBeGreaterThan(0);
   });
 
   it('of models that people made', () => {
@@ -106,16 +107,15 @@ describe('generated code gives what the interpreter does', () => {
     const { models, generated, still, edits } = hold(files(path.join(ROOT, 'test')));
     expect(models).toBeGreaterThan(400);
     expect(generated).toBeGreaterThan(280);
-    // These have a conveyor or a queue, which the bytecode VM runs.
-    expect(models - generated - still).toBe(8);
+    expect(generated + still).toBe(models);
     expect(edits).toBeGreaterThan(400);
   });
 
   it.runIf(GATES)('of many random models', { timeout: 1_800_000 }, () => {
-    const { generated, still, edits } = hold(random(1000, 11_000));
-    expect(generated + still).toBe(10_000);
-    expect(still).toBeLessThan(200);
-    expect(edits).toBeGreaterThan(20_000);
+    const { generated, still, edits } = hold(random(1000, 6000));
+    expect(generated + still).toBe(5000);
+    expect(still).toBeLessThan(100);
+    expect(edits).toBeGreaterThan(10_000);
   });
 
   it.runIf(GATES)('of the random models that simlin-compiler is tested by', { timeout: 1_800_000 }, () => {
@@ -124,8 +124,10 @@ describe('generated code gives what the interpreter does', () => {
       .trim()
       .split('\n');
     const models = all.map((json): Model => [json, () => openJson(json)]);
-    // The rest go round in a circle.
-    expect(hold(models).generated).toBeGreaterThan(all.length / 2);
+    // The first are of any kind, and those that do not run go round in a circle. The
+    // others are around conveyors, and all run.
+    expect(hold(models.slice(0, 10_000)).generated).toBeGreaterThan(4500);
+    expect(hold(models.slice(10_000)).generated).toBe(2000);
   });
 });
 

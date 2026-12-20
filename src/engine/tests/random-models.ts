@@ -5,8 +5,9 @@
 /**
  * Random small models of what generated code does otherwise than the interpreter: every
  * operation, on numbers that are odd; choices in choices; tables of each kind, some with
- * the same points; values that more than one equation has; and arrays a little smaller and
- * larger than what is worked out an element at a time.
+ * the same points; values that more than one equation has; arrays a little smaller and
+ * larger than what is worked out an element at a time; and conveyors among them, whose runs
+ * may stop on the way.
  */
 
 /** Numbers that look random and are the same every time. */
@@ -75,6 +76,7 @@ class Writer {
   private readonly parts: { text: string; dims: string }[] = [];
   private readonly auxiliaries: object[] = [];
   private readonly stocks: object[] = [];
+  private readonly flows: object[] = [];
 
   constructor(seed: number) {
     this.random = new Random(seed);
@@ -192,6 +194,36 @@ class Writer {
     this.add(name, dims, { arrayedEquation: { dimensions: dims, equation: all, elements } });
   }
 
+  /** A conveyor with a leak, by what flows in and how long it rides. */
+  private conveyor(i: number, dims: string[]): void {
+    const { random } = this;
+    const [belt, inflow, leak, outflow] = ['b', 'in', 'lost', 'out'].map((name) => `${name}${i}`);
+    const over = (equation: string) =>
+      dims.length === 0 ? { equation } : { arrayedEquation: { dimensions: dims, equation } };
+    const text = () => this.part(1 + random.below(2), dims);
+    this.flows.push({ name: inflow, ...over(`MAX(0, MIN(99, ${text()}))`) });
+    const zone = random.oneIn(3) ? { zoneStart: '0.5' } : {};
+    this.flows.push({ name: leak, ...over(`0.2 + ${text()} / 100`), compat: { leakage: zone } });
+    this.flows.push({ name: outflow, ...over('') });
+    // Some of these are no time to ride for, now or later.
+    const transitTime = random.pick(['1', '2', '2.5', 'k0 + 2', '3 - TIME / 2', `1 + MIN(9, ABS(${text()}))`]);
+    const conveyor = {
+      transitTime,
+      ...(random.oneIn(3) && { capacity: `9 + ${text()}` }),
+      ...(random.oneIn(3) && { exponentialLeak: true }),
+    };
+    const { equation: initialEquation, ...start } = over(random.pick(['0', '1', '7'])) as { equation?: string };
+    this.stocks.push({
+      name: belt,
+      inflows: [inflow],
+      outflows: [outflow, leak],
+      ...(initialEquation && { initialEquation }),
+      ...start,
+      compat: { conveyor },
+    });
+    this.known.push(...[belt, inflow, leak, outflow].map((name) => ({ name, dims })));
+  }
+
   write(): string {
     const { random } = this;
     const kind = random.pick(['continuous', 'continuous', 'discrete', 'extrapolate']);
@@ -209,9 +241,12 @@ class Writer {
     this.value('d', ['D'], () => `(D * ${random.pick(PLAIN)} + ${random.pick(PLAIN)})`);
     this.value('e', ['E'], () => random.pick(PLAIN));
     const shapes = [[], [], ['D'], ['D'], ['E'], ['E', 'D'], ['D', 'E']];
+    const hasConveyors = random.oneIn(4);
     for (let i = 0; i < 4 + random.below(5); i++) {
       const dims = random.pick(shapes);
-      if (random.oneIn(3)) {
+      if (hasConveyors && random.oneIn(3)) {
+        this.conveyor(i, dims);
+      } else if (random.oneIn(3)) {
         const name = `s${i}`;
         const flow = `f${i}`;
         this.known.push({ name, dims });
@@ -240,13 +275,14 @@ class Writer {
         endTime: 5,
         dt: random.pick(['1', '0.5']),
         saveStep: 1,
-        method: random.pick(['euler', 'euler', 'rk2', 'rk4']),
+        // What is on a conveyor goes on by Euler's method alone.
+        method: hasConveyors ? 'euler' : random.pick(['euler', 'euler', 'rk2', 'rk4']),
       },
       dimensions: [
         { name: 'D', size: this.size },
         { name: 'E', size: 3 },
       ],
-      models: [{ name: 'main', stocks: this.stocks, auxiliaries: this.auxiliaries }],
+      models: [{ name: 'main', stocks: this.stocks, flows: this.flows, auxiliaries: this.auxiliaries }],
     });
   }
 }

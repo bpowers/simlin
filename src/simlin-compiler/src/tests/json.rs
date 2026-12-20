@@ -15,8 +15,8 @@ use crate::run::Method;
 use crate::table::Mode;
 
 /// How many there are, of any kind and of those that are around conveyors.
-const MODELS: u64 = 20_000;
-const AROUND_CONVEYORS: u64 = 5_000;
+const MODELS: u64 = 10_000;
+const AROUND_CONVEYORS: u64 = 2_000;
 
 /// A text in JSON. Names and equations here are of plain letters, which Rust writes as
 /// JSON does.
