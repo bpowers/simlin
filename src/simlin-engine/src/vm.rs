@@ -75,6 +75,10 @@ pub(crate) fn eval_op2(op: Op2, l: f64, r: f64) -> f64 {
     match op {
         Op2::Add => l + r,
         Op2::Sub => l - r,
+        // As simlin-compiler's `arithmetic::binary` works a square out, so that a run of
+        // either is held to the other on every machine: C libraries differ in the last
+        // digit of some, and a model can make much of it.
+        Op2::Exp if r == 2.0 => l * l,
         Op2::Exp => l.powf(r),
         Op2::Mul => l * r,
         Op2::Div => l / r,
@@ -3965,6 +3969,21 @@ mod is_truthy_and_eval_op2_tests {
         assert_eq!(2.0, eval_op2(Op2::Div, 6.0, 3.0));
         assert_eq!(1.0, eval_op2(Op2::Mod, 7.0, 3.0));
         assert_eq!(8.0, eval_op2(Op2::Exp, 2.0, 3.0));
+    }
+
+    /// The C library's `pow` has another last digit for some squares, and which they are
+    /// depends on the library.
+    #[test]
+    fn eval_op2_squares_as_the_new_engine_does() {
+        for i in 0..100_000 {
+            let x = (f64::from(i) * 0.618_033_988_749).fract() * 1e4 - 3e3;
+            assert_eq!(
+                eval_op2(Op2::Exp, x, 2.0).to_bits(),
+                (x * x).to_bits(),
+                "{x}"
+            );
+        }
+        assert!(eval_op2(Op2::Exp, f64::NAN, 2.0).is_nan());
     }
 
     #[test]
