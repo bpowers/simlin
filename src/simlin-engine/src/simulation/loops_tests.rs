@@ -734,6 +734,56 @@ fn loops_that_go_opposite_ways_round_have_names_that_tell_them_apart() {
     );
 }
 
+/// A loop through a function is named by the variables that a person can point at,
+/// though the function has stocks of its own on the way (#747).
+#[test]
+fn a_loop_through_a_function_has_its_name() {
+    let mut project = TestProject::new("smoothed")
+        .with_sim_time(0.0, 6.0, 1.0)
+        .aux("smoothed", "SMTH1(driver, 3, 6)", None)
+        .aux("driver", "10 - 0.5 * smoothed + STEP(1, 2)", None)
+        .build_datamodel();
+    let model = &mut project.models[0];
+    model.variables.rewrite(|all| {
+        for (v, uid) in all.iter_mut().zip(1..) {
+            if let datamodel::Variable::Aux(a) = v {
+                a.uid = Some(uid);
+            }
+        }
+    });
+    model.loop_metadata = vec![datamodel::LoopMetadata {
+        uids: vec![1, 2],
+        deleted: false,
+        name: "Catching up".to_string(),
+        description: String::new(),
+    }];
+    let run = analyze(&Compilation::new(&project, "main"), None);
+    let loops = run.list().loops;
+    assert_eq!(told(&loops), ["b1: driver smoothed"]);
+    assert_eq!(loops[0].name.as_deref(), Some("Catching up"));
+    assert!(super::super::loop_advice(&project).is_empty());
+}
+
+/// What is told is told in one order, whichever maps it went through (#1036): the
+/// maps of names have keys of their own in a test.
+#[test]
+fn a_model_has_one_answer() {
+    for project in [all_to_all(6), regions(), shared()] {
+        let project = project.build_datamodel();
+        let answer = || {
+            let compilation = Compilation::new(&project, "main");
+            let run = analyze(&compilation, None).list();
+            let links = compilation.links(&project);
+            (run, compilation.loops(&project).unwrap().list(), links)
+        };
+        let first = answer();
+        assert!(!first.0.loops.is_empty() && !first.2.is_empty());
+        for _ in 0..4 {
+            assert_eq!(answer(), first);
+        }
+    }
+}
+
 /// A run made elsewhere is made again from what it saved, whatever it was given at
 /// the start or between two rows a step apart, as far as it had got. A number that
 /// changed between rows further apart has no time to give it at.

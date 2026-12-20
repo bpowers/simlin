@@ -30,12 +30,12 @@ fn loops_of(history: &History) -> Loops {
 }
 
 #[track_caller]
-fn loops(text: &str) -> Loops {
+pub fn loops(text: &str) -> Loops {
     loops_of(&history(text))
 }
 
 #[track_caller]
-fn link(text: &str, from: &str, to: &str) -> Link {
+pub fn link(text: &str, from: &str, to: &str) -> Link {
     let all = links(&history(text)).unwrap();
     let found = all
         .links
@@ -45,7 +45,7 @@ fn link(text: &str, from: &str, to: &str) -> Link {
 }
 
 #[track_caller]
-fn near(got: &[f64], want: &[f64]) {
+pub fn near(got: &[f64], want: &[f64]) {
     let same = |(a, b): (&f64, &f64)| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
     assert!(
         got.len() == want.len() && got.iter().zip(want).all(same),

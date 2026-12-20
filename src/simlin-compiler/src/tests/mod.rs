@@ -8,6 +8,7 @@
 mod arrays;
 mod elements;
 mod findings;
+mod issues;
 mod large;
 mod loops;
 mod loops_written_out;
