@@ -654,7 +654,9 @@ A model that starts at rest and is never disturbed has no active loop, and
 scores.
 
 If there are specific loops you always want listed, name them with
-`patch.set_loop_name()` inside `model.edit()`.
+`patch.set_loop_name()` inside `model.edit()`. Where an edit takes such a loop
+away, `project.get_errors()` has a warning that the name is of no loop, once
+you have asked a run for its loops.
 
 ### Link Scores
 

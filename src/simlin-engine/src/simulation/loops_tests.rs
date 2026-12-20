@@ -602,6 +602,44 @@ fn a_loop_has_the_name_the_model_gives_it() {
     let run = analyze(&Compilation::new(&project, "main"), None);
     let name = |id: &str| run.find(id).unwrap().name;
     assert_eq!((name("r2"), name("b1")), (Some("Growth".into()), None));
+    // Whoever asks for loops is told which names are of none.
+    let said = |project: &datamodel::Project| -> Vec<String> {
+        let all = super::super::loop_advice(project);
+        assert!(
+            all.iter()
+                .all(|d| d.severity == DiagnosticSeverity::Warning)
+        );
+        all.iter()
+            .filter_map(Diagnostic::reason)
+            .map(str::to_string)
+            .collect()
+    };
+    let of = |name: &str, variables: &str| {
+        format!(
+            "'{name}' is the name of no loop: none goes through {variables} and no other variable"
+        )
+    };
+    assert_eq!(
+        said(&project),
+        [
+            "the loop named 'of nothing' has a variable that is not in the model".to_string(),
+            of("a part of it", "people"),
+            of("no loop", "births, deaths, people"),
+        ]
+    );
+    let mut still = TestProject::new("still")
+        .aux("a", "TIME", None)
+        .aux("b", "a * 2", None)
+        .build_datamodel();
+    still.models[0].loop_metadata = vec![named(vec![1, 2], "round", false)];
+    still.models[0].variables.rewrite(|all| {
+        for (v, uid) in all.iter_mut().zip(1..) {
+            if let datamodel::Variable::Aux(a) = v {
+                a.uid = Some(uid);
+            }
+        }
+    });
+    assert_eq!(said(&still), [of("round", "a, b")]);
 
     // Round a module, which has the only stock.
     let mut project = TestProject::new("around")

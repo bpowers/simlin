@@ -243,16 +243,18 @@ pub fn reads(project: &datamodel::Project, model: &str) -> Option<BTreeMap<Strin
 }
 
 /// What there is to say of the loops of a project, for a host that was asked for
-/// them: which stock keeps a model's from having scores.
+/// them: which stock keeps a model's from having scores, and which name is of no
+/// loop.
 pub fn loop_advice(project: &datamodel::Project) -> Vec<Diagnostic> {
-    if !runs_on_bytecode(project) {
-        return Vec::new();
+    let mut all = Vec::new();
+    if runs_on_bytecode(project) {
+        let db = &mut SimlinDb::default();
+        let source = db.sync(project);
+        all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
+        let of_loops = [ErrorCode::ConveyorLtmDegraded, ErrorCode::QueueLtmDegraded];
+        all.retain(|d| of_loops.contains(&d.code()));
     }
-    let db = &mut SimlinDb::default();
-    let source = db.sync(project);
-    let mut all = crate::db::collect_diagnostics_but_units(db, source, LtmOverlay::On);
-    let of_loops = [ErrorCode::ConveyorLtmDegraded, ErrorCode::QueueLtmDegraded];
-    all.retain(|d| of_loops.contains(&d.code()));
+    all.extend(loops::names_of_nothing(project));
     all
 }
 

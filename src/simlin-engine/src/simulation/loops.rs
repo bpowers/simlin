@@ -29,7 +29,7 @@ use std::result::Result as Told;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use simlin_base::common::{Canonical, Ident, Result};
+use simlin_base::common::{Canonical, Error, ErrorCode, ErrorKind, Ident, Result};
 use simlin_base::results::{Results, TIME_OFF};
 use simlin_base::{canonicalize, datamodel};
 pub use simlin_compiler::History;
@@ -41,6 +41,7 @@ pub use crate::ltm::{LinkPolarity, LoopPolarity};
 
 use super::{Arrays, Compilation, Program, Run, Simulation, in_words};
 use crate::db::SimlinDb;
+use crate::diagnostic::{Diagnostic, DiagnosticError, DiagnosticSeverity};
 
 /// A loop, or all of those that the elements of an array have alike.
 #[derive(Clone, Debug, PartialEq)]
@@ -881,14 +882,10 @@ impl LoopAnalysis {
     }
 }
 
-/// The names that the model `main` of a project gives its loops. A file has a
-/// loop by the numbers of its variables, in no order.
-pub(super) fn given_names(project: &datamodel::Project, main: &str) -> GivenNames {
-    let main = datamodel::canonical_model_name(main);
-    let of_name = |m: &&datamodel::Model| datamodel::canonical_model_name(&m.name) == main;
-    let Some(model) = project.models.iter().rfind(of_name) else {
-        return Vec::new();
-    };
+/// The names that a model gives loops, each with the variables of its loop, or
+/// none where it has not got one of them. A file has a loop by the numbers of its
+/// variables, in no order.
+fn named_loops(model: &datamodel::Model) -> Vec<(Option<BTreeSet<String>>, String)> {
     let given = model.loop_metadata.iter();
     let given = given.filter(|l| !l.deleted && !l.name.is_empty());
     let variables = |l: &datamodel::LoopMetadata| {
@@ -899,9 +896,58 @@ pub(super) fn given_names(project: &datamodel::Project, main: &str) -> GivenName
         };
         l.uids.iter().map(of).collect::<Option<BTreeSet<String>>>()
     };
-    given
-        .filter_map(|l| Some((variables(l)?, l.name.clone())))
-        .collect()
+    given.map(|l| (variables(l), l.name.clone())).collect()
+}
+
+/// The names that the model `main` of a project gives its loops.
+pub(super) fn given_names(project: &datamodel::Project, main: &str) -> GivenNames {
+    let main = datamodel::canonical_model_name(main);
+    let of_name = |m: &&datamodel::Model| datamodel::canonical_model_name(&m.name) == main;
+    let model = project.models.iter().rfind(of_name);
+    let named = model.map(named_loops).into_iter().flatten();
+    named.filter_map(|(of, name)| Some((of?, name))).collect()
+}
+
+/// A warning for each name that a project's model gives to what is no loop of it,
+/// as an edit can leave one that takes a link away: nothing else shows that it is
+/// the name of nothing. Where not all the loops are known none is said to be no loop.
+pub(super) fn names_of_nothing(project: &datamodel::Project) -> Vec<Diagnostic> {
+    let named = project.default_model().map(named_loops).unwrap_or_default();
+    if named.is_empty() {
+        return Vec::new();
+    }
+    let main = project.default_model_name();
+    let loops = Simulation::compile(project, main).and_then(|s| s.loops());
+    let loops = loops.ok().filter(LoopAnalysis::is_complete);
+    let known = loops
+        .and_then(|l| l.model)
+        .map(|model| -> Vec<BTreeSet<String>> {
+            let families = model.loops.families.iter();
+            families.map(|f| own_variables(&f.chain)).collect()
+        });
+    let why = |of: Option<BTreeSet<String>>, name: &str| match of {
+        None => Some(format!(
+            "the loop named '{name}' has a variable that is not in the model"
+        )),
+        Some(of) if known.as_ref().is_some_and(|known| !known.contains(&of)) => {
+            let of = of.into_iter().collect::<Vec<_>>().join(", ");
+            Some(format!(
+                "'{name}' is the name of no loop: none goes through {of} and no other variable"
+            ))
+        }
+        Some(_) => None,
+    };
+    let warning = |(of, name): (_, String)| {
+        let (kind, code) = (ErrorKind::Model, ErrorCode::DoesNotExist);
+        Some(Diagnostic {
+            model: main.to_string(),
+            variable: None,
+            owner: None,
+            severity: DiagnosticSeverity::Warning,
+            error: DiagnosticError::Model(Error::new(kind, code, Some(why(of, &name)?))),
+        })
+    };
+    named.into_iter().filter_map(warning).collect()
 }
 
 impl Arrays {

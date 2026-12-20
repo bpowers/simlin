@@ -1649,7 +1649,8 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 //
 // Once the loops or the links of a run were asked for, a model with a conveyor or a
 // queue has a warning that they have no scores, which names the stock
-// (`ConveyorLtmDegraded` or `QueueLtmDegraded`).
+// (`ConveyorLtmDegraded` or `QueueLtmDegraded`), and a name that the model gives to
+// what is no loop of it has one that says so (`DoesNotExist`).
 //
 // The caller must free the returned error object using `simlin_error_free`.
 //

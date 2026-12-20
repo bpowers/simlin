@@ -61,6 +61,7 @@ There is no mode, and no list of loops that a host has to choose between because
   simlin-compiler says where elements of an array meet in a total (`Group::meets`), and no loop leads there.
   A line for a whole array is led by its elements' mean, which can be true of none of them, so where no one loop is among those that led in each it says what led in which (`Elements`, the one rule of that, which every host's words come from).
 - **What the model calls a loop** is known by the loop's variables as a set, a module as one of them (`given_names`), and a loop with a name is always listed if it acted.
+  A name of what is no loop is told of with the rest that there is to say of loops (`loop_advice`), once somebody asks for them.
 - **A loop that did not act is not left out**: the model's others come last, where they can all be listed (`LoopSummary::has_acted`), and a run in which nothing moves has the model's loops and `has_scores` is false.
   `LoopAnalysis::note` says why there, in the words that every host shows.
 - **An answer that is not whole says so**: `LoopList::total` is how many entries there would be with none left out, `LoopList::is_whole` whether that is what is listed, and `LoopAnalysis::every` which saved rows were scored.
