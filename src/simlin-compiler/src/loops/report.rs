@@ -429,13 +429,16 @@ impl Ready {
         let flat = self.compiled.flat();
         let vars = (0..flat.vars.len() as u32).map(VarId);
         let is_hidden = |v: VarId| !flat.var(v).written && !self.is_joint(v);
-        let hidden: Vec<bool> = vars.map(is_hidden).collect();
+        let hidden: Vec<bool> = vars.clone().map(is_hidden).collect();
+        let named = |v: VarId| hidden[v.0 as usize] && self.function(v).is_some();
+        let named: Vec<bool> = vars.map(named).collect();
         let node = |(place, v): (usize, &VarId)| {
             let var = flat.vars.get(v.0 as usize);
             Node {
                 variable: v.0,
                 shown: var.is_some_and(|v| v.written),
                 hidden: hidden.get(v.0 as usize).is_some_and(|h| *h),
+                named: named.get(v.0 as usize).is_some_and(|n| *n),
                 stock: self.is_stock(place as u32),
                 element: var.is_some_and(|v| v.len > 1),
                 group: self.links.group[place],
@@ -524,13 +527,13 @@ impl Ready {
         flat.name(v) + &flat.subscripts(v, element)
     }
 
-    /// What to call a node that nobody wrote: the function it is of. A net flow
-    /// goes without.
-    fn function(&self, place: u32) -> Option<String> {
-        let (flat, v) = (self.compiled.flat(), self.owner[place as usize]);
+    /// What to call a variable that nobody wrote: the function it is of. A net flow
+    /// goes without, and so does what a conveyor has inside.
+    fn function(&self, v: VarId) -> Option<String> {
+        let flat = self.compiled.flat();
         let var = flat.var(v);
-        match (self.roles[v.0 as usize], self.is_written(place)) {
-            (Role::Net | Role::Taken | Role::Part, _) | (_, true) => return None,
+        match (self.roles[v.0 as usize], var.written) {
+            (Role::Net | Role::Taken | Role::Part | Role::Kept, _) | (_, true) => return None,
             (Role::Reducer(function), _) => return Some(function.name().into()),
             (Role::Option(option), _) => return Some(option.name().into()),
             (Role::Model, _) => {}
@@ -683,7 +686,10 @@ impl Ready {
                 [through, Some(edges.to[e as usize])]
             });
             let mut via: Vec<String> = Vec::new();
-            for function in between.flatten().filter_map(|p| self.function(p)) {
+            for function in between
+                .flatten()
+                .filter_map(|p| self.function(self.owner[p as usize]))
+            {
                 if !via.contains(&function) {
                     via.push(function);
                 }

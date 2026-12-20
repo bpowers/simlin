@@ -45,6 +45,8 @@ pub enum Role {
     Reducer(Function),
     /// An option of a conveyor.
     Option(ConveyorOption),
+    /// What a conveyor keeps besides its belt.
+    Kept,
 }
 
 /// An equation that is a sum or a mean of more than the elements of a variable:
@@ -283,7 +285,7 @@ impl Split<'_> {
 /// What a part of an equation is that is a step of its own: one that makes one value
 /// of many, or that asks something of a conveyor's belt.
 fn of_its_own(op: Op) -> Option<Role> {
-    if let Op::Belt(Part::Out | Part::Last | Part::Slat, ..) = op {
+    if let Op::Belt(Part::Out | Part::Slat, ..) = op {
         return Some(Role::Taken);
     }
     reduction(op).map(Role::Reducer)

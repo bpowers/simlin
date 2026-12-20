@@ -264,6 +264,38 @@ fn a_leak_may_be_on_a_part_of_the_belt() {
             ),
         ],
     );
+    // However many slats there are, one of which the zones may meet on, and one that
+    // both are on; and the same of three zones.
+    let ends_with = |text: &str| {
+        let mut run = ready(text);
+        run.to_end().unwrap();
+        *series(&run, "gone").last().unwrap()
+    };
+    for (n, dt) in (1..=7).flat_map(|n| [1.0, 0.125].map(|dt| (n, dt))) {
+        let text = |leaks: &str, options: &str| {
+            format!(
+                "run 0 to 9 by {dt}\nin = IF TIME < 1 THEN 100 ELSE 0\nconveyor s = 0 + in - out - {leaks} | len {n}{options}\na = 0.5\nb = 0.5\nc = 0.5\ntenth = 0.1\nother = 0.1\nstock gone = 0 + out"
+            )
+        };
+        let far = |got: f64, want: f64| (got - want).abs() > 1e-9;
+        for (leaks, options, want) in [
+            ("a!0..0.5 - b!0.5..1", "", 25.0),
+            // In any order that the stock has them.
+            ("b!0.5..1 - a!0..0.5", "", 25.0),
+            ("a!0..0.5 - b!0.5..1", " | ignore", 0.0),
+            ("a!0..0.3333 - b!0.3333..0.6667 - c!0.6667..1", "", 12.5),
+            ("c!0.75..1 - a!0..0.25 - b!0.25..0.75", "", 12.5),
+        ] {
+            let got = ends_with(&text(leaks, options));
+            assert!(!far(got, want), "{leaks}{options} of {n} by {dt}: {got}");
+        }
+        // Two of 0.1 for a unit of time are as one, where each has a slat of its own.
+        if n as f64 / dt > 1.0 {
+            let both = ends_with(&text("tenth!0..0.5 - other!0.5..1", " | exponential"));
+            let one = ends_with(&text("tenth!", " | exponential"));
+            assert!(!far(both, one), "{n} by {dt}: {both} and {one}");
+        }
+    }
     // One that is too narrow for the middle of any slat is on the slat where its own
     // middle is, and leaks its fraction there.
     check_with(
@@ -619,78 +651,31 @@ fn inflows_may_be_spread_along_the_belt() {
     )]);
 }
 
-/// "If the two conveyors have the same (constant) transit time and the leakage is
-/// exponential, then no delay is introduced": who enters together leaves together,
-/// by whichever way.
+/// What leaks onto another conveyor by `source` is there a step later, whatever the
+/// two have in common, and so leaves a step after what it leaked from.
 #[test]
-fn what_leaks_goes_on_beside_what_it_leaked_from() {
-    let chain = |p: &str, leak: &str, s: &str| {
+fn what_leaks_onto_another_conveyor_is_there_a_step_later() {
+    let chain = |options: &str, s: &str| {
         format!(
-            "run 0 to 6 by 1\nin = IF TIME = 0 THEN 80 ELSE 0\nconveyor p = 0 + in - o - a!{leak} | len {p}\na = 0.5\nconveyor s = 0 + a@source - out | len {s}\nk = 3\nn = 3"
+            "run 0 to 6 by 1\nin = IF TIME = 0 THEN 80 ELSE 0\nconveyor p = 0 + in - o - a! | len 3{options}\na = 0.5\nconveyor s = 0 + a@source - out | len {s}"
         )
     };
-    let (all, at_once): (&[f64], &[f64]) =
-        (&[0.0, 40.0, 20.0, 10.0, 0.0], &[0.0, 0.0, 0.0, 70.0, 0.0]);
-    for (p, s) in [("3 | exponential", "3"), ("k | exponential", "k")] {
-        let text = chain(p, "", s);
-        check(&[
-            (&text, "a", all),
-            (&text, "o", &[0.0, 0.0, 0.0, 10.0, 0.0]),
-            (&text, "out", at_once),
-            (&text, "s", &[0.0, 0.0, 40.0, 60.0, 0.0]),
-        ]);
-    }
-    // "If leakages are linear, not on a 0 to 100 leak zone, or if transit times are
-    // variable or differ between the 2 conveyors, then a delay of approximately DT is
-    // effectively introduced."
-    let late = &[0.0, 0.0, 0.0, 0.0, 70.0, 0.0];
+    let text = chain(" | exponential", "3");
     check(&[
-        (&chain("3 | exponential", "", "3 + 0*TIME"), "out", late),
+        (&text, "a", &[0.0, 40.0, 20.0, 10.0, 0.0]),
+        (&text, "o", &[0.0, 0.0, 0.0, 10.0, 0.0]),
+        (&text, "s", &[0.0, 0.0, 40.0, 60.0, 70.0, 0.0]),
+        (&text, "out", &[0.0, 0.0, 0.0, 0.0, 70.0, 0.0]),
         (
-            &(chain("t | exponential", "", "t") + "\nt = 3 + 0*TIME"),
-            "out",
-            late,
-        ),
-        // One of the two can be given another number as the model runs.
-        (&chain("k | exponential", "", "n"), "out", late),
-        (
-            &chain("3 | exponential", "", "2"),
+            &chain(" | exponential", "2"),
             "out",
             &[0.0, 0.0, 0.0, 60.0, 10.0, 0.0],
         ),
-        (&chain("3 | exponential", "!0..0.99", "3"), "out", late),
-        (
-            &chain("3", "", "3"),
-            "out",
-            &[0.0, 0.0, 0.0, 0.0, 40.0, 0.0],
-        ),
-    ]);
-    // What the second one's flow is part of cannot wait for it, and a leak may not
-    // depend on what leaves with it: "a delay of DT will also be introduced".
-    let circle = chain("3 | exponential", "", "3").replace("a = 0.5", "a = 0.5 + 0*out");
-    check(&[(&circle, "out", late)]);
-    // Of each element its own, and from one that stands still nothing.
-    let arrayed = "run 0 to 4 by 1\ndim D = x y\nk[x] = 1\nk[y] = 3\nin[D] = IF TIME = 0 THEN 80 ELSE 0\nconveyor p[D] = 0 + in - o - a! | len k[D] | exponential | arrest TIME = 1\na[D] = 0.5\nconveyor s[D] = 0 + a@source - out | len k[D]";
-    check(&[
-        (arrayed, "out[x]", &[0.0, 0.0, 40.0, 0.0]),
-        (arrayed, "out[y]", &[0.0, 0.0, 0.0, 0.0, 70.0]),
-    ]);
-    // In a model that is used, by what it is given there.
-    let inside = |k: &str| {
-        format!(
-            "run 0 to 6 by 1\nlong = {k}\nmodule m = sub k<-long\nmodel sub\nk = 9\n{}",
-            chain("k | exponential", "", "k")
-                .replace("run 0 to 6 by 1\n", "")
-                .replace("\nk = 3", "")
-        )
-    };
-    check(&[
-        (&inside("3"), "m\u{b7}out", at_once),
-        (&inside("3 + 0*TIME"), "m\u{b7}out", late),
+        (&chain("", "3"), "out", &[0.0, 0.0, 0.0, 0.0, 40.0, 0.0]),
     ]);
     // One that goes onto a conveyor for each of more elements does so on each.
-    let more = "run 0 to 4 by 1\ndim D = x y\ndim E = p q\nin[D] = IF TIME = 0 THEN 80 ELSE 0\nconveyor p[D] = 0 + in - o - a! | len 3 | exponential\na[D] = 0.5\nconveyor s[E,D] = 0 + a@source - out | len 3";
-    check(&[(more, "out[q,x]", &[0.0, 0.0, 0.0, 70.0, 0.0])]);
+    let more = "run 0 to 5 by 1\ndim D = x y\ndim E = p q\nin[D] = IF TIME = 0 THEN 80 ELSE 0\nconveyor p[D] = 0 + in - o - a! | len 3 | exponential\na[D] = 0.5\nconveyor s[E,D] = 0 + a@source - out | len 3";
+    check(&[(more, "out[q,x]", &[0.0, 0.0, 0.0, 0.0, 70.0, 0.0])]);
 }
 
 /// "Every slat holds an integer quantity. Any leftover from this distribution is put

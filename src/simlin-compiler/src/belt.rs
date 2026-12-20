@@ -47,9 +47,6 @@ pub enum Part {
     /// How much leaves by an outflow, from its number, 0 being the one that is no
     /// leak, and the leaks' fractions.
     Out,
-    /// How much of what a leak takes comes off the last slat, from the leak's number
-    /// and the leaks' fractions.
-    Last,
     /// Makes the next belt and gives its total. From how long what enters now
     /// rides, whether to heed that, whether it stands still, the leaks'
     /// fractions, and for each inflow what it brings, after which come the table
@@ -69,6 +66,8 @@ pub enum Part {
 #[derive(Clone, Default, Debug)]
 pub struct Shape {
     pub leaks: Vec<Leak>,
+    /// The leaks by where their zones begin.
+    pub by_start: Vec<usize>,
     /// For each inflow.
     pub places: Vec<Place>,
     /// Whether leaks take a share of what is there in each unit of time, and
@@ -101,10 +100,6 @@ pub enum Place {
     Table,
     /// Where this leak of another belt took it from.
     Source(u32),
-    /// The same, beside what it came off, which is as many steps from the exit of a
-    /// belt as long. What comes off the last slat leaves at once, and is not put
-    /// anywhere.
-    Beside(u32),
 }
 
 /// Why a run cannot go on.
@@ -281,15 +276,16 @@ impl Belts {
 
 impl Leak {
     /// Whether it leaks from a slat of a belt of so many: from those whose middles
-    /// are in its zone. One that is too narrow for any has the slat that its own
-    /// middle is on, for "the total amount leaked doesn't change with the length of
-    /// the leakage zone" ("Equation Tab"); which slat Stella has is unverified.
+    /// are in its zone, where that begins too but not where it ends, so that a slat is
+    /// in one of two zones that meet. One that is too narrow for any has the slat that
+    /// its own middle is on, for "the total amount leaked doesn't change with the length
+    /// of the leakage zone" ("Equation Tab"); which slat Stella has is unverified.
     #[inline(always)]
     fn covers(&self, slat: f64, slats: f64) -> bool {
         // In one division, which is as near as the number that is written for it.
         let from_entry = || (slats - slat - 0.5) / slats;
         self.is_everywhere()
-            || (self.from..=self.to).contains(&from_entry())
+            || (self.from..self.to).contains(&from_entry())
             || slat == self.middle(slats)
     }
 
@@ -300,7 +296,7 @@ impl Leak {
         (to_go * slats + ROUNDING).floor().min(slats - 1.0)
     }
 
-    pub fn is_everywhere(&self) -> bool {
+    fn is_everywhere(&self) -> bool {
         self.from <= 0.0 && self.to >= 1.0
     }
 }
@@ -335,9 +331,10 @@ impl Shape {
     ///
     /// A fraction is of what is left "at the start of the leak zone it is
     /// applied to", or of what came in if the conveyor is told to ignore losses
-    /// from earlier zones ("Traditional Conveyor Computation"). It is worked out
-    /// from the fractions as they are now; what isee does where they change
-    /// while material is on its way is unverified.
+    /// from earlier zones ("Traditional Conveyor Computation"). A zone that ends where
+    /// another begins has been passed there, on one slat too. It is worked out from the
+    /// fractions as they are now; what isee does where they change while material is on
+    /// its way is unverified.
     fn reach(&self, slats: usize, fractions: &[f64], out: &mut Vec<Reach>) -> bool {
         let length = slats as f64;
         let across = |l: &Leak| {
@@ -356,17 +353,20 @@ impl Shape {
         }
         let (mut left, mut is_short) = (1.0, false);
         for i in (0..slats).rev() {
-            let mut gone = 0.0;
-            for (k, l) in self.leaks.iter().enumerate() {
-                if !l.covers(i as f64, length) {
-                    continue;
-                }
-                let is_first = i + 1 == slats || !l.covers((i + 1) as f64, length);
+            let is_on = |k: usize, i: usize| self.leaks[k].covers(i as f64, length);
+            let takes = |k: usize, out: &[Reach]| fractions[k] * out[k].left / out[k].across;
+            for (n, &k) in self.by_start.iter().enumerate() {
+                let is_first = is_on(k, i) && (i + 1 == slats || !is_on(k, i + 1));
                 if is_first && !self.ignores_earlier {
-                    out[k].left = left;
+                    let start = self.leaks[k].from;
+                    let earlier = self.by_start[..n].iter().copied();
+                    let passed = earlier.filter(|&j| self.leaks[j].to <= start && is_on(j, i));
+                    let passed: f64 = passed.map(|j| takes(j, out)).sum();
+                    out[k].left = f64::max(left - passed, 0.0);
                 }
-                gone += fractions[k] * out[k].left / out[k].across;
             }
+            let on = (0..self.leaks.len()).filter(|&k| is_on(k, i));
+            let gone: f64 = on.map(|k| takes(k, out)).sum();
             is_short |= left - gone < -ROUNDING;
             left = f64::max(left - gone, 0.0);
         }
@@ -805,14 +805,13 @@ fn one(
                 }
             }
         }
-        Part::Out | Part::Last => {
+        Part::Out => {
             let port = given.number(0) as u32;
             s.fractions(&mut belts.fractions, given, 1);
             let now = &belts.all[at].now;
             let (first, all) = (now.before(s, 1), now.lots(s).len());
             let (mut kept, mut gone) = (0.0, 0.0);
-            let is_last = port == 0 || part == Part::Last;
-            let n = if is_last { first } else { all };
+            let n = if port == 0 { first } else { all };
             let take = |_, k: usize, v| gone += if k as u32 + 1 == port { v } else { 0.0 };
             let keep = |i, left| kept += if i < first { left } else { 0.0 };
             now.leaks(s, dt, &belts.fractions, n, take, keep);
@@ -903,7 +902,7 @@ fn go_on(
     let mut entry = 0.0;
     let mut q = 3 + fractions.len();
     for place in &s.places {
-        let mut amount = given.number(q);
+        let amount = given.number(q);
         // What flows in from outside a module may be anything. One that is no number
         // makes no number of what is here, as it does outside.
         if amount < 0.0 {
@@ -928,7 +927,7 @@ fn go_on(
                 let weight = |i| table.at(table.mode, x(i), &mut 0).max(0.0);
                 weights.extend((0..depth).map(weight));
             }
-            Place::Source(leak) | Place::Beside(leak) => {
+            Place::Source(leak) => {
                 let (list, shape) = given.pair(q);
                 let (from, shape) = (&all[given.listed(list)].now, &shared.shapes[shape as usize]);
                 shape.fractions(theirs, given, q + 1);
@@ -938,26 +937,13 @@ fn go_on(
                 // where two are as near.
                 let mirrored = |i: usize| (2 * i as u64 + 1) * depth as u64;
                 let to = |i: usize| mirrored(i).div_ceil(2 * n) as usize - 1;
-                let is_beside = matches!(place, Place::Beside(_));
-                weights.resize(if is_beside { next.len } else { depth }, 0.0);
+                weights.resize(depth, 0.0);
                 let take = |i: usize, k: usize, v: f64| {
-                    if k as u32 != leak {
-                        return;
-                    }
-                    let slat = from.slat_of(&from.lots[i * w..]);
-                    if !is_beside {
-                        weights[to(slat)] += v;
-                    } else if slat > 0 {
-                        // Only a number that is set as a model runs makes this belt
-                        // the shorter one.
-                        weights[(slat - 1).min(next.len - 1)] += v;
+                    if k as u32 == leak {
+                        weights[to(from.slat_of(&from.lots[i * w..]))] += v;
                     }
                 };
                 from.leaks(shape, dt, theirs, from.lots.len() / w, take, |_, _| {});
-                // What a belt that stands still would lose it does not.
-                if is_beside && amount > 0.0 {
-                    amount = weights.iter().sum();
-                }
             }
         }
         let all: f64 = weights.iter().sum();

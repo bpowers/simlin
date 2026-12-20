@@ -20,7 +20,7 @@
 //! ([`How::Unscored`](super::links::How)).
 
 use super::split::Role;
-use crate::belt::{Part, Place};
+use crate::belt::Part;
 use crate::ir::{ExprId, Op, Reducer, VarId};
 use crate::lower::{Equation, Flat};
 use crate::names::Map;
@@ -63,9 +63,6 @@ pub struct Conveyors {
     pub contents: Vec<Equation>,
     /// For each, what would leave at its end if what is on it were mixed.
     mixed: Vec<VarId>,
-    /// The leaks that come onto a conveyor beside what they leaked from, each with what
-    /// leaves that at its end, which some of it does at once.
-    beside: Vec<(VarId, VarId)>,
     /// The variables that are steps of their own though nobody wrote them.
     pub roles: Map<VarId, Role>,
     /// Those of them that no score is known of what they move, each with what it is and
@@ -77,12 +74,9 @@ impl Conveyors {
     /// Adds the net flow of each conveyor, and what would leave it if it were mixed.
     pub fn open(flat: &mut Flat) -> Conveyors {
         let mut out = Conveyors::default();
+        out.roles.extend(flat.kept.iter().map(|&v| (v, Role::Kept)));
         for c in 0..flat.conveyors.len() {
             let conveyor = flat.conveyors[c].clone();
-            let places = conveyor.inflows.iter().zip(&conveyor.shape.places);
-            let beside = places.filter(|(_, place)| matches!(place, Place::Beside(_)));
-            let end = conveyor.outflows[0];
-            out.beside.extend(beside.map(|(&leak, _)| (leak, end)));
             let (of, [net, mixed]) = (conveyor.var, conveyor.for_loops);
             let mut add = |mut equation: Equation, role| {
                 let v = VarId(flat.vars.len() as u32);
@@ -132,11 +126,6 @@ impl Conveyors {
     /// What a variable is if no score is known of what it moves, and the sign of that.
     pub fn unscored(&self, v: VarId) -> Option<(Unscored, f64)> {
         self.unscored.get(&v).copied()
-    }
-
-    /// Whether what a leak brings beside what it leaked from leaves at once by a flow.
-    pub fn is_beside(&self, leak: VarId, end: VarId) -> bool {
-        self.beside.contains(&(leak, end))
     }
 
     /// Calls `f` for each variable that an expression reads, a conveyor for its belt,

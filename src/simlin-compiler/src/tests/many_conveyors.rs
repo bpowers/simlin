@@ -7,10 +7,11 @@
 //! the crate. Whatever a model has, the two agree about all of it.
 //!
 //! Between them they have every option, up to three inflows and three leaks,
-//! transit times that change and ones that two conveyors have in common, lists to start with, every way to spread what comes
-//! on, conveyors that feed each other, also in a ring, and equations that read
-//! places, flows and reductions. What they have too little of on purpose is numbers
-//! that are the same by two ways of adding them up, for then either is right.
+//! transit times that change, zones of leaks that meet, lists to start with, every way
+//! to spread what comes on, conveyors that feed each other, also in a ring, and
+//! equations that read places, flows and reductions. What they have too little of on
+//! purpose is numbers that are the same by two ways of adding them up, for then either
+//! is right.
 
 use super::written_out::{Random, reads_the_same, values};
 use super::*;
@@ -20,12 +21,12 @@ pub struct Maker {
     /// Whether its loops will be asked for: then an equation can read what is on any
     /// conveyor, and nothing that they are not held to the definition of.
     for_loops: bool,
+    /// Whether some take whole units.
+    has_units: bool,
     dt: f64,
     text: String,
     /// What an equation can read that is known before it.
     known: Vec<String>,
-    /// The transit times that are numbers, as conveyors have them.
-    lengths: Vec<(String, f64)>,
     conveyors: Vec<Line>,
 }
 
@@ -47,6 +48,19 @@ impl Maker {
     fn between(&mut self, low: f64, high: f64) -> f64 {
         let part = self.random.below(1_000_000) as f64 / 1e6;
         ((low + (high - low) * part) * 1e4).round() / 1e4
+    }
+
+    /// How far along a zone of a leak begins or ends: often where the middle of a place
+    /// is, for some number of them.
+    fn part_of_the_way(&mut self, low: f64, high: f64) -> f64 {
+        let part = self
+            .random
+            .pick(&[0.125, 0.25, 0.3, 0.375, 0.5, 0.625, 0.7, 0.75]);
+        if self.percent(50) && (low..=high).contains(&part) {
+            part
+        } else {
+            self.between(low, high)
+        }
     }
 
     fn percent(&mut self, n: usize) -> bool {
@@ -140,7 +154,6 @@ impl Maker {
         };
         let first = time(self, slats);
         let mut length = first.to_string();
-        // One that is a number, or a variable that is one, may be another's too.
         let is_constant = self.percent(60);
         if !is_constant {
             let (when, other) = (self.between(0.0, 12.0), 1 + self.random.below(12));
@@ -152,16 +165,12 @@ impl Maker {
             );
         }
         let mut length = (length, first);
-        if is_constant && !self.lengths.is_empty() && self.percent(60) {
-            let which = self.random.below(self.lengths.len());
-            length = self.lengths[which].clone();
-        } else if !is_constant || self.percent(50) {
+        if !is_constant || self.percent(50) {
             length.0 = self.add(format!("len{k}"), length.0);
         }
         line.options.push(format!("len {}", length.0));
-        if is_constant {
-            self.lengths.push(length.clone());
-        }
+        // Where the last zone ended, for the next to begin there.
+        let mut met = None;
         for j in 0..self.random.below(4) {
             // Some are to take more than all.
             let most = self.random.pick(&[0.5, 0.5, 0.5, 1.2]);
@@ -179,10 +188,15 @@ impl Maker {
                 flow += "!whole";
             }
             if self.percent(50) {
-                let from = self.between(0.0, 0.95);
+                let from = match met.filter(|_| self.percent(60)) {
+                    Some(end) => end,
+                    None => self.part_of_the_way(0.0, 0.95),
+                };
                 // One in some is too narrow for the middle of a place.
                 let most = if self.percent(30) { from + 0.05 } else { 1.0 };
-                flow += &format!("!{from}..{}", self.between(from, most));
+                let to = self.part_of_the_way(from, most);
+                flow += &format!("!{from}..{to}");
+                met = Some(to).filter(|to| *to < 0.95);
             }
             line.outflows.push(flow);
             loose.push(Loose {
@@ -219,7 +233,7 @@ impl Maker {
         }
         for (option, is_so) in [
             ("exponential", is_exponential),
-            ("discrete", self.percent(35) && !self.for_loops),
+            ("discrete", self.percent(35) && self.has_units),
             ("ignore", self.percent(30)),
         ] {
             if is_so {
@@ -271,14 +285,14 @@ impl Maker {
     }
 
     /// The text of a model.
-    pub fn model(seed: u64, for_loops: bool) -> String {
+    pub fn model(seed: u64, for_loops: bool, has_units: bool) -> String {
         let mut m = Maker {
             random: Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
             for_loops,
+            has_units,
             dt: 1.0,
             text: String::new(),
             known: Vec::new(),
-            lengths: Vec::new(),
             conveyors: Vec::new(),
         };
         (0..8).for_each(|_| _ = m.random.below(2));
@@ -330,7 +344,7 @@ impl Maker {
 }
 
 fn holds(seed: u64) {
-    let text = Maker::model(seed, false);
+    let text = Maker::model(seed, false, true);
     let ran = values(compile(&text, Limits::default()), (0, &[]));
     let ran = ran.unwrap_or_else(|f| panic!("seed {seed}: {f:?}\n{text}"));
     // A table is no value to compare.

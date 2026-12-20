@@ -37,10 +37,6 @@ pub enum Put {
     /// Where a leak took it from another conveyor, by that one's number and the
     /// leak's.
     AsItWas(usize, usize),
-    /// The same between two of one constant length whose leak is an exponential one of
-    /// all the way: "no delay is introduced", so it goes on beside what it leaked
-    /// from.
-    Beside(usize, usize),
 }
 
 /// Material that came to one place by a ride of one length. How long that was says
@@ -131,12 +127,12 @@ fn goes(wanted: f64, left: f64) -> f64 {
 
 impl Zone {
     /// Whether a place is in it, that is the `n`th of so many from the entry: if its
-    /// middle is; or, where no place's is, if the zone's middle is on it, or at its
-    /// end.
+    /// middle is, of two zones that meet there in the later one; or, where no place's
+    /// is, if the zone's middle is on it, or at its end.
     fn has(&self, n: usize, of: usize) -> bool {
         let is_in = |n: usize| {
             let middle = (2 * n + 1) as f64 / (2 * of) as f64;
-            self.from <= middle && middle <= self.to
+            self.from <= middle && middle < self.to
         };
         let own = (self.from + self.to) / 2.0 * of as f64;
         is_in(n) || !(0..of).any(is_in) && n == ((own - 1e-9).ceil() as usize).max(1) - 1
@@ -159,14 +155,29 @@ impl Rules {
     fn of_a_unit(&self, ride: usize, fractions: &[f64]) -> Vec<f64> {
         let mut of = vec![None; self.leaks.len()];
         let mut left = 1.0;
+        let mut in_turn: Vec<usize> = (0..self.leaks.len()).collect();
+        in_turn.sort_by(|&a, &b| self.leaks[a].from.total_cmp(&self.leaks[b].from));
         for n in 0..ride {
-            let mut gone = 0.0;
-            for (k, zone) in self.leaks.iter().enumerate() {
+            // What each takes on this place, by where its zone begins. "The amount of
+            // material at the start of the leak zone" is less what every zone took that
+            // is over by there.
+            let mut takes: Vec<(usize, f64)> = Vec::new();
+            for &k in &in_turn {
+                let zone = &self.leaks[k];
                 if zone.has(n, ride) {
-                    let whole = if self.ignores_earlier { 1.0 } else { left };
-                    gone += fractions[k] * *of[k].get_or_insert(whole) / zone.places(ride);
+                    let is_over = |j: usize| self.leaks[j].to <= zone.from;
+                    let passed = takes.iter().filter(|t| is_over(t.0));
+                    let there = left - passed.map(|t| t.1).sum::<f64>();
+                    let whole = if self.ignores_earlier {
+                        1.0
+                    } else {
+                        there.max(0.0)
+                    };
+                    let whole = *of[k].get_or_insert(whole);
+                    takes.push((k, fractions[k] * whole / zone.places(ride)));
                 }
             }
+            let gone: f64 = takes.iter().map(|t| t.1).sum();
             left = f64::max(left - gone, 0.0);
         }
         of.into_iter().map(|of| of.unwrap()).collect()
@@ -392,14 +403,6 @@ impl Belt {
         let n = next.ride;
         let mut lands = vec![0.0; next.places];
         for (put, &brings) in rules.puts.iter().zip(brings) {
-            if let Put::Beside(other, leak) = put {
-                // What was at the end is gone with the rest of it.
-                let on = from(*other).0.leaks[*leak].iter().filter(|l| *l.0 > 0);
-                for (stays, gone) in on.filter(|_| brings > 0.0) {
-                    lands[(stays - 1).min(next.places - 1)] += gone;
-                }
-                continue;
-            }
             let parts: Vec<f64> = match put {
                 Put::AtTheEntry => Vec::new(),
                 Put::Evenly => vec![1.0; n],
@@ -421,7 +424,6 @@ impl Belt {
                     }
                     parts
                 }
-                Put::Beside(..) => unreachable!("that is put already"),
             };
             let sum: f64 = parts.iter().sum();
             if sum > 0.0 {

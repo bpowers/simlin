@@ -46,6 +46,10 @@ pub fn link(text: &str, from: &str, to: &str) -> Link {
     found.unwrap_or_else(|| panic!("no link from {from} to {to}\n{text}"))
 }
 
+fn times(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.iter().zip(b).map(|(a, b)| a * b).collect()
+}
+
 #[track_caller]
 pub fn near(got: &[f64], want: &[f64]) {
     let same = |(a, b): (&f64, &f64)| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
@@ -1651,35 +1655,6 @@ fn a_loop_that_there_is_no_rule_for_has_no_score() {
     }
 }
 
-/// Of what leaks onto a conveyor beside what it leaked from some leaves at once. That is
-/// of the leak, as a person has it, and not of the conveyor that it leaves.
-#[test]
-fn what_leaks_beside_and_leaves_goes_by_the_leak() {
-    let text = "run 0 to 9 by 1\nconveyor a = 40 + in - out - lost! | len 4 | exponential\nconveyor b = 8 + lost@source - off | len 4\nin = 0.1 * off\nlost = 0.1";
-    let told = structure(text);
-    let told: Vec<_> = told
-        .iter()
-        .map(|(chain, _, by)| (&chain[..], &by[..]))
-        .collect();
-    assert_eq!(
-        told,
-        [
-            ("a lost", "a leak"),
-            ("a lost b off in", "a leak"),
-            ("a lost off in", "a leak"),
-            ("a out", ""),
-            ("b off", ""),
-        ]
-    );
-    let of = link(text, "lost", "off");
-    assert_eq!(
-        (of.sign, &of.unscored[..]),
-        (Sign::Plus, &[Unscored::Leak][..])
-    );
-    let all = links(&history(text)).unwrap().links;
-    assert!(!all.iter().any(|l| l.from == "a" && l.to == "off"));
-}
-
 /// A capacity is a limit like any other: what is on a conveyor leaves less room, and
 /// what leaves makes some.
 #[test]
@@ -1781,6 +1756,24 @@ fn conveyors_in_arrays_and_modules_have_loops() {
     let told = loops(module);
     assert_eq!(chains(&told), ["m\u{b7}in m\u{b7}s", "m\u{b7}out m\u{b7}s"]);
     near(&of(&told, "m\u{b7}out"), &of(&alone, "out"));
+}
+
+/// What a discrete conveyor keeps of a unit is the conveyor: a loop that goes by that is
+/// the one that a person drew, and has its score too.
+#[test]
+fn what_a_conveyor_keeps_makes_no_loop_of_its_own() {
+    let text = "run 0 to 8 by 0.5\nconveyor a = 40 + in - out | len 4 | discrete | limit 12\nin = 0.36 * a";
+    let told = loops(text);
+    assert_eq!(chains(&told), ["a in", "a out"]);
+    assert_eq!(structure(text).len(), 2);
+    let own = told.loops.iter().find(|l| l.chain[1].name == "in").unwrap();
+    let both = times(&link(text, "a", "in").score, &link(text, "in", "a").score);
+    near(&own.score, &both);
+    // At the third step the part of a unit takes the one way and the rest the other.
+    near(
+        &own.score[..6],
+        &[0.0, 1.0 / 12.0, 0.0, 41.0 / 336.0, 0.0, 55.0 / 552.0],
+    );
 }
 
 /// A run that stopped has the loops of what there is of it, the step that it could not

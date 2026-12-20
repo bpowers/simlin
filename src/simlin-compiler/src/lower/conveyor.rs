@@ -101,9 +101,6 @@ pub struct FlatConveyor {
     pub outflows: Vec<VarId>,
     /// The fraction of each leak.
     pub fractions: Vec<VarId>,
-    /// What leaves at its end if what another conveyor leaks onto it comes a step
-    /// late; nothing if none of that comes at once.
-    pub late: Vec<super::Equation>,
     /// What its loops are scored by, over its dimensions: its net flow, and what
     /// would leave at its end if what is on it were mixed. No run works them out.
     pub for_loops: [super::Equation; 2],
@@ -223,31 +220,6 @@ fn in_option(option: ConveyorOption, mut fault: Box<Fault>) -> Failed {
 }
 
 impl Flat {
-    /// The same where all that one conveyor leaks onto another comes there a step
-    /// late; none where all of it does as it is.
-    pub fn come_late(&self) -> Option<Flat> {
-        if self.conveyors.iter().all(|c| c.late.is_empty()) {
-            return None;
-        }
-        let mut flat = self.clone();
-        for c in &mut flat.conveyors {
-            let late = std::mem::take(&mut c.late);
-            let Some(moved) = late.first().map(|e| e.var) else {
-                continue;
-            };
-            for place in &mut c.shape.places {
-                if let Place::Beside(leak) = *place {
-                    *place = Place::Source(leak);
-                }
-            }
-            let first = flat.equations.len() as u32;
-            flat.equations.extend(late);
-            let range = (first, flat.equations.len() as u32);
-            flat.vars[moved.0 as usize].equations = range;
-        }
-        Some(flat)
-    }
-
     /// The conveyor that a belt is of, or any other variable itself.
     pub fn of_belt(&self, v: VarId) -> VarId {
         match self.var(v) {
@@ -422,6 +394,16 @@ impl Lower<'_> {
             let mut wrongs = Vec::new();
             shape.leaks.push(self.read_leak(leak, &mut wrongs));
             let fraction = self.read_option(ConveyorOption::LeakFraction, leak.fraction.as_deref());
+            let has_table = |i: u32| {
+                model.vars[i as usize]
+                    .clauses
+                    .iter()
+                    .any(|c| c.table.is_some())
+            };
+            if matches!(fraction, Ok(Some(_))) && has_table(i) {
+                let message = "the leak has a fraction of its own, and a table to look one up in: only one of them can say how much leaks";
+                wrongs.push(of_conveyor(message));
+            }
             outflows.push((
                 i,
                 fraction.unwrap_or_else(|w| {
@@ -431,6 +413,10 @@ impl Lower<'_> {
             ));
             wrong.extend(wrongs.into_iter().map(|w| (Some(i), w)));
         }
+        let starts = |k: &usize| shape.leaks[*k].from;
+        let mut by_start: Vec<usize> = (0..shape.leaks.len()).collect();
+        by_start.sort_by(|a, b| starts(a).total_cmp(&starts(b)));
+        shape.by_start = by_start;
         let mut wrongs = Vec::new();
         let options = c
             .options()
@@ -645,10 +631,7 @@ impl Lower<'_> {
         };
         let made = FlatConveyor {
             var: v,
-            shape: Shape {
-                places: self.places(&c, scope),
-                ..c.shape.clone()
-            },
+            shape: c.shape.clone(),
             belt,
             transit_time,
             capacity,
@@ -659,7 +642,6 @@ impl Lower<'_> {
             inflows: c.inflows.iter().map(|f| at(f.0)).collect(),
             outflows: c.outflows.iter().map(|f| at(f.0)).collect(),
             fractions,
-            late: Vec::new(),
             for_loops: [(); 2].map(|()| self.equation(v, None, 0)),
         };
         self.flat.vars[belt.0 as usize].tables.0 = self.flat.conveyors.len() as u32;
@@ -675,7 +657,7 @@ impl Lower<'_> {
         let start = self.keep(start);
         self.write(v, Sum::Of(belt)).map_err(one)?;
         self.flat.vars[v.0 as usize].initial = start;
-        self.flat.conveyors[number].late = self.outflows(&made, model).map_err(one)?;
+        self.outflows(&made).map_err(one)?;
         let asked = self.inflows(&made, model).map_err(one)?;
         self.flat.conveyors[number].asked = asked;
         let tables: Vec<Option<VarId>> = tables.into_iter().map(Option::flatten).collect();
@@ -841,92 +823,6 @@ impl Lower<'_> {
         start.into_iter().map(one).collect()
     }
 
-    /// Where each inflow of a conveyor puts what it brings.
-    ///
-    /// "If the two conveyors have the same (constant) transit time and the leakage is
-    /// exponential, then no delay is introduced", and one of "approximately DT" is
-    /// "if leakages are linear, not on a 0 to 100 leak zone, or if transit times are
-    /// variable or differ" (isee's help, "Spreading Conveyor Inputs").
-    fn places(&self, c: &Conveyor, scope: u32) -> Vec<Place> {
-        let model = self.flat.scopes[scope as usize].model;
-        let conveyors = &self.models[model].conveyors;
-        let one = |(&(flow, _), place): (&(u32, _), &Place)| {
-            let Place::Source(leak) = *place else {
-                return *place;
-            };
-            let from = conveyors.leaves[&flow].conveyor;
-            let Some(other) = conveyors.all.get(&from) else {
-                return *place;
-            };
-            let rides = [c, other].map(|c| c.options[0].map(|(_, n)| n));
-            let is_beside = other.shape.is_exponential
-                && other.shape.leaks[leak as usize].is_everywhere()
-                && matches!(rides, [Some(a), Some(b)] if self.is_one_number(scope, a, b));
-            if is_beside {
-                Place::Beside(leak)
-            } else {
-                *place
-            }
-        };
-        c.inflows.iter().zip(&c.shape.places).map(one).collect()
-    }
-
-    /// Whether two equations of a model, where that is used, are one number that
-    /// stays as it is: written in both, or the same variable, which is a number for
-    /// each of its elements.
-    fn is_one_number(&self, scope: u32, a: NodeId, b: NodeId) -> bool {
-        let s = &self.flat.scopes[scope as usize];
-        let index = &self.models[s.model].index;
-        let is_constant = |name| {
-            let var = index.get(&name).map(|&i| VarId(s.first + i));
-            var.is_some_and(|v| self.is_constant(v))
-        };
-        match (self.ast.node(a), self.ast.node(b)) {
-            (Node::Number(a), Node::Number(b)) => a == b,
-            (Node::Name(a), Node::Name(b)) => a == b && is_constant(a),
-            (Node::Index(a, x), Node::Index(b, y)) => {
-                let name = |&n: &NodeId| match self.ast.node(n) {
-                    Node::Name(name) => Some(name),
-                    _ => None,
-                };
-                let [x, y] = [x, y].map(|l| self.ast.list(l).iter().map(name));
-                let mut both = x.clone().zip(y.clone());
-                let is_same = x.len() == y.len() && both.all(|(x, y)| x.is_some() && x == y);
-                a == b && is_constant(a) && is_same
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether a variable is a number for each of its elements, by its own equations
-    /// or by those of what a module or a function is given for it.
-    fn is_constant(&self, mut v: VarId) -> bool {
-        // As far as there are models in models: inputs may go round in a circle.
-        for _ in &self.flat.scopes {
-            let var = self.flat.var(v);
-            let s = &self.flat.scopes[var.scope as usize];
-            let Some(i) = v.0.checked_sub(s.first).filter(|_| !var.made) else {
-                return false;
-            };
-            if !s.bound.contains(&i) {
-                let var = &self.models[s.model].vars[i as usize];
-                let is_number = |n: NodeId| matches!(self.ast.node(n), Node::Number(_));
-                let mut all = var.clauses.iter();
-                return matches!(var.kind, VarKind::Value)
-                    && all.all(|c| c.table.is_none() && c.equation.is_some_and(is_number));
-            }
-            match self.flat.equations(var.equations) {
-                [e] => match self.flat.exprs.op(e.x) {
-                    Op::Const(_) => return true,
-                    Op::Load(given, _) => v = given,
-                    _ => return false,
-                },
-                _ => return false,
-            }
-        }
-        false
-    }
-
     /// How a belt is loaded: with what the conveyor starts with, or with a list
     /// where one says what leaves it in each unit of time.
     fn loads(
@@ -994,40 +890,17 @@ impl Lower<'_> {
         Ok([one(net)?, one(mixed)?])
     }
 
-    /// What leaves by each outflow, which the belt says. What leaks from the last
-    /// slat of another conveyor beside this one leaves here with the rest of it. Gives
-    /// what leaves at the end without that, if there is any.
-    fn outflows(&mut self, c: &FlatConveyor, model: usize) -> Lowered<Vec<super::Equation>> {
-        let mut late = Vec::new();
+    /// What leaves by each outflow, which the belt says.
+    fn outflows(&mut self, c: &FlatConveyor) -> Lowered<()> {
         for (port, &flow) in c.outflows.iter().enumerate() {
             let moved = self.moved(flow)?;
-            let given = Argument::Value(Sum::Number(port as f64));
-            let given = std::iter::once(given).chain(values(&c.fractions));
-            let mut out = Sum::Belt(Part::Out, c.belt, given.collect()).unless(c.arrest);
-            for (&leak, place) in c.inflows.iter().zip(&c.shape.places) {
-                let &Place::Beside(k) = place else { continue };
-                if port > 0 {
-                    continue;
-                }
-                if late.is_empty() {
-                    let first = self.flat.equations.len();
-                    self.write(moved, out.clone())?;
-                    late = self.flat.equations.split_off(first);
-                }
-                let given = Argument::Value(Sum::Number(f64::from(k + 1)));
-                let Some((belt, fractions)) = self.leaks_from(leak, model)? else {
-                    continue;
-                };
-                let given = std::iter::once(given).chain(fractions).collect();
-                let last = Sum::Belt(Part::Last, belt, given);
-                // Nothing leaks from one that stands still.
-                let leaks = Sum::Of(leak);
-                out = out + Sum::If(Box::new([leaks, last, Sum::Number(0.0)]));
-            }
-            self.write(moved, out)?;
+            let port = Argument::Value(Sum::Number(port as f64));
+            let given = std::iter::once(port).chain(values(&c.fractions));
+            let out = Sum::Belt(Part::Out, c.belt, given.collect());
+            self.write(moved, out.unless(c.arrest))?;
             self.write(flow, Sum::Of(moved) / DT)?;
         }
-        Ok(late)
+        Ok(())
     }
 
     /// The belt that a flow leaks from, and the fractions of all that leaks from it;
@@ -1198,7 +1071,7 @@ impl Lower<'_> {
         for ((&flow, place), table) in c.inflows.iter().zip(places).zip(tables) {
             given.push(Argument::Value(Sum::Of(self.moved(flow)?)));
             given.extend(table.map(Argument::Table));
-            if let Place::Source(_) | Place::Beside(_) = place
+            if let Place::Source(_) = place
                 && let Some((belt, fractions)) = self.leaks_from(flow, model)?
             {
                 given.push(Argument::Belt(belt));
@@ -1295,6 +1168,7 @@ impl Lower<'_> {
     /// What it is taken from is still to be written.
     fn state(&mut self, of: VarId, what: &str, first: Sum) -> Lowered<VarId> {
         let v = self.beside(of, what, Class::Previous)?;
+        self.flat.kept.push(v);
         self.write(v, first)?;
         let var = &mut self.flat.vars[v.0 as usize];
         var.initial = std::mem::take(&mut var.equations);

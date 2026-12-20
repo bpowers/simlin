@@ -80,6 +80,21 @@ fn depreciation_is_as_it_was_recorded() {
     assert_eq!(series(&results, "depreciated_amount").len(), 31);
 }
 
+/// What an equation reads of one place on a conveyor, `belt[1]`, is nothing to say
+/// anything of, for whoever lists what is wrong with a model (#948).
+#[test]
+fn a_model_that_reads_places_on_a_conveyor_has_nothing_wrong() {
+    let project = open("test/conveyors/conveyor_containers.xmile");
+    let told = simlin_engine::simulation::diagnostics(&project);
+    assert!(told.is_empty(), "{told:?}");
+    let results = run(&project).unwrap();
+    let slats = ["exit_slat", "second_slat"].map(|name| series(&results, name));
+    assert_eq!(
+        slats.map(|of| of[..2].to_vec()),
+        [[10.0, 10.0], [10.0, 10.0]]
+    );
+}
+
 /// Everyone is in one of the stocks at every step, though four severities flow
 /// through ten conveyors, and the two that are not arrayed take them all in.
 #[test]
@@ -193,6 +208,9 @@ enum Cause {
     /// A leak whose zone is too narrow for the middle of any slat, which the VM has
     /// leak nothing and say nothing.
     NarrowZone,
+    /// A slat whose middle is where a leak's zone ends, which the VM has in it, and in
+    /// the zone that begins there too: by isee's example a slat is in one of the two.
+    EndOfAZone,
     /// A discrete belt, where parts add up to a whole unit but for their last bit: the
     /// VM waits for another step.
     PartsOfAUnit,
@@ -442,12 +460,13 @@ impl Maker {
                 let to = self.random.between(from, 1.0);
                 body = format!("{body}ZONE({from},{to})");
                 let lengths = if varies { 1..=16 } else { slats..=slats };
-                let has_a_slat = |n: usize| {
-                    let mut middles = (0..n).map(|i| (i as f64 + 0.5) / n as f64);
-                    middles.any(|middle| from <= middle && middle <= to)
-                };
+                let middles = |n: usize| (0..n).map(move |i| (i as f64 + 0.5) / n as f64);
+                let has_a_slat = |n: usize| middles(n).any(|m| from <= m && m < to);
                 if !lengths.clone().all(has_a_slat) {
                     self.causes.insert(Cause::NarrowZone);
+                }
+                if lengths.clone().any(|n| middles(n).any(|m| m == to)) {
+                    self.causes.insert(Cause::EndOfAZone);
                 }
                 if varies && !is_exponential {
                     self.causes.insert(Cause::ZoneOfChangingBelt);
@@ -774,6 +793,7 @@ fn many_random_conveyors_are_what_both_engines_make_of_them() {
         EmptiedSlat,
         ZoneOfChangingBelt,
         NarrowZone,
+        EndOfAZone,
         PartsOfAUnit,
         MoreThanTheCapacity,
         FractionAboveOne,

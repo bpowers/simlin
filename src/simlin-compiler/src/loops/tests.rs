@@ -37,6 +37,7 @@ fn nodes(n: usize) -> Vec<Node> {
         variable,
         shown: true,
         hidden: false,
+        named: false,
         stock: true,
         element: false,
         group: 0,

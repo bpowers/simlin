@@ -2,8 +2,9 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! The examples of issues about loops (`gh issue view 1042`), each with what it
-//! asks for. What an issue wants of a host, or of a large model, is tested there.
+//! The examples of issues about loops and conveyors (`gh issue view 1042`), each with
+//! what it asks for. What an issue wants of a host, of a file, or of a large model, is
+//! tested there.
 
 use super::loops::{link, loops, near};
 use super::*;
@@ -181,4 +182,96 @@ fn the_examples_of_issues_mean_what_they_say() {
 
     // Two of the three elements read the source's own, and one nothing of it.
     near(&link(SLOTS, "pop", "growth").score[1..], &[2.0 / 3.0; 6]);
+}
+
+/// The numbers that the examples about conveyors have, worked out by hand.
+#[test]
+fn the_examples_of_issues_have_conveyors_that_do_what_they_say() {
+    // #865: 100 a step rides one, and at 5 the table has 0.05 of it leak.
+    let table = "run 0 to 6 by 1\nin = 100\nconveyor s = 0 + in - out - lost! | len 1\nlost = (0,0) (10,0.1) of TIME";
+    // #940: a conveyor in a module, used twice.
+    let module = "run 0 to 5 by 1\nmodule a = line in<-x\nmodule b = line in<-y\nx = 3\ny = TIME\nmodel line\nin = 0\nconveyor s = 0 + in - out | len 2";
+    // #942: a third of a person a step is one in some steps, and none in the others.
+    let whole = "run 0 to 6 by 1\nin = 0\nconveyor s = 20 + in - out - lost!whole | len 20 | exponential\nlost = 0.02";
+    // #944: the deaths of two stages, a tenth of the first in each step and half of
+    // what comes to the second, added up, and what they were a step ago.
+    let deaths = "dim D = x y\nrun 0 to 4 by 1\nin[x] = IF TIME = 0 THEN 100 ELSE 0\nin[y] = IF TIME = 0 THEN 50 ELSE 0\nconveyor p[D] = 0 + in - on - early! | len 2 | exponential\nearly[D] = 0.1\nconveyor q[D] = 0 + on - out - late! | len 1\nlate[D] = 0.5\ndeaths = SUM(early[*]) + SUM(late[*])\nbefore = PREVIOUS(deaths, 0)\nstock dead = 0 + deaths";
+    check(&[
+        (table, "lost", &[0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        (table, "out", &[0.0, 99.0, 98.0, 97.0, 96.0, 95.0, 94.0]),
+        (module, "a\u{b7}out", &[0.0, 0.0, 3.0]),
+        (module, "b\u{b7}out", &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0]),
+        (deaths, "deaths", &[0.0, 15.0, 13.5, 60.75, 0.0]),
+        (deaths, "before", &[0.0, 0.0, 15.0, 13.5, 60.75]),
+        (deaths, "dead", &[0.0, 0.0, 15.0, 28.5, 89.25]),
+    ]);
+    let mut run = ready(whole);
+    run.to_end().unwrap();
+    let lost = series(&run, "lost");
+    assert!(lost.iter().all(|l| *l == 0.0 || *l == 1.0), "#942 {lost:?}");
+    assert!(lost.contains(&0.0) && lost.contains(&1.0), "#942 {lost:?}");
+}
+
+/// What two of them ask to be refused is refused, with a sentence.
+#[test]
+fn the_examples_of_issues_are_refused_where_they_ask_for_it() {
+    let two =
+        "conveyor s = 0 + in - out - lost!(0.5) | len 1\nin = 100\nlost = (0,0) (10,0.1) of TIME";
+    // #947: nothing comes onto a conveyor that stands still, since one that is fed by
+    // another cannot be made to.
+    let still = "conveyor a = 9 - b - lost!whole | len 9\nlost = 0.5\nconveyor s = 0 + lost - out | len 3 | arrest TIME > 2";
+    for (issue, text, whose, says) in [
+        (
+            865,
+            two,
+            "lost",
+            "the leak has a fraction of its own, and a table to look one up in: only one of them can say how much leaks",
+        ),
+        (
+            947,
+            still,
+            "s",
+            "a conveyor that another one feeds cannot be arrested, and 'lost' comes from one",
+        ),
+    ] {
+        let found = compile(text, Limits::default()).unwrap_err();
+        let told: Vec<_> = found
+            .iter()
+            .map(|f| (f.variable.as_deref(), &f.message[..]))
+            .collect();
+        assert_eq!(told, [(Some(whose), says)], "#{issue}");
+    }
+}
+
+/// #938: a run that one conveyor stops is as it was before the step for every other,
+/// however often it is asked to go on; and it goes on from its start with a time that
+/// it can be.
+#[test]
+fn a_run_that_stops_is_not_half_a_step_on() {
+    let text = "run 0 to 9 by 1\nconveyor a = 1, 2, 3, 4 + in - x | len 4\nin = 5 + TIME\nlong = 3\nconveyor b = 6 + in2 - y | len IF TIME < 3 THEN 2 ELSE long\nin2 = 1";
+    let short = Limits {
+        slats: 4.0,
+        ..Limits::default()
+    };
+    let (compiled, specs) = compile(text, short).unwrap();
+    let mut run = Run::new(compiled, specs).unwrap();
+    run.to_end().unwrap();
+    let whole: Vec<Vec<f64>> = ["a", "x", "b", "y"].map(|n| series(&run, n)).into();
+    run.reset();
+    run.set(place(&run, "long"), 9.0);
+    let why = run.to_end().unwrap_err();
+    assert_eq!((run.rows(), why.variable.as_deref()), (4, Some("b")));
+    let stands = |run: &Run| ["a", "x", "b", "y"].map(|n| run.value(place(run, n)));
+    let was = stands(&run);
+    assert_eq!(was, [0, 1, 2, 3].map(|v| whole[v][3]));
+    for _ in 0..3 {
+        assert_eq!(run.to_end().unwrap_err(), why);
+        assert_eq!((stands(&run), run.rows()), (was, 4));
+    }
+    run.reset();
+    run.set(place(&run, "long"), 3.0);
+    run.to_end().unwrap();
+    for (name, want) in ["a", "x", "b", "y"].into_iter().zip(&whole) {
+        assert_eq!(series(&run, name), *want, "{name}");
+    }
 }

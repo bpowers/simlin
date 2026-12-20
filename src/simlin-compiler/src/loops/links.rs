@@ -441,10 +441,6 @@ impl<'a> Finder<'a> {
         let Op::Belt(part, of, access, args) = exprs.op(equation.x) else {
             return;
         };
-        // That is of the leak ([`Conveyors::is_beside`]).
-        if part == belt::Part::Last {
-            return;
-        }
         let read = |of, access, weight| Read {
             of,
             access,
@@ -561,10 +557,7 @@ impl<'a> Finder<'a> {
                 }
                 same
             });
-            let of = same[0].1.of;
-            let is_beside = self.conveyors.is_beside(of, equation.var);
-            let by = is_beside.then_some((Unscored::Leak, 1.0));
-            let how = match (how, self.conveyors.unscored(of).or(by)) {
+            let how = match (how, self.conveyors.unscored(same[0].1.of)) {
                 (_, None) => how,
                 (How::Unscored(_), Some((by, _))) => How::Unscored(by),
                 (_, Some((by, sign))) => {

@@ -7,7 +7,7 @@
 //! something asks for it, and conveyors by the rules alone ([`super::rides`]). It
 //! has what the random models are written out in, and no more.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -303,9 +303,6 @@ struct Run<'a> {
     is: Option<Vec<f64>>,
     /// The values that were asked for since the time or a state changed.
     known: RefCell<Vec<Option<f64>>>,
-    /// Those that are being worked out, and whether one was that needs itself.
-    asked: RefCell<Vec<bool>>,
-    has_circle: Cell<bool>,
 }
 
 fn equal(a: f64, b: f64) -> bool {
@@ -317,10 +314,6 @@ impl Run<'_> {
     fn variable(&self, v: usize) -> f64 {
         let known = self.known.borrow()[v];
         known.unwrap_or_else(|| {
-            if std::mem::replace(&mut self.asked.borrow_mut()[v], true) {
-                self.has_circle.set(true);
-                return f64::NAN;
-            }
             let variable = &self.variables[v];
             let initial = variable.initial.as_ref().filter(|_| self.is.is_none());
             let given = self.given.iter().find(|g| g.0 == v);
@@ -339,7 +332,6 @@ impl Run<'_> {
                 },
             };
             self.known.borrow_mut()[v] = Some(value);
-            self.asked.borrow_mut()[v] = false;
             value
         })
     }
@@ -444,22 +436,9 @@ impl Run<'_> {
         }
         let leaving = self.leaving(c);
         match port {
-            0 => leaving.at_the_end + self.passes(c),
+            0 => leaving.at_the_end,
             _ => leaving.leaked(port - 1),
         }
-    }
-
-    /// What leaks onto a conveyor beside what leaves another one, and leaves too.
-    fn passes(&self, c: usize) -> f64 {
-        let of = |put: &Put| match put {
-            Put::Beside(other, _) if self.is_so(&self.conveyors[*other].arrest, false) => 0.0,
-            Put::Beside(other, leak) => {
-                let leaving = self.leaving(*other);
-                leaving.leaks[*leak].get(&0).copied().unwrap_or(0.0)
-            }
-            _ => 0.0,
-        };
-        self.conveyors[c].rules.puts.iter().map(of).sum()
     }
 
     /// How much an inflow brings in this step, and how much of what its conveyor
@@ -489,7 +468,7 @@ impl Run<'_> {
             let theirs = (0..of.inflows.len()).filter(is_theirs);
             let theirs: f64 = theirs.map(|port| self.brings(c, port).0).sum();
             let capacity = self.tree(x);
-            let left = capacity - self.on(c) + self.leaving(c).all() + self.passes(c) - theirs;
+            let left = capacity - self.on(c) + self.leaving(c).all() - theirs;
             // One that is full but for rounding is full.
             let is_full = left < capacity * 1e-12;
             if is_full { 0.0 } else { or_none(left).max(0.0) }
@@ -861,15 +840,13 @@ impl Model {
             given: Vec::new(),
             time,
             is,
-            asked: RefCell::new(vec![false; self.variables.len()]),
-            has_circle: Cell::new(false),
             known: RefCell::new(known),
         }
     }
 
     /// Every step of a run, which from step `at` on has the numbers that some
     /// variables are `given`.
-    fn run(&self, (at, given): (usize, &[(&str, f64)]), way: u64) -> Option<Vec<Row>> {
+    fn run(&self, (at, given): (usize, &[(&str, f64)]), way: u64) -> Vec<Row> {
         let variables = &self.variables;
         let mut run = self.at(0.0, None, vec![None; variables.len()]);
         run.way = way;
@@ -895,55 +872,8 @@ impl Model {
             });
             run.step((n + 1) as f64 * self.dt, self.stages);
         }
-        (!run.has_circle.get()).then_some(rows)
+        rows
     }
-
-    /// Has what leaks onto a conveyor go on beside what it leaked from, where isee
-    /// has it so. Says whether there is any.
-    fn go_beside(&mut self) -> bool {
-        // "The same (constant) transit time": one number in both, or one variable that
-        // is a number. Two variables can be given different ones.
-        let is_same = |a: &Conveyor, b: &Conveyor| match (&a.time, &b.time) {
-            (Some(Tree::Number(a)), Some(Tree::Number(b))) => a == b,
-            (Some(Tree::Variable(a)), Some(Tree::Variable(b))) => {
-                a == b && matches!(self.variables[*a].equation, Some(Tree::Number(_)))
-            }
-            _ => false,
-        };
-        let is_beside = |c: &Conveyor, put: &Put| {
-            let &Put::AsItWas(other, leak) = put else {
-                return false;
-            };
-            let other = &self.conveyors[other];
-            let zone = &other.rules.leaks[leak];
-            other.rules.is_exponential && zone.from <= 0.0 && zone.to >= 1.0 && is_same(c, other)
-        };
-        let of = |c: &Conveyor| c.rules.puts.iter().map(|put| is_beside(c, put)).collect();
-        let all: Vec<Vec<bool>> = self.conveyors.iter().map(of).collect();
-        for (c, all) in self.conveyors.iter_mut().zip(&all) {
-            for (put, _) in c.rules.puts.iter_mut().zip(all).filter(|(_, is)| **is) {
-                if let Put::AsItWas(other, leak) = *put {
-                    *put = Put::Beside(other, leak);
-                }
-            }
-        }
-        all.iter().flatten().any(|is| *is)
-    }
-}
-
-/// A model and a run of it.
-fn model_and_run(text: &str, given: (usize, &[(&str, f64)]), way: u64) -> (Model, Vec<Row>) {
-    let mut beside = model(text);
-    if beside.go_beside()
-        && let Some(rows) = beside.run(given, way)
-    {
-        return (beside, rows);
-    }
-    // "It may not be possible to make everything line up and a delay of DT will also be
-    // introduced."
-    let model = model(text);
-    let rows = model.run(given, way).expect("nothing needs itself");
-    (model, rows)
 }
 
 /// The value of every variable at every step of a model's run, by their names'
@@ -954,7 +884,8 @@ fn model_and_run(text: &str, given: (usize, &[(&str, f64)]), way: u64) -> (Model
 /// the same comes first, can so be right in more than one way. Each `way` is one: 0
 /// reads what there is.
 pub fn read(text: &str, given: (usize, &[(&str, f64)]), way: u64) -> Vec<(String, Vec<f64>)> {
-    let (model, rows) = model_and_run(text, given, way);
+    let model = model(text);
+    let rows = model.run(given, way);
     let named = model.variables.iter().enumerate();
     let series = |v: usize| rows.iter().map(|r| r.values[v]).collect();
     let mut out: Vec<(String, Vec<f64>)> =
@@ -1027,7 +958,8 @@ fn score(source: (f64, f64), target: (f64, f64), moved: f64) -> f64 {
 }
 
 pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
-    let (model, rows) = model_and_run(text, given, 0);
+    let model = model(text);
+    let rows = model.run(given, 0);
     let n = model.variables.len();
     let mut out = Scored {
         names: model.variables.iter().map(|v| v.name.clone()).collect(),
@@ -1207,11 +1139,10 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
         });
         let out_of = one.outflows[0];
         add(end, out_of, &|_, a, b| {
-            let passes = a.values[out_of] - a.ends[c] / model.dt;
             let moved = if is_still(a) {
                 0.0
             } else {
-                b.ends[c] / model.dt + passes
+                b.ends[c] / model.dt
             };
             let ends = (a.ends[c], b.ends[c]);
             score(ends, (a.values[out_of], b.values[out_of]), moved)
@@ -1291,11 +1222,6 @@ pub fn scores(text: &str, given: (usize, &[(&str, f64)])) -> Scored {
         for (fraction, &leak) in one.fractions.iter().zip(&one.outflows[1..]) {
             let own = || model.variables[leak].equation.as_ref().unwrap();
             reads(fraction.as_ref().unwrap_or_else(own));
-        }
-        for put in &one.rules.puts {
-            if let Put::Beside(other, leak) = put {
-                unscored.push(Source::Variable(model.conveyors[*other].outflows[leak + 1]));
-            }
         }
         for (port, &flow) in one.outflows.iter().enumerate() {
             let leaks = (port > 0).then_some(Source::Variable(one.of));

@@ -485,12 +485,54 @@ fn held(
 
 /// The same of a model with conveyors.
 fn check_conveyors(seed: u64) -> Option<usize> {
-    let text = Maker::model(seed, true);
+    let (text, run) = conveyors(seed, false);
+    held(seed, (&text, &text), &run, (0, &[]), 1e-9)
+}
+
+/// A random model with conveyors, and its run.
+fn conveyors(seed: u64, has_units: bool) -> (String, Run) {
+    let text = Maker::model(seed, true, has_units);
     let (compiled, specs) =
         compile(&text, Limits::default()).unwrap_or_else(|f| panic!("seed {seed}: {f:?}\n{text}"));
     let mut run = Run::new(compiled, specs).unwrap();
     run.to_end().unwrap();
-    held(seed, (&text, &text), &run, (0, &[]), 1e-9)
+    (text, run)
+}
+
+/// Whatever a conveyor keeps, whole units too, no two loops are told by one text, and
+/// each has the scores of its links, one after the other.
+#[test]
+fn no_two_loops_of_conveyors_are_told_alike() {
+    let mut count = 0;
+    for seed in 1..=100 {
+        let (text, run) = conveyors(seed, true);
+        let mut search = LoopSearch::of_run_untrimmed(&run.history()).unwrap();
+        assert!(search.advance(u64::MAX));
+        let told = search.finish(&[]);
+        let links = links(&run.history()).unwrap().links;
+        let links: BTreeMap<_, _> = links
+            .iter()
+            .map(|l| ((&l.from[..], &l.to[..]), &l.score))
+            .collect();
+        let mut seen = BTreeSet::new();
+        for l in told.loops.iter().filter(|_| !told.structure) {
+            let names: Vec<&str> = l.chain.iter().map(|s| &s.name[..]).collect();
+            let next = names.iter().cycle().skip(1);
+            let one = vec![1.0; l.score.len()];
+            let score = names.iter().zip(next).fold(one, |so_far, (from, to)| {
+                let link = links.get(&(*from, *to));
+                times(
+                    &so_far,
+                    link.unwrap_or_else(|| panic!("seed {seed}: {from} {to}\n{text}")),
+                )
+            });
+            let is_one = apart(&l.score, &score) == 0.0;
+            assert!(is_one, "seed {seed}: {l:?} is {score:?}\n{text}");
+            assert!(seen.insert(names), "seed {seed}: {l:?} twice\n{text}");
+            count += 1;
+        }
+    }
+    assert!(count > 200, "{count} loops");
 }
 
 #[test]

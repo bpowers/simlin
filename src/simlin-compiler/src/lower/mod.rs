@@ -196,6 +196,9 @@ pub struct Flat {
     pub exprs: Exprs,
     pub tables: Vec<Table>,
     pub conveyors: Vec<FlatConveyor>,
+    /// What conveyors keep from step to step besides their belts, such as the part of a
+    /// unit that has come.
+    pub kept: Vec<VarId>,
     pub dims: Dims,
     pub scopes: Vec<Scope>,
     /// What there is to say of a project that runs all the same.

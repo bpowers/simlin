@@ -89,6 +89,7 @@ A model with a conveyor runs by Euler's method, and is refused under another.
   XMILE has every outflow after the first for a leak, marked or not, but Stella marks each leak, so an unmarked one is more likely a slip.
 - **A leak's fraction** is its `<leak>`, or else the flow's own equation, which is where Stella has it.
   A leak with neither is refused: it "does not yet simulate" (XMILE 4.3).
+  So is one that has its `<leak>` and a graphical function, which is of the equation: nothing says which of the two is meant.
 - `<non_negative/>` on a conveyor's flows changes nothing, and is kept.
 - The header option `<uses_conveyor/>` is written where a model has a conveyor, and changes nothing where it is read, whether as that, as `<uses_conveyors/>` (an example in the specification) or as an attribute, `uses_conveyor=""` (Stella): the block on the stock says it all.
 - isee's `isee:spreadflow` and `<isee:distrib_eq>`, on an inflow, are read and written.
@@ -127,13 +128,7 @@ A model with a conveyor runs by Euler's method, and is refused under another.
 | `even` | The same on every slat. |
 | `dest` | As what is there already is spread; where nothing is there, where material enters. |
 | `dist` | By the table of the variable that `<isee:distrib_eq>` names, over how long material has to go, as a part of the whole ride. |
-| `source` | Where the conveyor that it leaks from had it: only for a leak of a conveyor. |
-
-**By `source`, what leaks goes on beside what it leaked from**, with no delay, where both conveyors have the same constant transit time and the leak is an exponential one of the whole way ("Spreading Conveyor Inputs").
-Who enters the first conveyor together leaves together, by whichever way: what leaks from the last slat leaves the second conveyor in the same step.
-The same constant is one number that both have, or one variable that is a number.
-Else it lands as far along the second as it was on the first, a step later, and so it does in the whole model where something would have to wait for itself, such as a leak's fraction that depends on what leaves the second conveyor.
-In `test/conveyors/covid19_severity.stmx`, where a stay is of 8 to 28 steps, a step more on each conveyor makes the number of those who were tested early a tenth more at its peak.
+| `source` | As far along as it was on the conveyor that it leaks from, a step later: only for a leak of a conveyor. |
 
 A table's x is the time to go, 0 at the exit.
 isee's page has it both ways: a worked example says "the last value comes out soonest", and its formula for the transit time that gives a mean ride, `average_delay/LOOKUPMEAN(profile)`, holds only if x is the delay.
@@ -142,7 +137,8 @@ The one real model that uses a table (`test/conveyors/sir_social_distancing_mixn
 ## What leaks
 
 A leak has a zone, a part of the way from where material enters (0) to the exit (1), and leaks nowhere else.
-It leaks from the slats whose middles are in its zone.
+It leaks from the slats whose middles are in its zone, where that begins too but not where it ends.
+So of two zones that meet a slat is in one, and two leaks of a half, on the first and on the second half of the way, let a quarter out whatever the number of slats, as in the example that isee's page has ("Traditional Conveyor Computation").
 A zone that is too narrow for the middle of any has the slat that its own middle is on, so that its fraction leaks all the same.
 isee's pages do not say which slat that is, but that it leaks: "the total amount leaked doesn't change with the length of the leakage zone" of a linear one, and "to have the leakage occur at the end of the conveyor", start it at 99% ("Equation Tab").
 
@@ -150,6 +146,7 @@ isee's pages do not say which slat that is, but that it leaks: "the total amount
   The fraction is read at each step.
   The zone and the share are by the transit time that material had when it entered, whatever that is later.
 - Where one leak's zone begins after another's, its fraction is of what is left there, or of what came in if the conveyor ignores earlier losses.
+  A zone that ends where another begins is over by then, on a ride so short that both are on one slat too.
 - **An exponential leak** takes its fraction of what is there in each unit of time.
   Its zone is a part of the belt as long as that is now.
 - Of a slat with too little for all, linear leaks take in their order and exponential ones share.
@@ -185,6 +182,7 @@ Of an array of conveyors they are of the elements where it says so, `MAX(belt[*]
 The method has what a conveyor does to a change "as if it were the eventual response", as if all that is on it were mixed ([the method](/docs/reference/ltm--loops-that-matter.md), section 7.2).
 So a conveyor is a stock like any other, which its net flow changes, and what is on it moves what leaves at its end by the one over the transit time.
 The effect has its sign and its size when what leaves does change, which can be a transit time after what caused it.
+What a conveyor keeps from step to step, such as the part of a unit that a discrete one has got, is the conveyor, and no step on a loop.
 A capacity and an inflow limit are parts of the inflows' equations, and the loops that they make are scored as any are.
 On a conveyor that is full as much comes on as leaves, so what is on it does not change and no loop acts through it.
 
@@ -219,15 +217,20 @@ What each of these does in Stella is unverified.
 A person with Stella could settle them with a small model each.
 
 - Which slats a leak of whole units takes from.
+  Here a unit empties what is nearest the exit, so that another leak, which comes after it, can get less than its share.
 - How a discrete conveyor's first contents become whole: isee's pages and XMILE have three accounts.
 - Which slat a leak is on whose zone is too narrow for the middle of any.
+  On a ride of one step two exponential leaks of a half of the way each are both on the one slat there is, and take as much as two.
 - What `dest` does as a conveyor shortens.
 - That an arrayed flow of conveyors is summed where it joins a stock that is not arrayed, as in `test/conveyors/covid19_severity.stmx`: nothing says so, but nothing else keeps what flows.
 - The order in which inflows are served where the equation of one reads another.
   They are served as the stock lists them, and in Stella "the prioritization is altered to reflect dependency relationships among inflows to a given conveyor" ("Flow prioritization"), which does not say how.
-- That what comes on by `source` between two conveyors of one transit time is there in the same step: "no delay is introduced" ("Spreading Conveyor Inputs").
-  The numbers of `test/conveyors/covid19_severity.stmx` rest on that sentence, and a run of it from Stella would settle it: `tested_asymptomatic_contagious[moderate]` is at its most 184.85 at time 74, and would be 206.33 at 74.25 were it a step late.
-- Whether what comes on by `source` with no delay also leaks from the second conveyor in that step: it does not here, as nothing that enters does.
+
+## What differs from Stella
+
+- What one conveyor leaks onto another by `source` is there a step later, always.
+  Stella has no such delay between two conveyors of one constant transit time, for an exponential leak of the whole way whose rate does not depend on what is on the first ("Spreading Conveyor Inputs").
+  It would have the second conveyor's outflow wait for the first's leaks, and no model that we know shows it.
 
 ## Where the bytecode VM differs
 

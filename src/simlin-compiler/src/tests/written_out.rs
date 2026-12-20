@@ -179,8 +179,6 @@ struct Model {
     /// read, and without what is not scored as it is written out
     /// ([`X::is_scored_as_written`]).
     for_loops: bool,
-    /// How long material rides on every conveyor, where that is one number.
-    length: Option<&'static str>,
 }
 
 /// Every way to take one element of each of some dimensions, the last fastest.
@@ -241,11 +239,7 @@ impl Model {
             in_module: None,
             nodes: for_loops.then(RefCell::default),
             for_loops,
-            length: None,
         };
-        if has_belts && m.random.one_in(3) {
-            m.length = Some(m.random.pick(&["1", "2", "2.5"]));
-        }
         // First the variables there are, so that an equation can read any.
         let add = |m: &mut Model, name: String, dims: &[Dim]| {
             m.vars.push(Var {
@@ -343,11 +337,7 @@ impl Model {
             let [one, more, less] = ["1", more, less].map(|t| X::Text(t.into()));
             X::If(Box::new([x, one, more, less]))
         };
-        // In some models all have one number for it.
-        let length = match self.length {
-            Some(length) => X::Text(length.into()),
-            None => two("+", either(self, "2", "1"), either(self, "1.5", "0")),
-        };
+        let length = two("+", either(self, "2", "1"), either(self, "1.5", "0"));
         let mut options = vec![("len", length)];
         for name in ["capacity", "limit"] {
             if self.random.one_in(3) {
