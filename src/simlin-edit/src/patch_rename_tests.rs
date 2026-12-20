@@ -675,6 +675,7 @@ fn loaded_variables() -> Vec<Variable> {
             one_at_a_time: true,
             exponential_leak: false,
             ignore_earlier_zone_losses: false,
+            other_options: Vec::new(),
         }),
         leakage: Some(datamodel::Leakage {
             fraction: Some(one()),
@@ -836,6 +837,7 @@ fn expression_fields(variable: &mut Variable) -> Vec<&mut String> {
         one_at_a_time: _,
         exponential_leak: _,
         ignore_earlier_zone_losses: _,
+        other_options: _,
     }) = conveyor
     {
         fields.push(transit_time);

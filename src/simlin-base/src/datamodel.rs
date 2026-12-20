@@ -364,8 +364,8 @@ pub struct DataSource {
     pub cell: String,
 }
 
-/// A conveyor stock: material rides a fixed-length belt and exits after the
-/// transit time. See `docs/design/conveyors.md`. The fields hold XMILE
+/// A conveyor stock: material rides a belt and exits after the transit time it
+/// had when it entered. See `docs/design/conveyors.md`. The fields hold XMILE
 /// expression strings (evaluated by the engine); `None` means the tag was
 /// absent and the documented default applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,13 +390,17 @@ pub struct Conveyor {
     pub exponential_leak: bool,
     /// isee "Ignore losses from earlier leak zones" toggle (default false).
     pub ignore_earlier_zone_losses: bool,
+    /// The options that a file gives the conveyor and that have no meaning here,
+    /// each as `name=value`: they are kept and saved, and a model whose numbers
+    /// one of them may change is not simulated.
+    pub other_options: Vec<String>,
 }
 
-/// Marks a flow as a conveyor leakage outflow. See `docs/design/conveyors.md` §3.3, §5.
+/// Marks a flow as a conveyor leakage outflow. See `docs/design/conveyors.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leakage {
     /// The leak fraction expression (`<leak>` content or a leak flow's `<eqn>`);
-    /// `None` for a bare `<leak/>` marker (leakage TBD, contributes zero).
+    /// `None` for a bare `<leak/>` marker, whose fraction is the flow's equation.
     pub fraction: Option<String>,
     /// `<leak_integers/>`: leak only whole units.
     pub integers: bool,
@@ -406,7 +410,7 @@ pub struct Leakage {
     pub zone_end: Option<String>,
 }
 
-/// isee `isee:spreadflow` inflow-placement method. See `docs/design/conveyors.md` §8.
+/// isee `isee:spreadflow` inflow-placement method. See `docs/design/conveyors.md`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpreadFlow {
     /// All inflow lands at the entry slat (the XMILE default).
@@ -422,7 +426,8 @@ pub enum SpreadFlow {
 }
 
 /// A queue stock: material waits in a FIFO of batches until something
-/// downstream is ready to accept it. See `docs/design/queues.md`. A bare marker
+/// downstream is ready to accept it. No run is made of one
+/// (`docs/design/queues.md`). A bare marker
 /// with no options (XMILE §4.2: "Queues do not have any options"). It is kept a
 /// struct rather than a bool -- mirroring `Conveyor` -- so a future vendor
 /// attribute does not churn every construction site.
@@ -448,9 +453,9 @@ pub struct Compat {
     pub leakage: Option<Leakage>,
     /// Present on a conveyor inflow that selects a non-default placement.
     pub spreadflow: Option<SpreadFlow>,
-    /// Present on a stock iff it is a queue (`<queue/>` marker). See docs/design/queues.md §10.1.
+    /// Present on a stock iff it is a queue (`<queue/>` marker). See docs/design/queues.md.
     pub queue: Option<Queue>,
-    /// True on a queue outflow marked `<overflow/>`. See docs/design/queues.md §10.1.
+    /// True on a queue outflow marked `<overflow/>`. See docs/design/queues.md.
     pub overflow: bool,
 }
 
@@ -895,6 +900,7 @@ macro_rules! visit_compat_texts {
             one_at_a_time: _,
             exponential_leak: _,
             ignore_earlier_zone_losses: _,
+            other_options: _,
         }) = conveyor
         {
             $out.push((

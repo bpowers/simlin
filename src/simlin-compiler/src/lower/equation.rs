@@ -12,7 +12,9 @@ use super::{
 use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
-use crate::ir::{AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Renumber, VarId, points};
+use crate::ir::{
+    AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Reducer, Renumber, VarId, points,
+};
 use crate::names::Sym;
 use crate::parse::{Node, NodeId, Span};
 
@@ -141,12 +143,21 @@ impl Lower<'_> {
         let is_bound = s.bound.contains(&(i as u32));
         let has_own = var.class == Class::Value && !is_bound;
         let is_table = var.class == Class::Table;
+        let conveyors = &self.models[model].conveyors;
+        let is_unread = is_bound || conveyors.is_unread(i as u32);
+        let is_driven = conveyors.drive(i as u32);
         let stops = |(text, wrong): &&Failed| {
-            !(is_bound && text.is_some() || is_table && wrong.kind == FindingKind::Table)
+            !(is_unread && text.is_some() || is_table && wrong.kind == FindingKind::Table)
         };
         let faults = self.faults_of(v);
         let mut wrong: Vec<Failed> = faults.iter().filter(stops).cloned().collect();
-        if faults.is_empty() && has_own {
+        if is_driven {
+            // Its conveyor has a use for its equation, and writes those that it
+            // has then.
+            if !is_unread {
+                self.given(v);
+            }
+        } else if faults.is_empty() && has_own {
             wrong = self.equations_of(v, model, i).err().unwrap_or_default();
         }
         for (text, wrong) in wrong {
@@ -155,37 +166,54 @@ impl Lower<'_> {
     }
 
     fn equations_of(&mut self, v: VarId, model: usize, i: usize) -> Result<(), Vec<Failed>> {
-        let var = &self.models[model].vars[i];
-        let has_initial = var.clauses.iter().any(|c| c.initial.is_some());
-        let stock = if let VarKind::Stock(inflows, outflows) = &var.kind {
-            Some((inflows.clone(), outflows.clone()))
-        } else {
-            None
-        };
-        let main = self.clauses(v, model, i, false);
-        let (class, equations, initial) = match stock {
-            Some((inflows, outflows)) => {
+        let (class, (equations, initial)) = match &self.models[model].vars[i].kind {
+            VarKind::Conveyor => return self.conveyor(v, model, i),
+            VarKind::Stock(inflows, outflows) => {
+                let (inflows, outflows) = (inflows.clone(), outflows.clone());
+                let main = self.clauses(v, model, i, false);
                 self.text = None;
                 let net = self.net_flow(v, &inflows, &outflows);
                 let net = net.map(|n| vec![n]).map_err(|f| vec![(None, f)]);
-                (Class::Stock, net, Some(main))
+                (Class::Stock, self.keep_both(net, Some(main))?)
             }
-            None if has_initial => (Class::Value, main, Some(self.clauses(v, model, i, true))),
-            None => (Class::Value, main, None),
+            _ => (Class::Value, self.value_equations(v, model, i)?),
         };
-        let (equations, initial) = match (equations, initial.transpose()) {
-            (Ok(equations), Ok(initial)) => (equations, initial),
-            (equations, initial) => {
-                let mut wrong = equations.err().unwrap_or_default();
-                wrong.extend(initial.err().unwrap_or_default());
-                return Err(wrong);
-            }
-        };
-        let equations = self.keep(equations);
-        let initial = initial.map_or((0, 0), |e| self.keep(e));
         let var = &mut self.flat.vars[v.0 as usize];
         (var.class, var.equations, var.initial) = (class, equations, initial);
         Ok(())
+    }
+
+    /// The equations of a value, and those that hold as the run starts if they are
+    /// others.
+    pub fn value_equations(
+        &mut self,
+        v: VarId,
+        model: usize,
+        i: usize,
+    ) -> Result<(Range, Range), Vec<Failed>> {
+        let clauses = &self.models[model].vars[i].clauses;
+        let has_initial = clauses.iter().any(|c| c.initial.is_some());
+        let main = self.clauses(v, model, i, false);
+        let initial = has_initial.then(|| self.clauses(v, model, i, true));
+        self.keep_both(main, initial)
+    }
+
+    fn keep_both(
+        &mut self,
+        equations: Result<Vec<Equation>, Vec<Failed>>,
+        initial: Option<Result<Vec<Equation>, Vec<Failed>>>,
+    ) -> Result<(Range, Range), Vec<Failed>> {
+        match (equations, initial.transpose()) {
+            (Ok(equations), Ok(initial)) => {
+                let equations = self.keep(equations);
+                Ok((equations, initial.map_or((0, 0), |e| self.keep(e))))
+            }
+            (equations, initial) => {
+                let mut wrong = equations.err().unwrap_or_default();
+                wrong.extend(initial.err().unwrap_or_default());
+                Err(wrong)
+            }
+        }
     }
 
     fn net_flow(&mut self, v: VarId, inflows: &[Sym], outflows: &[Sym]) -> Lowered<Equation> {
@@ -195,7 +223,11 @@ impl Lower<'_> {
         for (side, flows) in sides.iter_mut().zip([inflows, outflows]) {
             for &f in flows {
                 let f = self.resolve(scope, f, Span::default())?;
-                let x = self.reference(&cx, f, None, Read::Each, Pairing::Full, Span::default())?;
+                let x = if self.is_of_conveyor(f) {
+                    self.all_of(&cx, f)?
+                } else {
+                    self.reference(&cx, f, None, Read::Each, Pairing::Full, Span::default())?
+                };
                 *side = Some(side.map_or(x, |sum| self.flat.exprs.binary(Binary::Add, sum, x)));
             }
         }
@@ -212,10 +244,36 @@ impl Lower<'_> {
         Ok(self.equation(v, None, x))
     }
 
+    /// What flows into an array of conveyors or out of one, as a stock takes it:
+    /// over the stock's dimensions, and all of it along any that the stock has not.
+    ///
+    /// Stella lets such a flow join a stock that is not arrayed, as the infections
+    /// and the deaths in test/conveyors/covid19_severity.stmx do. That it is summed is
+    /// unverified: nothing says so, but nothing else keeps what flows. Of a flow with
+    /// no conveyor at either end that is refused, as Vensim does.
+    pub fn all_of(&mut self, cx: &Context, f: VarId) -> Lowered<ExprId> {
+        let whole =
+            |l: &mut Self| l.reference(cx, f, None, Read::Each, Pairing::Full, Span::default());
+        // A flow over a dimension that the stock's is only a part of is over one
+        // that the stock has, and is not to be added up.
+        let own = self.flat.var(cx.me).dims.len();
+        if self.flat.var(f).dims.len() <= own {
+            return whole(self);
+        }
+        let (x, inner) = self
+            .under(|l| l.reference(cx, f, None, Read::Through, Pairing::Full, Span::default()))?;
+        let along = inner.axes();
+        self.give_back(along);
+        if along == 0 || self.flat.exprs.axes(x) & !along != set_of(own) {
+            return whole(self);
+        }
+        Ok(self.flat.exprs.push(Op::Reduce(Reducer::Sum, along, x)))
+    }
+
     /// The equations of a variable, or those that hold as the run starts: one
     /// for the whole of it where that is how it is written, else one for each
     /// element.
-    fn clauses(
+    pub fn clauses(
         &mut self,
         v: VarId,
         model: usize,
@@ -378,6 +436,7 @@ impl Lower<'_> {
             Node::Range(a, b) => all(&[a, b]),
             Node::If(a, b, c) => all(&[a, b, c]),
             Node::Index(_, subscripts) => all(self.ast.list(subscripts)),
+            Node::List(_) => false,
             Node::Call(f, args) => match (Function::from_sym(f), self.ast.list(args)) {
                 (Some(Function::Modulo | Function::Pi | Function::Inf), args) => all(args),
                 (Some(Function::Size), &[of]) => {

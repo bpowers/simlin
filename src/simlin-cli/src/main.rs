@@ -504,16 +504,16 @@ fn report_formatted_errors(formatted: &FormattedErrors) {
     }
 }
 
-/// Everything there is to say of a project, in a terminal's words; with what the
-/// analysis of loops has to say of it, for a run `with_loops`.
+/// Everything there is to say of a project, in a terminal's words; with what there is
+/// to say of its loops, for a run `with_loops`.
 ///
 /// The datamodel is what makes a diagnostic legible in a terminal:
 /// `collect_formatted_errors` renders the offending equation with the span
 /// underlined.
 ///
 /// `FormattedErrors::push` owns the severity rule, so an advisory `Warning`
-/// (a conveyor's LTM-degraded notice, a unit mismatch) is reported to the user
-/// but never raises `has_model_errors` / `has_variable_errors`.
+/// (a unit mismatch) is reported to the user but never raises
+/// `has_model_errors` / `has_variable_errors`.
 fn formatted_diagnostics(
     compilation: &Compilation,
     project: &DatamodelProject,
@@ -526,24 +526,37 @@ fn formatted_diagnostics(
     collect_formatted_errors(&all, project)
 }
 
-/// Runs a model, and works out the loops of the run if they are asked for: of a
-/// model with a conveyor or a queue, those of its structure.
-fn run_simulation(
-    compilation: &Compilation,
-    project: &DatamodelProject,
-    with_loops: bool,
-) -> Result<(Results, Option<LoopAnalysis>)> {
+/// What a run came to: its rows, its loops if they were asked for, and why it
+/// stopped if it did not come to its end.
+struct Ran {
+    results: Results,
+    loops: Option<LoopAnalysis>,
+    stopped: Option<Error>,
+}
+
+/// Runs a model, and works out the loops of the run if they are asked for.
+fn run_simulation(compilation: &Compilation, with_loops: bool) -> Result<Ran> {
     let simulation = compilation.simulation()?;
     let mut run = simulation.run()?;
-    run.run_to_end()?;
-    let loops = if !with_loops {
-        None
-    } else if run.history().is_some() {
-        Some(run.loops(&simulation)?)
-    } else {
-        Some(compilation.loops(project)?)
+    let stopped = match run.run_to_end() {
+        Ok(()) => None,
+        Err(err) if err.code == ErrorCode::RunStopped => Some(err),
+        Err(err) => return Err(err),
     };
-    Ok((run.into_results(), loops))
+    let loops = with_loops.then(|| run.loops(&simulation)).transpose()?;
+    Ok(Ran {
+        results: run.into_results(),
+        loops,
+        stopped,
+    })
+}
+
+/// Tells of a run that stopped, after the rows up to there.
+fn report_stop(stopped: Option<Error>) {
+    if let Some(err) = stopped {
+        print_formatted_error(&format_simulation_error("main", &err));
+        std::process::exit(EXIT_FAILURE);
+    }
 }
 
 /// Whether a VM-build failure is already explained by the diagnostics printed
@@ -597,7 +610,9 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
             LoopPolarity::MostlyBalancing => "mostly balancing",
             LoopPolarity::Undetermined => "undetermined",
         };
-        if analysis.has_scores() {
+        if let Some(why) = &l.not_scored {
+            format!("({polarity}, not scored: {why})")
+        } else if analysis.has_scores() {
             format!("({polarity}, {:.1}%)", l.mean * 100.0)
         } else {
             format!("({polarity})")
@@ -642,18 +657,16 @@ fn loop_report(analysis: &LoopAnalysis) -> Vec<String> {
     lines
 }
 
-fn simulate(project: &DatamodelProject, with_loops: bool) -> Results {
+fn simulate(project: &DatamodelProject, with_loops: bool) -> Ran {
     let compilation = Compilation::new(project, "main");
-    // Whoever asks for loops is told where they have no scores: a conveyor's, or
-    // a queue's.
     let formatted = formatted_diagnostics(&compilation, project, with_loops);
     report_formatted_errors(&formatted);
-    match run_simulation(&compilation, project, with_loops) {
-        Ok((results, loops)) => {
-            for line in loops.iter().flat_map(loop_report) {
+    match run_simulation(&compilation, with_loops) {
+        Ok(ran) => {
+            for line in ran.loops.iter().flat_map(loop_report) {
                 eprintln!("{line}");
             }
-            results
+            ran
         }
         Err(err) => {
             handle_simulation_error(&err, &formatted);
@@ -782,7 +795,9 @@ fn main() {
             ltm,
         } => {
             let (project, visible) = open_model(&input);
-            let results = simulate(&project, ltm);
+            let Ran {
+                results, stopped, ..
+            } = simulate(&project, ltm);
             if !no_output {
                 if let Some(visible) = &visible {
                     print_filtered_tsv(&results, visible);
@@ -790,6 +805,7 @@ fn main() {
                     results.print_tsv();
                 }
             }
+            report_stop(stopped);
         }
         Command::Convert {
             input,
@@ -870,12 +886,15 @@ fn main() {
             } else {
                 load_csv(&ref_path, b'\t').unwrap()
             };
-            let results = simulate(&project, ltm);
+            let Ran {
+                results, stopped, ..
+            } = simulate(&project, ltm);
             if let Some(visible) = &visible {
                 print_filtered_tsv_comparison(&results, &reference_data, visible);
             } else {
                 results.print_tsv_comparison(Some(&reference_data));
             }
+            report_stop(stopped);
         }
     }
 }
@@ -1021,9 +1040,9 @@ mod open_vensim_model_tests {
     /// Compile and run a datamodel project to completion, as the `simulate`
     /// subcommand does.
     fn run_to_first_row(project: &DatamodelProject) -> Results {
-        run_simulation(&Compilation::new(project, "main"), project, false)
+        run_simulation(&Compilation::new(project, "main"), false)
             .unwrap_or_else(|e| panic!("simulation failed: {e}"))
-            .0
+            .results
     }
 
     fn scalar_value(results: &Results, name: &str) -> f64 {
@@ -1129,24 +1148,51 @@ mod open_vensim_model_tests {
         );
     }
 
-    /// F2 regression: a queue model must simulate through the CLI's
-    /// `run_simulation` entry point, not only through `simlin_sim_new`. Before
-    /// the `build_sim` dispatch, `compile_project_incremental` hit the
-    /// `QueueNotExpanded` guard and `run_simulation` errored on a model the FFI
-    /// simulates fine.
+    /// A run that stops on its way has the rows up to there, and says when it
+    /// stopped and why.
     #[test]
-    fn simulate_queue_model_via_run_simulation() {
+    fn a_run_that_stops_gives_the_rows_up_to_there() {
+        let xml = include_str!("../../../test/conveyors/minimal_conveyor.xmile")
+            .replace("<len>4</len>", "<len>4 - TIME</len>");
+        let project = open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap();
+        let run =
+            |project: &DatamodelProject| run_simulation(&Compilation::new(project, "main"), false);
+        let ran = run(&project).unwrap();
+        assert_eq!(ran.results.step_count, 17, "at 0 to 4, by quarters");
+        let stopped = ran.stopped.expect("it stops");
+        let message = format_simulation_error("main", &stopped).message;
+        assert_eq!(
+            message.as_deref(),
+            Some(
+                "error running model 'main': run_stopped -- Students: at time 4 the transit time is 0, and it has to be more than 0"
+            )
+        );
+        // One that does not begin is an error, with nothing to print.
+        let mut project = project;
+        project.sim_specs.stop = -1.0;
+        assert!(run(&project).is_err());
+    }
+
+    /// A queue is opened and saved, and not simulated: `simulate` says so.
+    #[test]
+    fn a_queue_model_says_that_it_is_not_simulated() {
         let xml = include_str!("../../../test/queues/queue_drain.xmile");
         let project = open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
             .expect("parse queue_drain.xmile");
-        let results = run_to_first_row(&project);
+        let compilation = Compilation::new(&project, "main");
+        assert!(run_simulation(&compilation, false).is_err());
+        let formatted = collect_formatted_errors(compilation.diagnostics(&project), &project);
+        let [only] = &formatted.errors[..] else {
+            panic!("one thing is said: {:?}", formatted.errors)
+        };
+        assert_eq!(only.code, ErrorCode::NotSimulated);
+        let message = only.message.as_deref().unwrap_or_default();
         assert!(
-            results.step_count > 0,
-            "queue model must produce simulation results"
+            message.contains("queues are opened and saved, but not simulated"),
+            "{message}"
         );
     }
 
-    /// F2 regression twin for a conveyor model.
     #[test]
     fn simulate_conveyor_model_via_run_simulation() {
         let xml = include_str!("../../../test/conveyors/minimal_conveyor.xmile");
@@ -1169,14 +1215,14 @@ mod diagnostic_reporting_tests {
     use super::*;
     use simlin_engine::simulation::Simulation;
 
-    /// What `simulate(.., with_loops)` has to say of a model.
-    fn cli_diagnostics(project: &DatamodelProject, with_loops: bool) -> FormattedErrors {
-        formatted_diagnostics(&Compilation::new(project, "main"), project, with_loops)
+    /// What `simulate` has to say of a model that it is asked for the loops of.
+    fn cli_diagnostics(project: &DatamodelProject) -> FormattedErrors {
+        formatted_diagnostics(&Compilation::new(project, "main"), project, true)
     }
 
     /// What `simulate` does with a model that it is asked for the loops of.
-    fn with_loops(project: &DatamodelProject) -> Result<(Results, Option<LoopAnalysis>)> {
-        run_simulation(&Compilation::new(project, "main"), project, true)
+    fn with_loops(project: &DatamodelProject) -> Result<Ran> {
+        run_simulation(&Compilation::new(project, "main"), true)
     }
 
     fn messages(formatted: &FormattedErrors) -> Vec<String> {
@@ -1232,7 +1278,7 @@ mod diagnostic_reporting_tests {
             .flow("growth", "level * 0.4", None)
             .flow("crowding", "level * level * 0.0004", None)
             .build_datamodel();
-        let (_, loops) = with_loops(&project).expect("it runs");
+        let loops = with_loops(&project).expect("it runs").loops;
         let lines = loop_report(&loops.expect("its loops were asked for"));
         assert_eq!(lines[0], "# 2 feedback loops:");
         let growth = lines
@@ -1254,7 +1300,7 @@ mod diagnostic_reporting_tests {
             .array_stock("people[region]", "10", &["births"], &[], None)
             .array_flow("births[region]", "people * 0.1", None)
             .build_datamodel();
-        let (_, loops) = with_loops(&regions).expect("it runs");
+        let loops = with_loops(&regions).expect("it runs").loops;
         let lines = loop_report(&loops.expect("its loops were asked for"));
         let listed = [
             "# 1 feedback loop:",
@@ -1274,7 +1320,7 @@ mod diagnostic_reporting_tests {
             .array_flow("births[region]", "people * rate", None)
             .array_flow("deaths[region]", "people * 0.1", None)
             .build_datamodel();
-        let (_, loops) = with_loops(&apart).expect("it runs");
+        let loops = with_loops(&apart).expect("it runs").loops;
         let lines = loop_report(&loops.expect("its loops were asked for"));
         let last = "1 to 10: r2 (the elements differ: r2 in north; b1 in south)";
         assert_eq!(lines.last().map(|l| &l[..]), Some(last));
@@ -1298,7 +1344,7 @@ mod diagnostic_reporting_tests {
             .stock("people", "10", &["births"], &[], None)
             .flow("births", "people * 0.1", None)
             .build_datamodel();
-        let (_, loops) = with_loops(&crowd).expect("it runs");
+        let loops = with_loops(&crowd).expect("it runs").loops;
         let lines = loop_report(&loops.expect("its loops were asked for"));
         assert!(lines[0].starts_with("# 200 of "), "{}", lines[0]);
         assert!(lines[0].ends_with(" feedback loops, those that did the most:"));
@@ -1320,13 +1366,13 @@ mod diagnostic_reporting_tests {
             .stock("level", "100", &["inflow"], &[], None)
             .flow("inflow", "(100 - level) / 5", None)
             .build_datamodel();
-        let (_, loops) = with_loops(&rests).expect("it runs");
+        let loops = with_loops(&rests).expect("it runs").loops;
         let lines = loop_report(&loops.expect("its loops were asked for"));
         assert_eq!(lines[0], "# 1 feedback loop:");
         assert!(lines[1].starts_with("# No loop was active"), "{lines:#?}");
 
         // Of a run too long to score every row of it is said how many are.
-        let (_, loops) = with_loops(&project).expect("it runs");
+        let loops = with_loops(&project).expect("it runs").loops;
         let mut long = loops.expect("its loops were asked for");
         long.every = 4;
         let says = "# Scored at one of every 4 of the 41 saved times.";
@@ -1354,8 +1400,8 @@ mod diagnostic_reporting_tests {
             .flow("growth", "DELAYN(level * 0.2, 3, 6)", None)
             .build_datamodel();
         let listed = |project: &DatamodelProject| {
-            let (_, loops) = with_loops(project).expect("it runs");
-            assert_eq!(messages(&cli_diagnostics(project, true)), [""; 0]);
+            let loops = with_loops(project).expect("it runs").loops;
+            assert_eq!(messages(&cli_diagnostics(project)), [""; 0]);
             loop_report(&loops.expect("its loops were asked for"))
         };
         assert_eq!(listed(&of_file.0), ["# The model has no feedback loops."]);
@@ -1374,7 +1420,7 @@ mod diagnostic_reporting_tests {
         let project = module_cycle_project();
         assert!(with_loops(&project).is_err());
 
-        let formatted = cli_diagnostics(&project, true);
+        let formatted = cli_diagnostics(&project);
         let messages = messages(&formatted);
         assert!(
             messages
@@ -1388,39 +1434,59 @@ mod diagnostic_reporting_tests {
         );
     }
 
-    /// The issue's reproduce case, at the level the CLI actually decides things:
-    /// `--ltm` on a conveyor model emits the `conveyor_ltm_degraded` advisory,
-    /// which must render as a warning and leave the error flags clear (so the
-    /// run reports success and `handle_simulation_error` stays armed).
+    /// An advisory renders as a warning and leaves the error flags clear, so the run
+    /// reports success and `handle_simulation_error` stays armed; and the loops of a
+    /// model with a conveyor are told with the others, one that has no score too.
     #[test]
-    fn conveyor_ltm_advisory_reports_as_a_warning() {
-        let xml = include_str!("../../../test/conveyors/minimal_conveyor.xmile");
-        let project = open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-            .expect("parse minimal_conveyor.xmile");
+    fn a_conveyor_is_run_and_its_loops_are_told() {
+        let xml = include_str!("../../../test/conveyors/leaky_conveyor.xmile")
+            .replace("<len>2</len>", "<len>1.7</len>");
+        let project =
+            open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).expect("the model opens");
 
-        let formatted = cli_diagnostics(&project, true);
+        let formatted = cli_diagnostics(&project);
         let messages = messages(&formatted);
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains("conveyor_ltm_degraded") && m.contains("warning in model")),
-            "the LTM-degraded advisory must render as a warning: {messages:?}"
-        );
-        assert!(
-            !messages.iter().any(|m| m.contains("error in model")),
-            "no diagnostic of this model is an error: {messages:?}"
-        );
-        assert!(
-            !formatted.has_model_errors && !formatted.has_variable_errors,
-            "an advisory warning must not raise the error flags"
-        );
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].contains("warning in model"), "{messages:?}");
+        assert!(!formatted.has_model_errors && !formatted.has_variable_errors);
 
-        // The model runs all the same, and its loops are those of its structure.
         // Through `run_simulation`, since the failure paths of `simulate` end the
         // process and would take the test binary with them.
-        let (results, loops) = with_loops(&project).expect("the model runs");
-        assert!(results.step_count > 0);
-        assert!(loops.is_some_and(|loops| !loops.has_scores()));
+        let ran = with_loops(&project).expect("the model runs");
+        assert!(ran.results.step_count > 0 && ran.stopped.is_none());
+        let lines = loop_report(&ran.loops.expect("its loops were asked for"));
+        let listed = [
+            "# 3 feedback loops:",
+            "# A loop that passes a leak has no score, since there is no rule for it: what it \
+             did is not known, and the shares are of what the others did.",
+            "b3 := belt -> departing (balancing, 100.0%)",
+            "b1 := belt -> spillage (balancing, not scored: passes a leak)",
+            "b2 := belt -> seepage (balancing, not scored: passes a leak)",
+        ];
+        assert_eq!(lines[..5], listed);
+
+        // Where a model has too many loops to list those, it is said that there are
+        // some.
+        let xml = include_str!("../../../test/conveyors/covid19_severity.stmx");
+        let project =
+            open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).expect("the model opens");
+        let ran = with_loops(&project).expect("the model runs");
+        let lines = loop_report(&ran.loops.expect("its loops were asked for"));
+        assert!(lines[0].ends_with(" feedback loops, of more than are known:"));
+        let note = &lines[1];
+        assert!(note.starts_with("# A loop that passes a leak"), "{note}");
+        assert!(
+            note.ends_with("too many loops to list every such one."),
+            "{note}"
+        );
+        // The simplest are there: that testing takes people off, and that some die.
+        for leak in ["testing_symptomatic", "contagious_deaths"] {
+            let is_it = |l: &&String| {
+                l.contains(leak) && l.ends_with("(balancing, not scored: passes a leak)")
+            };
+            let shown = lines.iter().filter(is_it);
+            assert!(shown.count() > 0, "{leak}: {lines:#?}");
+        }
     }
 
     /// The other direction: a genuine equation error still renders as an error
@@ -1431,7 +1497,7 @@ mod diagnostic_reporting_tests {
             .aux("bad", "1 + bogus", None)
             .build_datamodel();
 
-        let formatted = cli_diagnostics(&project, false);
+        let formatted = cli_diagnostics(&project);
         let messages = messages(&formatted);
         assert!(
             messages
@@ -1453,7 +1519,7 @@ mod diagnostic_reporting_tests {
             .aux("bad", "1 +", None)
             .build_datamodel();
 
-        let formatted = cli_diagnostics(&project, false);
+        let formatted = cli_diagnostics(&project);
         let messages = messages(&formatted);
         let parse_message = messages
             .iter()

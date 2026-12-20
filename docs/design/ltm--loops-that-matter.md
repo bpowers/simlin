@@ -7,8 +7,8 @@ model's own equations again with one input moved, and are named by
 
 This document describes the other implementation, in the bytecode compiler:
 scores as generated equations that are compiled with the model.
-What of it is used is the structure of a model with a conveyor or a queue; its
-scores are what tests compare simlin-compiler's with.
+No product shows what it finds; its scores are what tests compare
+simlin-compiler's with.
 For a comprehensive technical description of the
 LTM method itself, see the [reference document](../reference/ltm--loops-that-matter.md).
 

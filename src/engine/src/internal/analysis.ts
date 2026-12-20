@@ -161,10 +161,11 @@ export function simlin_free_links(links: SimlinLinksPtr): void {
 // name: ptr(4), then a 4-byte pad so polarity_confidence: f64(8) lands 8-byte
 // aligned at offset 24, then partition: i32(4) at offset 32, score: ptr(4),
 // score_len: usize(4), relative_score: ptr(4), relative_score_len: usize(4),
-// loop_count: usize(4), first_element: usize(4) at offset 56, element_count: usize(4)
-// = 64 bytes total. validateStructSizes asserts this against simlin_sizeof_loop()
+// loop_count: usize(4), first_element: usize(4) at offset 56, element_count: usize(4),
+// not_scored: ptr(4) at offset 64, and a 4-byte pad to the f64's alignment
+// = 72 bytes total. validateStructSizes asserts this against simlin_sizeof_loop()
 // so any miscalculation fails loudly.
-const LOOP_SIZE = 64;
+const LOOP_SIZE = 72;
 // SimlinLink: from: ptr(4), to: ptr(4), polarity: u32(4), score: ptr(4),
 // score_len: usize(4), relative_score: ptr(4), relative_score_len: usize(4),
 // scored_input_count: usize(4) (GH #998) = 32 bytes
@@ -273,6 +274,7 @@ function readLoopArray(
       relativeScore: seriesAt(view, ptr + 44),
       loopCount: view.getUint32(ptr + 52, true),
       elements: elements.slice(firstElement, firstElement + elementCount),
+      notScored: wasmToString(view.getUint32(ptr + 64, true)),
     });
   }
   return loops;

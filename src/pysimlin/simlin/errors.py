@@ -55,6 +55,7 @@ class ErrorCode(IntEnum):
     EXPECTED_MODULE = 44
     EXPECTED_IDENT = 45
     INTERRUPTED = 46
+    RUN_STOPPED = 47
 
 
 class ErrorKind(IntEnum):

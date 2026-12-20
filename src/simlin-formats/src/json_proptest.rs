@@ -197,11 +197,9 @@ fn conveyor_strategy() -> BoxedStrategy<Conveyor> {
         prop::option::of(equation_strategy()),
         prop::option::of(equation_strategy()),
         prop::option::of(equation_strategy()),
+        prop::array::uniform4(any::<bool>()),
         any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
-        any::<bool>(),
+        prop::collection::vec(equation_strategy(), 0..3),
     )
         .prop_map(
             |(
@@ -210,11 +208,9 @@ fn conveyor_strategy() -> BoxedStrategy<Conveyor> {
                 inflow_limit,
                 sample,
                 arrest,
-                discrete,
-                batch_integrity,
-                one_at_a_time,
-                exponential_leak,
+                [discrete, batch_integrity, one_at_a_time, exponential_leak],
                 ignore_earlier_zone_losses,
+                other_options,
             )| Conveyor {
                 transit_time,
                 capacity,
@@ -226,6 +222,7 @@ fn conveyor_strategy() -> BoxedStrategy<Conveyor> {
                 one_at_a_time,
                 exponential_leak,
                 ignore_earlier_zone_losses,
+                other_options,
             },
         )
         .boxed()
@@ -1900,6 +1897,7 @@ mod protobuf_roundtrip_tests {
                     one_at_a_time: false,
                     exponential_leak: true,
                     ignore_earlier_zone_losses: true,
+                    other_options: Vec::new(),
                 }),
                 ..Default::default()
             },

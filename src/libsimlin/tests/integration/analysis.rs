@@ -11,7 +11,7 @@ use simlin_engine::test_common::TestProject;
 use simlin_formats::buffa::Message;
 use simlin_formats::serde as engine_serde;
 
-use crate::common::expect_no_error;
+use crate::common::{expect_error_code, expect_no_error, open_project_from_datamodel};
 
 #[test]
 fn test_get_incoming_links() {
@@ -3444,5 +3444,129 @@ fn test_cross_element_rel_scores_share_one_partition_denominator_via_ffi() {
         simlin_sim_unref(sim);
         simlin_model_unref(model);
         simlin_project_unref(proj);
+    }
+}
+
+/// The loops of a model with a conveyor are among the others. One that the method has
+/// no rule to score, by what leaks, is there with no score to be had, and so is its
+/// link; the project has nothing to say of either.
+#[test]
+fn a_loop_without_a_score_is_listed_with_none() {
+    let xml = include_str!("../../../../test/conveyors/leaky_conveyor.xmile");
+    let project = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()));
+    let project = open_project_from_datamodel(&project.unwrap());
+    unsafe {
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        let sim = simlin_sim_new(model, &mut err);
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_no_error(err, "running it");
+        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+        expect_no_error(err, "its loops");
+        assert!((*loops).complete);
+        let of = |i: usize| {
+            let l = &*(*loops).loops.add(i);
+            assert_eq!(l.score.is_null(), l.relative_score.is_null());
+            let through = c_string_array(l.variables, l.var_count)[1].clone();
+            let text = |s: *mut c_char| {
+                let text = (!s.is_null()).then(|| CStr::from_ptr(s).to_str().unwrap());
+                text.unwrap_or_default().to_string()
+            };
+            let why = if l.score.is_null() {
+                "passes a leak"
+            } else {
+                ""
+            };
+            assert_eq!(text(l.not_scored), why);
+            (text(l.id), through, l.score_len)
+        };
+        let note = CStr::from_ptr((*loops).note).to_str().unwrap();
+        assert!(
+            note.contains("the shares are of what the others did"),
+            "{note}"
+        );
+        let told: Vec<_> = (0..(*loops).count).map(of).collect();
+        let want = [
+            ("b3", "departing", 13),
+            ("b1", "spillage", 0),
+            ("b2", "seepage", 0),
+        ];
+        assert_eq!(told, want.map(|(id, v, n)| (id.into(), v.into(), n)));
+        simlin_free_loops(loops);
+
+        let mut into = [0.0; 13];
+        let mut written = 0;
+        for ask in [
+            simlin_analyze_get_loop_score,
+            simlin_analyze_get_relative_loop_score,
+        ] {
+            for (id, _, len) in &told {
+                let id = CString::new(&id[..]).unwrap();
+                written = 0;
+                let to = into.as_mut_ptr();
+                ask(sim, id.as_ptr(), to, 13, &mut written, &mut err);
+                assert_eq!((written, err.is_null()), (*len, *len > 0));
+                if !err.is_null() {
+                    let why = CStr::from_ptr(simlin_error_get_message(err));
+                    let why = why.to_str().unwrap();
+                    assert!(why.ends_with("has no score: it passes a leak"), "{why}");
+                    simlin_error_free(err);
+                    err = ptr::null_mut();
+                }
+            }
+        }
+        assert_eq!(written, 0);
+
+        let links = simlin_analyze_get_links(sim, &mut err);
+        expect_no_error(err, "its links");
+        let of = |i: usize| {
+            let l = &*(*links).links.add(i);
+            let name = |s| CStr::from_ptr(s).to_str().unwrap().to_string();
+            (name(l.from), name(l.to), l.score.is_null())
+        };
+        let told: Vec<_> = (0..(*links).count).map(of).collect();
+        let without: Vec<_> = told.iter().filter(|l| l.2).map(|l| &l.1[..]).collect();
+        assert_eq!(without, ["seepage", "spillage"], "{told:?}");
+        simlin_free_links(links);
+        assert!(simlin_project_get_errors(project, &mut err).is_null());
+        expect_no_error(err, "get_errors");
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
+    }
+}
+
+/// The loops of a run that stopped on its way are of all the rows that it has, though
+/// they were asked for before.
+#[test]
+fn a_run_that_stops_has_the_loops_of_what_there_is_of_it() {
+    let xml = include_str!("../../../../test/conveyors/minimal_conveyor.xmile");
+    let xml = xml.replace("<len>4</len>", "<len>4 - STEP(4, 6)</len>");
+    let project = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()));
+    let project = open_project_from_datamodel(&project.unwrap());
+    unsafe {
+        let mut err: *mut SimlinError = ptr::null_mut();
+        let model = simlin_project_get_model(project, ptr::null(), &mut err);
+        let sim = simlin_sim_new(model, &mut err);
+        simlin_sim_run_to(sim, 2.0, &mut err);
+        expect_no_error(err, "running it part of the way");
+        let rows = || {
+            let mut err: *mut SimlinError = ptr::null_mut();
+            let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
+            expect_no_error(err, "its loops");
+            let rows = (*(*loops).loops).score_len;
+            simlin_free_loops(loops);
+            rows
+        };
+        assert_eq!(rows(), 9);
+        simlin_sim_run_to_end(sim, &mut err);
+        expect_error_code(err, SimlinErrorCode::RunStopped, "it stops at 6");
+        let (mut count, mut err) = (0, ptr::null_mut());
+        simlin_sim_get_stepcount(sim, &mut count, &mut err);
+        assert!(count > 9);
+        assert_eq!(rows(), count);
+        simlin_sim_unref(sim);
+        simlin_model_unref(model);
+        simlin_project_unref(project);
     }
 }

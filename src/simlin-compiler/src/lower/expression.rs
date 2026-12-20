@@ -44,8 +44,12 @@ impl Lower<'_> {
             Node::Index(s, subscripts) => {
                 let v = self.resolve(cx.scope, s, span)?;
                 let subscripts = self.ast.list(subscripts).to_vec();
+                if let Some(x) = self.slat(cx, v, &subscripts, read, span)? {
+                    return Ok(x);
+                }
                 self.reference(cx, v, Some(&subscripts), read, Pairing::Direct, span)
             }
+            Node::List(_) => self.listed(cx),
             Node::Call(f, args) => {
                 let args = self.ast.list(args).to_vec();
                 self.call(cx, f, &args, read, span)
@@ -288,7 +292,8 @@ impl Lower<'_> {
             | Node::Star
             | Node::StarOf(_)
             | Node::Range(..)
-            | Node::Position(_) => {}
+            | Node::Position(_)
+            | Node::List(_) => {}
         }
     }
 
@@ -382,6 +387,7 @@ impl Lower<'_> {
             F::LookupForward => self.look_up(cx, Some(Mode::Forward), args, read, span),
             F::LookupBackward => self.look_up(cx, Some(Mode::Backward), args, read, span),
             F::LookupExtrapolate => self.look_up(cx, Some(Mode::Extrapolate), args, read, span),
+            F::LookupMean => self.table_mean(cx, args, read),
             F::Size
                 if let Node::Name(s) = self.ast.node(args[0])
                     && let Some(d) = self.flat.dims.named(s) =>
@@ -389,7 +395,7 @@ impl Lower<'_> {
                 Ok(self.flat.exprs.number(f64::from(self.flat.dims.len(d))))
             }
             F::VectorSelect => self.select(cx, args, read),
-            _ if function.reduced(args.len()) > 0 => self.reduction(cx, function, args[0]),
+            _ if function.reduced(args.len()) > 0 => self.reduction(cx, function, args[0], span),
             F::VectorSortOrder
             | F::Rank
             | F::VectorElmMap
@@ -501,6 +507,39 @@ impl Lower<'_> {
         let x = self.expression(cx, args[1], read)?;
         self.flat.exprs.here = span;
         Ok(self.flat.exprs.push(Op::Lookup(mode, v, table, x)))
+    }
+
+    /// `LOOKUPMEAN(table, to)`: a number that is known before the run.
+    fn table_mean(&mut self, cx: &Context, args: &[NodeId], read: Read) -> Lowered<ExprId> {
+        let at = self.ast.span(args[0]);
+        let Node::Name(name) = self.ast.node(args[0]) else {
+            return fault(
+                FindingKind::Arguments,
+                at,
+                "LOOKUPMEAN's first argument is the name of a variable with one table",
+            );
+        };
+        let v = self.resolve(cx.scope, name, at)?;
+        let (first, many) = self.flat.var(v).tables;
+        if many != 1 {
+            let message = format!("'{}' has no table of its own", self.names.str(name));
+            return fault(FindingKind::Table, at, message);
+        }
+        self.table_access(cx, v, None, read, at)?;
+        let mut to = f64::INFINITY;
+        if let Some(&n) = args.get(1) {
+            let x = self.expression(cx, n, read)?;
+            let Op::Const(number) = self.flat.exprs.op(x) else {
+                return fault(
+                    FindingKind::Unsupported,
+                    self.ast.span(n),
+                    "how far LOOKUPMEAN goes has to be a number",
+                );
+            };
+            to = number;
+        }
+        let mean = self.flat.tables[first as usize].mean(to);
+        Ok(self.flat.exprs.number(mean))
     }
 
     /// A call of a smooth, a delay or another function that is a model of this

@@ -992,29 +992,6 @@ mod tests {
         }
     }
 
-    /// F2: `analyze_model` on a conveyor model must NOT report a spurious
-    /// `analysis_error`. Before the `build_sim` dispatch, the LTM pipeline's
-    /// `compile_project_incremental` hit the `ConveyorNotExpanded` guard, so
-    /// `analyze_model` caught the `Err` and degraded to a false `analysis_error`.
-    /// It now compiles and runs the model through the special build path. LTM
-    /// synthesis is not available on that path (conveyor/queue + LTM is a
-    /// documented degradation), so the loop analysis is empty -- but that is "no
-    /// loops", NOT "could not analyse".
-    #[test]
-    fn analyze_model_conveyor_reports_no_spurious_error() {
-        let xml = include_str!("../../../test/conveyors/minimal_conveyor.xmile");
-        let project = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
-            .expect("parse minimal_conveyor.xmile");
-        let (mut db, sp) = synced_db(&project);
-        let analysis =
-            analyze_model(&project, &mut db, sp, "main", None).expect("analyze_model must succeed");
-        assert!(
-            analysis.analysis_error.is_none(),
-            "conveyor model must not report a spurious analysis error: {:?}",
-            analysis.analysis_error
-        );
-    }
-
     fn broken_project() -> datamodel::Project {
         crate::test_common::TestProject::new("broken")
             .stock("population", "10", &["births"], &[], None)

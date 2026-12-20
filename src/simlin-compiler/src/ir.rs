@@ -12,6 +12,7 @@
 //! move it there.
 
 use crate::arithmetic::{self, truthy};
+use crate::belt::Part;
 use crate::dims::{DimId, Dims, MapId, NONE};
 use crate::finding::Limits;
 use crate::names::Map;
@@ -190,7 +191,16 @@ pub enum Op {
     /// Gives an array over the axes in the set, once for each point of the
     /// rest.
     Array(ArrayFunction, AxisSet, Args),
+    /// Asks something of the belt of a conveyor, or has it go on. Where a belt is
+    /// loaded or goes on, that is all there is to the equation. Some arguments of
+    /// [`Part::Move`] stand for what they read from and not for its value: a
+    /// lookup for the table, and a belt's size for the belt.
+    Belt(Part, VarId, Access, Args),
 }
+
+/// There are many of them, so one more number in the longest makes every compile
+/// slower.
+const _: () = assert!(size_of::<Op>() == 24);
 
 /// Every operation of a project's equations.
 #[derive(Clone, Default, Debug)]
@@ -310,7 +320,7 @@ impl Exprs {
 
     pub fn push(&mut self, op: Op) -> ExprId {
         let nowhere = |a: Access| self.indexes(a).iter().position(|i| *i == Index::At(NONE));
-        let op = if let Op::Load(v, a) = op
+        let op = if let Op::Load(v, a) | Op::Belt(_, v, a, _) = op
             && let Some(dimension) = nowhere(a)
         {
             Op::Nowhere(v, dimension as u32, self.is_before(a, dimension))
@@ -329,6 +339,7 @@ impl Exprs {
             Op::Reduce(_, along, x) => self.axes(x) & !along,
             Op::Select(along, args) => all(args) & !along,
             Op::Array(_, result, args) => all(args) | result,
+            Op::Belt(_, _, a, args) => self.access_axes(a) | all(args),
         };
         self.ops.push(op);
         self.axes.push(axes);
@@ -480,6 +491,12 @@ impl Exprs {
             Op::Array(f, result, args) => {
                 Op::Array(f, change.set(result), self.copy_args(args, change))
             }
+            Op::Belt(part, v, a, args) => Op::Belt(
+                part,
+                v,
+                self.copy_access(a, change),
+                self.copy_args(args, change),
+            ),
         };
         self.here = span;
         self.push(op)
@@ -530,6 +547,10 @@ impl Exprs {
             Op::Select(_, args) | Op::Array(_, _, args) => {
                 self.args(args).iter().for_each(|&x| f(x))
             }
+            Op::Belt(_, _, a, args) => {
+                computed(a, f);
+                self.args(args).iter().for_each(|&x| f(x));
+            }
         }
     }
 
@@ -575,7 +596,7 @@ impl Exprs {
             || match self.op(x) {
                 Op::Load(_, access) => !(own(access) && self.is_computed(access)),
                 Op::Lookup(_, _, access, _) => !own(access),
-                Op::Select(..) | Op::Array(..) => false,
+                Op::Select(..) | Op::Array(..) | Op::Belt(..) => false,
                 _ => true,
             };
         let mut all = one;
@@ -584,12 +605,12 @@ impl Exprs {
     }
 
     /// Calls `f` for each variable an expression reads, tables aside, and where
-    /// it reads it.
+    /// it reads it. What loads a belt reads nothing of it.
     pub fn reads(&self, x: ExprId, f: &mut dyn FnMut(VarId, Access)) {
-        self.each(x, &mut |x| {
-            if let Op::Load(v, a) = self.op(x) {
-                f(v, a);
-            }
+        self.each(x, &mut |x| match self.op(x) {
+            Op::Belt(Part::Load | Part::List, ..) => {}
+            Op::Load(v, a) | Op::Belt(_, v, a, _) => f(v, a),
+            _ => {}
         });
     }
 }

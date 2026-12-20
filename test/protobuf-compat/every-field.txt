@@ -257,6 +257,7 @@ Project {
                                     one_at_a_time: true,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: true,
+                                    other_options: [],
                                 },
                             ),
                             leakage: None,

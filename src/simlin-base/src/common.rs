@@ -496,17 +496,17 @@ pub enum ErrorCode {
     LookupReferencedWithoutArgument,
     /// A conveyor stock has no non-leakage outflow (no outflows at all, or every
     /// outflow is `<leak/>`-marked). A conveyor needs one primary outflow that
-    /// the belt drives (docs/design/conveyors.md §3.3).
+    /// the belt drives (docs/design/conveyors.md).
     ConveyorWithoutOutflow,
     /// A conveyor is present under RK2/RK4 integration. The slat model is
     /// defined per-DT and has no meaning under Runge-Kutta substeps, so
-    /// conveyors require Euler (docs/design/conveyors.md §9.4).
+    /// conveyors require Euler (docs/design/conveyors.md).
     ConveyorNonEulerMethod,
     /// A queue is directly upstream of a non-discrete conveyor
-    /// (docs/design/conveyors.md §11 / §6.4).
+    /// (docs/design/conveyors.md).
     ConveyorQueueUpstreamNotDiscrete,
     /// A conveyor's transit time (`<len>`) is not positive at compile time
-    /// (docs/design/conveyors.md §4.1).
+    /// (docs/design/conveyors.md).
     ConveyorTransitNotPositive,
     /// A conveyor's latched transit time implies more belt slats
     /// (`round(transit/dt)`) than the engine will allocate. The slat count sizes
@@ -515,42 +515,45 @@ pub enum ErrorCode {
     /// count panics `vec![0.0; usize::MAX]` -> host abort under `panic = "abort"`,
     /// and a merely-huge finite one OOMs. Rejected loudly at belt init / latch
     /// time rather than silently saturating the belt geometry (see
-    /// `conveyor::MAX_SLATS_PER_BELT`, docs/design/conveyors.md §4.1).
+    /// `conveyor::MAX_SLATS_PER_BELT`, docs/design/conveyors.md).
     ConveyorTransitTooLong,
     /// A conveyor's transit time is not an integer multiple of DT; the belt is
     /// DT-quantized to the nearest whole slat count. Warning-level
-    /// (docs/design/conveyors.md §4.1).
+    /// (docs/design/conveyors.md).
     ConveyorTransitNotDtMultiple,
     /// A conveyor's constant linear leak fractions sum above 1. Warning-level;
-    /// the primary outflow will be starved (docs/design/conveyors.md §5.1).
+    /// the primary outflow will be starved (docs/design/conveyors.md).
     ConveyorLeakFractionsExceedOne,
+    /// A leak's fraction is a number below 0 or above 1, and counts as the nearer of
+    /// the two.
+    ConveyorLeakFractionOutsideRange,
     /// LTM analysis was requested on a model containing conveyors; the belt's
     /// internal dynamics are not scored as INTEG. Warning-level
-    /// (docs/design/conveyors.md §9.6).
+    /// (docs/design/conveyors.md).
     ConveyorLtmDegraded,
     /// Another equation references a conveyor-driven flow (the primary outflow
     /// or a leak flow) by name. The conveyor pass runs after the flows phase, so
     /// such a reader would read the pre-pass placeholder 0 rather than the
     /// belt-driven rate. Rejected loudly rather than silently mis-computed
-    /// (docs/design/conveyors.md §4.3 "Visibility to other equations").
+    /// (docs/design/conveyors.md).
     ConveyorDrivenFlowRead,
     /// A conveyor stock reached the ordinary compile path without being expanded
     /// by the special-stock build path. An INTERNAL invariant guard, not a
     /// backend or model limitation: every backend (the bytecode VM and wasmgen
     /// alike) routes a conveyor model through `queue_compile::compile_sim`, which
     /// expands it. Any other path would integrate the belt as a plain stock and
-    /// silently mis-simulate, so it is rejected (docs/design/conveyors.md §9.3).
+    /// silently mis-simulate, so it is rejected (docs/design/conveyors.md).
     ConveyorNotExpanded,
     /// A conveyor inflow requests an `isee:spreadflow` placement whose runtime
     /// wiring is not yet available (`dist` needs the distribution graphical
     /// function evaluated per slat; `source` needs upstream-leak coupling).
     /// Rejected loudly rather than silently placed at the entry
-    /// (docs/design/conveyors.md §8).
+    /// (docs/design/conveyors.md).
     ConveyorSpreadflowUnsupported,
     /// An arrayed conveyor stock (or one of its driven flows) is declared over a
     /// dimension the project does not define, so the per-element belt layout
     /// cannot be resolved. An internal-consistency guard on the arrayed-conveyor
-    /// expansion (docs/design/conveyors.md §10).
+    /// expansion (docs/design/conveyors.md).
     ConveyorArrayedDimensionUnresolved,
     /// An equation uses a conveyor stock as a **container** in a form that cannot
     /// be lowered. The supported forms -- `SUM`/`MIN`/`MAX`/`MEAN`/`STDDEV`/`SIZE`
@@ -562,25 +565,25 @@ pub enum ErrorCode {
     /// in a side table with a runtime-dynamic length, not in the fixed-dimension
     /// data buffer. Rejected loudly rather than silently mis-resolving (`SIZE` ->
     /// 1, `MEAN` -> the belt total) or erroring opaquely
-    /// (docs/design/conveyors.md §10).
+    /// (docs/design/conveyors.md).
     ConveyorContainerAccessUnsupported,
     /// A queue stock reached the ordinary compile path without being expanded by
     /// the special-stock build path. An INTERNAL invariant guard on every backend,
     /// which all route a queue model through `queue_compile::compile_sim`; any
     /// other path would integrate the FIFO as a plain stock and silently
     /// mis-simulate, so it is rejected (mirrors [`ConveyorNotExpanded`],
-    /// docs/design/queues.md §10.3).
+    /// docs/design/queues.md).
     QueueNotExpanded,
     /// A queue is present under RK2/RK4 integration. The per-DT admit-then-serve
     /// batch model is defined per-DT and has no meaning under Runge-Kutta
     /// substeps, so queues require Euler (mirrors [`ConveyorNonEulerMethod`],
-    /// docs/design/queues.md §10.3).
+    /// docs/design/queues.md).
     QueueNonEulerMethod,
     /// Another equation references a queue-driven outflow by name. The queue pass
     /// runs after the flows phase, so such a reader would read the pre-pass
     /// placeholder 0 rather than the served rate. Rejected loudly rather than
     /// silently mis-computed (mirrors [`ConveyorDrivenFlowRead`],
-    /// docs/design/queues.md §2 "Driven outflow"). The structural
+    /// docs/design/queues.md). The structural
     /// `<inflow>`/`<outflow>` stock linkage is NOT a reference and is not caught
     /// here: a stock fed by the driven outflow via INTEG is correct (the Stocks
     /// phase runs after the pass).
@@ -589,7 +592,7 @@ pub enum ErrorCode {
     /// a queue's FIRST (highest-priority) outflow. XMILE (§4.3) allows `<overflow/>`
     /// only on a queue outflow, and never on the first one: an overflow is by
     /// definition a lower-priority sibling that activates when a higher-priority
-    /// outflow is blocked (docs/design/queues.md §3.3, §10.7). Rejected loudly at
+    /// outflow is blocked (docs/design/queues.md). Rejected loudly at
     /// queue-expansion time.
     QueueOverflowNotOnQueue,
     /// LTM (Loops That Matter) analysis was requested on a model containing a
@@ -597,7 +600,7 @@ pub enum ErrorCode {
     /// so the flow-to-stock link score, which treats the stock's net flow as
     /// its rate of change, and any score touching the queue may be wrong. Emitted as a
     /// Warning naming the queue, mirroring `ConveyorLtmDegraded`
-    /// (docs/design/queues.md §10.5).
+    /// (docs/design/queues.md).
     QueueLtmDegraded,
     /// A stock's inflow or outflow list names one flow more than once. The
     /// engine integrates each flow once (`datamodel::distinct_stock_flows`,
@@ -624,7 +627,7 @@ pub enum ErrorCode {
     /// A queue outflow OTHER THAN the primary (first, highest-priority) feeds a
     /// conveyor -- an `<overflow/>` sibling or a second ordinary outflow whose
     /// destination is a conveyor stock. Only a queue's first outflow may feed a
-    /// conveyor (docs/design/queues.md §4.4/§9): the combined queue-conveyor pass
+    /// conveyor (docs/design/queues.md): the combined queue-conveyor pass
     /// couples exactly the primary, so a secondary conveyor destination is neither
     /// discipline-guarded nor served under the batch rules. The spec sketches an
     /// overflow-to-conveyor (§4.5) but does not define how a secondary's
@@ -637,7 +640,7 @@ pub enum ErrorCode {
     /// A conveyor stock has more than one NON-leak outflow. The slat model has
     /// exactly one primary (belt-end) outflow that the belt drives, plus any
     /// number of `<leak/>`-marked leakage flows; a second plain outflow has no
-    /// place in the model (docs/design/conveyors.md §3.3). Left unhandled it
+    /// place in the model (docs/design/conveyors.md). Left unhandled it
     /// would stay an ordinary equation-driven outflow of the expanded INTEG
     /// stock: the Stocks phase drains the stock by that rate while the belt side
     /// table never sheds the material, so the reported stock diverges below the
@@ -647,7 +650,7 @@ pub enum ErrorCode {
     ConveyorMultipleNonLeakOutflows,
     /// One stock carries BOTH a `<conveyor>` block and a `<queue/>` marker. XMILE
     /// defines conveyors and queues as distinct stock TYPES; a stock has exactly
-    /// one type (docs/design/queues.md §10.7). The two markers are independent
+    /// one type (docs/design/queues.md). The two markers are independent
     /// optional fields the reader/proto carry side by side, and the two expansion
     /// passes each clear only their OWN marker
     /// (`simlin_engine::conveyor_compile::expand_conveyors` clears the conveyor block,
@@ -666,7 +669,7 @@ pub enum ErrorCode {
     /// interpretation and the initial total depend on the slat count).
     /// Rejected loudly at conveyor-expansion time rather than surfacing as
     /// an opaque equation parse error on the stock
-    /// (docs/design/conveyors.md §7.2).
+    /// (docs/design/conveyors.md).
     ConveyorInitListUnsupported,
     /// A non-apply-to-all arrayed variable has an `<element>` entry whose
     /// subscript names no declared element combination of the variable's
@@ -763,6 +766,14 @@ pub enum ErrorCode {
     /// gives that element an equation of its own (a chain's first element
     /// usually reads an inflow, not the element before it).
     SubscriptOutOfRange,
+    /// Something of a model that is opened, shown, edited and saved, and that no
+    /// run is made of: a queue, or the overflow of one. Nothing about the model
+    /// is wrong, so no edit of it is refused for this.
+    NotSimulated,
+    /// A run that began cannot go on from the time it has come to: how long what
+    /// enters a conveyor rides came to 0 there. The model compiled, and the rows up
+    /// to then are what they are.
+    RunStopped,
 }
 
 impl fmt::Display for ErrorCode {
@@ -831,6 +842,7 @@ impl fmt::Display for ErrorCode {
             ConveyorTransitTooLong => "conveyor_transit_too_long",
             ConveyorTransitNotDtMultiple => "conveyor_transit_not_dt_multiple",
             ConveyorLeakFractionsExceedOne => "conveyor_leak_fractions_exceed_one",
+            ConveyorLeakFractionOutsideRange => "conveyor_leak_fraction_outside_range",
             ConveyorLtmDegraded => "conveyor_ltm_degraded",
             ConveyorDrivenFlowRead => "conveyor_driven_flow_read",
             ConveyorNotExpanded => "conveyor_not_expanded",
@@ -854,6 +866,8 @@ impl fmt::Display for ErrorCode {
             UnfilledEquation => "unfilled_equation",
             MissingElementEquation => "missing_element_equation",
             SaveStepOffTheStepGrid => "save_step_off_the_step_grid",
+            NotSimulated => "not_simulated",
+            RunStopped => "run_stopped",
             SubscriptOutOfRange => "subscript_out_of_range",
         };
 
@@ -938,6 +952,7 @@ impl ErrorCode {
                 "the conveyor's transit time is not a whole number of time steps"
             }
             ConveyorLeakFractionsExceedOne => "the conveyor's leak fractions add up to more than 1",
+            ConveyorLeakFractionOutsideRange => "the leak's fraction is not from 0 to 1",
             ConveyorLtmDegraded => "loop analysis does not score a conveyor's internal dynamics",
             ConveyorDrivenFlowRead => "an equation reads a flow that a conveyor drives",
             ConveyorNotExpanded => "internal error: a conveyor was not expanded",
@@ -969,6 +984,8 @@ impl ErrorCode {
             UnfilledEquation => "the equation has not been written yet",
             MissingElementEquation => "some of the variable's elements have no equation",
             SaveStepOffTheStepGrid => "the save step is not a whole number of time steps",
+            NotSimulated => "this is opened and saved, but not simulated",
+            RunStopped => "the run stopped before its end",
             SubscriptOutOfRange => {
                 "a subscript reads before the first or past the last element of a dimension"
             }

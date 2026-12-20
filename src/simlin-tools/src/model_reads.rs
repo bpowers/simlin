@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use simlin_base::datamodel;
 use simlin_engine::loops::{LinkPolarity, ModelLink, links_of};
-use simlin_engine::simulation::Compilation;
+use simlin_engine::simulation::{Compilation, ConveyorOption};
 
 use super::runs::Run;
 
@@ -27,9 +27,8 @@ pub(crate) struct ModelRead {
     /// reads as a value: the table shapes `to` and is no causal link.
     pub(crate) table: bool,
     /// The stock's or flow's option `to` reads `from` in, when every read of
-    /// the pair is in one (a conveyor's transit time, a leak's fraction):
-    /// the engine reads it in the special-stock build, outside `to`'s
-    /// equation.
+    /// the pair is in one (a conveyor's transit time, a leak's fraction) and
+    /// none in `to`'s equation.
     pub(crate) option: Option<datamodel::StockOption>,
     /// Whether every read of the pair is in a text that is no equation yet: the
     /// name is written there, and the equation may read it once it is one.
@@ -46,8 +45,7 @@ pub(crate) struct ModelRead {
 /// "nothing reads this constant" is false of them.
 ///
 /// What a variable's texts name, a stock's flows and what a module is connected
-/// to are the compiler's to say (`simulation::reads`), and with them here is what
-/// a stock's or a flow's options name. A name the model
+/// to are the compiler's to say (`simulation::reads`). A name the model
 /// does not have (an equation's misspelling, a flow a stock lists that is gone)
 /// is the reader's error, which its diagnostics report, not a read of anything.
 ///
@@ -58,7 +56,6 @@ pub(crate) fn model_reads(
     model: &datamodel::Model,
 ) -> Vec<ModelRead> {
     let reads = simlin_engine::simulation::reads(project, &model.name).unwrap_or_default();
-    let dimensions = simlin_base::dimensions::DimensionsContext::from(&project.dimensions[..]);
     let mut pairs: BTreeMap<(String, String), ModelRead> = BTreeMap::new();
     let mut note = |read: ModelRead| {
         let is_there = reads.contains_key(&read.from);
@@ -85,21 +82,12 @@ pub(crate) fn model_reads(
             option: None,
             unchecked: false,
         };
-        for (role, text) in var.expression_texts() {
-            if let datamodel::ExpressionRole::Option(option) = role {
-                for from in names_of_option(&dimensions, text) {
-                    note(ModelRead {
-                        option: Some(option),
-                        ..read(&from)
-                    });
-                }
-            }
-        }
         let Some(of) = reads.get(&to) else { continue };
         for r in &of.reads {
             note(ModelRead {
                 start_only: r.at_start,
                 table: r.is_table,
+                option: r.option.map(of_stock),
                 unchecked: r.is_garbled,
                 ..read(&r.name)
             });
@@ -108,23 +96,19 @@ pub(crate) fn model_reads(
     pairs.into_values().collect()
 }
 
-/// The names of variables that the expression of an option has: a read through a
-/// module instance is a read of the instance, and a name alone in a subscript's
-/// brackets is a read only when no dimension has an element of that name.
-fn names_of_option(
-    dimensions: &simlin_base::dimensions::DimensionsContext,
-    text: &str,
-) -> Vec<String> {
-    let references = simlin_edit::patch::text_references(text).unwrap_or_default();
-    let names = references.into_iter().filter_map(|(site, reference)| {
-        let name = reference.as_str();
-        let head = name.split('\u{00B7}').next().unwrap_or(name);
-        let element = simlin_base::common::CanonicalElementName::from_raw(head);
-        let is_element = site == simlin_edit::patch::Site::Index
-            && dimensions.is_element_of_any_dimension(&element);
-        (!is_element).then(|| head.to_string())
-    });
-    names.collect()
+/// The option of a stock or a flow that the compiler has by another name.
+fn of_stock(option: ConveyorOption) -> datamodel::StockOption {
+    use datamodel::StockOption;
+    match option {
+        ConveyorOption::TransitTime => StockOption::TransitTime,
+        ConveyorOption::Capacity => StockOption::Capacity,
+        ConveyorOption::InflowLimit => StockOption::InflowLimit,
+        ConveyorOption::Sample => StockOption::Sample,
+        ConveyorOption::Arrest => StockOption::Arrest,
+        ConveyorOption::LeakFraction => StockOption::LeakFraction,
+        ConveyorOption::LeakZoneStart => StockOption::LeakZoneStart,
+        ConveyorOption::LeakZoneEnd => StockOption::LeakZoneEnd,
+    }
 }
 
 /// The polarity of each causal link of a model, by what is read and its reader, a

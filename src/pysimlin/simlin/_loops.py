@@ -55,6 +55,7 @@ def _loop(c_loop: Any, elements: tuple[Loop, ...] = ()) -> Loop:
         score=series(c_loop.score, c_loop.score_len),
         loop_count=int(c_loop.loop_count),
         elements=elements[first : first + int(c_loop.element_count)],
+        not_scored=c_to_string(c_loop.not_scored),
     )
 
 

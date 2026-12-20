@@ -3395,6 +3395,7 @@ fn variable_source_rewrites_a_conveyor_init_list_only_on_the_salsa_path() {
                 one_at_a_time: false,
                 exponential_leak: false,
                 ignore_earlier_zone_losses: false,
+                other_options: Vec::new(),
             }),
             ..datamodel::Compat::default()
         },

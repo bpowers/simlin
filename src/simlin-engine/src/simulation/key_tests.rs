@@ -722,6 +722,7 @@ fn rows() -> Vec<Row> {
                 one_at_a_time: true,
                 exponential_leak: false,
                 ignore_earlier_zone_losses: false,
+                other_options: Vec::new(),
             })
         }),
         row("stock.compat", "a queue", Moves, |p| {
@@ -1319,6 +1320,7 @@ fn conveyor() -> datamodel::Conveyor {
         one_at_a_time: true,
         exponential_leak: false,
         ignore_earlier_zone_losses: false,
+        other_options: Vec::new(),
     }
 }
 
@@ -1437,6 +1439,7 @@ fn every_field_of_a_conveyor_a_leak_and_a_data_source_is_in_the_key() {
                 one_at_a_time,
                 exponential_leak,
                 ignore_earlier_zone_losses,
+                other_options,
             }
         ),
         vec![
@@ -1452,6 +1455,9 @@ fn every_field_of_a_conveyor_a_leak_and_a_data_source_is_in_the_key() {
             part("exponential_leak", Moves, |c| c.exponential_leak = true),
             part("ignore_earlier_zone_losses", Moves, |c| {
                 c.ignore_earlier_zone_losses = true
+            }),
+            part("other_options", Moves, |c| {
+                c.other_options = vec!["fifo=true".to_string()]
             }),
         ],
         KeyHasher::conveyor,

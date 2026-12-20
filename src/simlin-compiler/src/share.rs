@@ -49,6 +49,8 @@ enum Key {
     Reduce(u8, u32, u32),
     Select(u32, u32),
     Array(u8, u32, u32),
+    /// What a belt gives, by the operation: no two are the same.
+    Belt(u32),
 }
 
 /// The values of some equations, by number. Number 0 is of none.
@@ -160,6 +162,13 @@ impl Values {
                     Key::Select(shape, all)
                 };
                 self.number(key, still, true)
+            }
+            Op::Belt(_, _, access, args) => {
+                self.access(flat, often, e, access);
+                for &a in flat.exprs.args(args) {
+                    self.visit(flat, often, e, a);
+                }
+                self.number(Key::Belt(x), false, true)
             }
         };
         // An expression may have been made since.

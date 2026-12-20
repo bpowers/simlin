@@ -213,8 +213,8 @@ impl From<datamodel::Project> for File {
     fn from(project: datamodel::Project) -> Self {
         // Scan for conveyor/queue stocks and their advisory sub-features before
         // we consume `models`, so the writer can re-emit the <uses_conveyor>
-        // (docs/design/conveyors.md §3.1) and <uses_queue> (docs/design/queues.md
-        // §3.1) headers. The per-stock <conveyor>/<queue/> blocks are the
+        // (docs/design/conveyors.md) and <uses_queue> (docs/design/queues.md)
+        // headers. The per-stock <conveyor>/<queue/> blocks are the
         // authoritative signal; the headers are Stella/isee interop fidelity
         // only. <uses_conveyor> carries arrest="true" when any conveyor has an
         // <arrest> expression and leak="true" when any flow is leak-marked;
@@ -923,7 +923,7 @@ impl ToXml<XmlWriter> for Feature {
             }
             Feature::UsesConveyor { arrest, leak } => {
                 // The attributes are advisory sub-feature declarations
-                // (docs/design/conveyors.md §3.1): announce each only when a
+                // (docs/design/conveyors.md): announce each only when a
                 // conveyor actually uses it; a plain conveyor emits a bare
                 // <uses_conveyor/>, mirroring the <uses_queue/> rule below.
                 let mut attrs: Vec<(&str, &str)> = vec![];
@@ -938,7 +938,7 @@ impl ToXml<XmlWriter> for Feature {
             Feature::UsesQueue { overflow } => {
                 // Announce overflow="true" only when a queue outflow is an
                 // overflow; a plain queue emits a bare <uses_queue/>
-                // (docs/design/queues.md §3.1).
+                // (docs/design/queues.md).
                 let mut attrs: Vec<(&str, &str)> = vec![];
                 if overflow.unwrap_or(false) {
                     attrs.push(("overflow", "true"));
@@ -1157,7 +1157,7 @@ impl<'de> Deserialize<'de> for Feature {
                         }
                     }
                     // The spec's §2.2.1 sample block spells this plural
-                    // (`<uses_conveyors leak="true"/>`); conveyors.md §3.1
+                    // (`<uses_conveyors leak="true"/>`); conveyors.md
                     // promises we accept both spellings.
                     "uses_conveyor" | "uses_conveyors" => {
                         let attrs: feature_attrs::UsesConveyor = variant.newtype_variant()?;
@@ -1512,15 +1512,24 @@ pub fn project_to_xmile(project: &datamodel::Project) -> Result<String> {
 }
 
 pub fn project_from_reader(reader: &mut dyn BufRead) -> Result<datamodel::Project> {
-    use quick_xml::de;
-    let file: File = match de::from_reader(reader) {
+    let mut xml = Vec::new();
+    if let Err(err) = reader.read_to_end(&mut xml) {
+        return import_err!(XmlDeserialization, err.to_string());
+    }
+    project_from_xml(&xml)
+}
+
+fn project_from_xml(xml: &[u8]) -> Result<datamodel::Project> {
+    let file: File = match quick_xml::de::from_reader(xml) {
         Ok(file) => file,
         Err(err) => {
             return import_err!(XmlDeserialization, err.to_string());
         }
     };
 
-    convert_file_to_project(file)
+    let mut project = convert_file_to_project(file)?;
+    variables::name_other_options(&mut project, xml);
+    Ok(project)
 }
 
 /// [`project_from_reader`], also returning what the file holds that the
@@ -1536,7 +1545,7 @@ pub fn project_from_reader_with_warnings(
     if let Err(err) = reader.read_to_end(&mut xml) {
         return import_err!(XmlDeserialization, err.to_string());
     }
-    let project = project_from_reader(&mut xml.as_slice())?;
+    let project = project_from_xml(&xml)?;
     Ok((project, unread::unread_content(&xml)))
 }
 
@@ -2938,7 +2947,7 @@ mod options_tests {
     }
 
     /// The OASIS spec's own sample block (section 2.2.1) spells the option
-    /// `<uses_conveyors/>` (plural); conveyors.md section 3.1 promises we
+    /// `<uses_conveyors/>` (plural); conveyors.md promises we
     /// accept both spellings. Attributes must survive the alias.
     #[test]
     fn plural_uses_conveyors_parses_with_attributes() {
@@ -3072,7 +3081,7 @@ mod options_tests {
     /// serde drops it as an unknown element/attribute. That must stay
     /// HARMLESS -- never a parse failure -- because the header option is
     /// advisory and the per-stock `<conveyor>` block is authoritative
-    /// (conveyors.md section 3.1 documents this contract): the file opens,
+    /// (conveyors.md documents this contract): the file opens,
     /// the stock's conveyor block survives, and the writer re-canonicalizes
     /// the header to the element form. The root-element attribute spelling
     /// (`uses_conveyor=""` on `<xmile>`) rides along under the same rule.

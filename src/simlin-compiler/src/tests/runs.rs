@@ -304,6 +304,7 @@ fn an_element_with_a_comma_in_its_name() {
         dimensions,
         units: None,
         clauses,
+        not_run: None,
     };
     let mut project = text::read("").0;
     project.dimensions.push(Dimension {

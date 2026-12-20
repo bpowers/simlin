@@ -65,6 +65,7 @@ fn belt(units: Option<&str>, is_rate: bool, parts: [&str; 4]) -> datamodel::Proj
                         one_at_a_time: true,
                         exponential_leak: is_rate,
                         ignore_earlier_zone_losses: false,
+                        other_options: Vec::new(),
                     });
                 }
                 datamodel::Variable::Flow(f) if f.ident == "leaving" => {
@@ -118,9 +119,13 @@ fn the_parts_of_a_conveyor_have_units() {
         assert!(found.iter().any(|f| f == transit), "{found:?}");
     }
 
-    // One that does not say its units has none to hold them to, though its flows
-    // still say what a stock of theirs has.
-    assert_eq!(told(&belt(None, false, wrong)), [""; 0]);
+    // One that does not say its units has none to hold a capacity to. How long
+    // something rides is a time all the same, and a fraction is none.
+    let of_share = of(share);
+    assert_eq!(
+        told(&belt(None, false, wrong)),
+        [&of_share[..1], &of_share[3..]].concat()
+    );
 
     let mut inside = belt(person, false, right);
     inside.models[0].variables.rewrite(|all| {

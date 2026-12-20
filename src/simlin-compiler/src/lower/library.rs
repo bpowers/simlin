@@ -108,6 +108,7 @@ fn variable(name: &str, equation: &str, inflows: &[&str], outflows: &[&str]) -> 
         dimensions: Vec::new(),
         units: None,
         clauses: vec![clause],
+        not_run: None,
     }
 }
 

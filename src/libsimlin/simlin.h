@@ -130,6 +130,10 @@ typedef enum {
   // tool session's run (`simlin_tool_session_get_run`) reports it, where no
   // such run is `DoesNotExist`.
   SIMLIN_ERROR_CODE_INTERRUPTED = 46,
+  // A run that began cannot go on from the time it has come to, which the
+  // message says. `simlin_sim_get_stepcount` and `simlin_sim_get_series` have
+  // the rows up to then.
+  SIMLIN_ERROR_CODE_RUN_STOPPED = 47,
 } SimlinErrorCode;
 
 // Error kind categorizing where in the project the error originates.
@@ -219,8 +223,9 @@ typedef struct {
   // are what two results have in common.
   int32_t partition;
   // The loop's score at each saved step (`score_len` of them), or NULL where
-  // there is none: of a model that was not run, or has a conveyor or a queue. A
-  // step at which a score is not defined is NaN.
+  // there is none: of a model that was not run, or of a loop that there is no rule
+  // to score (`simlin_analyze_get_loops_runtime`). A step at which a score is not
+  // defined is NaN.
   double *score;
   uintptr_t score_len;
   // That over the sizes of the scores of every loop that it is measured against,
@@ -239,6 +244,9 @@ typedef struct {
   // where those are its own that of all of them is the mean of theirs.
   uintptr_t first_element;
   uintptr_t element_count;
+  // Why the loop has no score in any run, as "passes a leak", or NULL for one that has:
+  // the method has no rule for what it passes. What it did is not known.
+  char *not_scored;
 } SimlinLoop;
 
 // Stocks that feed each other. A loop's share is of what went on in its own
@@ -293,7 +301,8 @@ typedef struct {
   // either way.
   bool complete;
   // How many there would be with all of them, or -1 where nobody counted them:
-  // there were too many to look at, or whoever asked had no more time. Where it
+  // there were too many to look at, whoever asked had no more time, or some have no
+  // score and the model has too many loops to list all of those. Where it
   // is more than `count` (at most some 200 are listed) these are the strongest
   // of each partition and of each step, and then the most important others; of a
   // model that was not run they are the shortest.
@@ -306,8 +315,9 @@ typedef struct {
   // those of the last (`SimlinLoop.first_element`).
   SimlinLoop *elements;
   uintptr_t element_count;
-  // Why no loop has a score, of a run in which none was active, as in a model at
-  // rest: a sentence for a person. Null otherwise.
+  // What there is to say of the scores of a run, for a person: why no loop has one,
+  // where none was active, as in a model at rest; and that the shares are of the
+  // loops that have one, where others have none. Null otherwise.
   char *note;
 } SimlinLoops;
 
@@ -333,7 +343,8 @@ typedef struct {
   char *to;
   SimlinLinkPolarity polarity;
   // How much of the change of `to` the link made at each saved step
-  // (`score_len` of them), or NULL where nothing was run. It is over the change
+  // (`score_len` of them), or NULL where nothing was run and of a link that there is
+  // no rule to score, as one by what leaks from a conveyor. It is over the change
   // of `to`, so it says nothing about links to different variables: compare
   // those by `relative_score`.
   double *score;
@@ -479,6 +490,11 @@ SimlinLoops *simlin_analyze_get_loops(SimlinModel *model, SimlinError **out_erro
 // MostlyBalancing where at least 0.99 of what it did was of one, and
 // Undetermined otherwise. In a run in which no stock moves no loop acts, and
 // every loop has the sign that its equations give it.
+//
+// A loop that goes by a conveyor in a way that the method has no rule for, such as
+// by what leaks from it or by a transit time that the loop changes, has no score
+// and no share (NULL), says so (`not_scored`), and comes after those that acted. What
+// it did is not known, and the shares are of what the others did, which `note` says.
 //
 // `periods` says which loops led and when, partition by partition. There are none
 // in a partition where elements of an array meet in a total: each element's loop
@@ -1647,10 +1663,8 @@ bool simlin_project_is_simulatable(SimlinProject *project,
 // static errors (equation parsing, unit checking, etc.) and also attempts to
 // compile the default model to find any compilation-time errors.
 //
-// Once the loops or the links of a run were asked for, a model with a conveyor or a
-// queue has a warning that they have no scores, which names the stock
-// (`ConveyorLtmDegraded` or `QueueLtmDegraded`), and a name that the model gives to
-// what is no loop of it has one that says so (`DoesNotExist`).
+// Once the loops or the links of a run were asked for, a name that the model gives to
+// what is no loop of it has a warning that says so (`DoesNotExist`).
 //
 // The caller must free the returned error object using `simlin_error_free`.
 //
@@ -2041,8 +2055,9 @@ void simlin_sim_run_to(SimlinSim *sim, double time, SimlinError **out_error);
 // - `sim` must be a valid pointer to a SimlinSim
 void simlin_sim_run_to_end(SimlinSim *sim, SimlinError **out_error);
 
-// Gets the number of time steps in the results, or of a run that is not at its end
-// that it has saved so far. It is an error to ask before it has run at all.
+// Gets the number of rows there are: of a run that is over, or of one that stopped
+// on its way or was run to a time, those up to there. It is an error to ask before
+// it has run at all.
 //
 // # Safety
 // - `sim` must be a valid pointer to a SimlinSim

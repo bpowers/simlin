@@ -151,12 +151,12 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     clear_out_error(out_error);
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let mut state = sim_ref.state.lock().unwrap();
+    state.loops = None;
     if let Some(mut run) = state.run.take() {
         match run.run_to_end() {
             Ok(_) => {
                 state.history = run.history();
                 state.results = Some(run.into_results());
-                state.loops = None;
             }
             Err(err) => {
                 state.run = Some(run);
@@ -176,8 +176,9 @@ pub unsafe extern "C" fn simlin_sim_run_to_end(
     }
 }
 
-/// Gets the number of time steps in the results, or of a run that is not at its end
-/// that it has saved so far. It is an error to ask before it has run at all.
+/// Gets the number of rows there are: of a run that is over, or of one that stopped
+/// on its way or was run to a time, those up to there. It is an error to ask before
+/// it has run at all.
 ///
 /// # Safety
 /// - `sim` must be a valid pointer to a SimlinSim
@@ -199,11 +200,10 @@ pub unsafe extern "C" fn simlin_sim_get_stepcount(
 
     let sim_ref = ffi_try!(out_error, require_sim(sim));
     let state = sim_ref.state.lock().unwrap();
-    let so_far = state.run.as_ref().map_or(0, |run| run.rows());
     if let Some(ref results) = state.results {
         *out_count = results.step_count;
-    } else if so_far > 0 {
-        *out_count = so_far;
+    } else if let Some(run) = state.run.as_ref().filter(|run| run.is_begun()) {
+        *out_count = run.rows();
     } else {
         store_error(
             out_error,

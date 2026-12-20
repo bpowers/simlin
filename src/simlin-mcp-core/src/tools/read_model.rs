@@ -74,8 +74,7 @@ pub async fn read_model<A: ProjectAccess>(
     let requested_name = input.model_name.as_deref().unwrap_or("main");
     let model_name = resolve_model_name(&project, requested_name);
 
-    // The loops of a run are a part of the answer, so where they have no scores (a
-    // model with a conveyor or a queue) the warnings say so (GH #662).
+    // The loops of a run are a part of the answer, so a name that is of none is told of.
     let mut diagnostics = simlin_engine::simulation::diagnostics(&project);
     diagnostics.extend(simlin_engine::simulation::loop_advice(&project));
 

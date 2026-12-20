@@ -3,68 +3,32 @@
 Models that exercise XMILE conveyor stocks, per
 [docs/design/conveyors.md](/docs/design/conveyors.md).
 
-**No fixture here ships an expected-output CSV.** The bytecode VM is the oracle: no
-other SD tool writes the queue/conveyor XMILE dialect we parse. What the integration
-harness adds is that every other path — protobuf round-trip, XMILE round-trip, and
-the wasm backend — reproduces the VM column-for-column, synthetic driven flows and
-container auxes included. That harness is `simulate_special_path` in
-`src/simlin-tests/tests/integration/simulate.rs`, NOT the ordinary `simulate_path`
-(which would trip the `ConveyorNotExpanded` guard).
+Two engines read them, and what holds each to what is known is in `src/simlin-tests/tests/integration`:
 
-**Know what that does and does not buy you.** The harness checks round-trip fidelity
-and VM-vs-wasm parity, not numeric truth. `wasmgen/belt.rs` is written to reproduce
-`conveyor.rs` bit for bit, quirks included (GH #942), so a belt-pass bug that both
-backends share passes every test here. The pins on the VM's numerics are
-`src/simlin-engine/src/conveyor_tests.rs` (scenarios s1–s15, leak zones and discrete
-admission included), whose expected values are transcribed by hand from
-`reference_prototype.py` (below), and the queue-coupling tests in
-`src/simlin-engine/src/queue_compile.rs`. No test runs that script, deliberately
-(GH #951). The queue-fed belt is the case none of them pins, because its semantics
-are undecided (GH #950), and it is a live instance: `queue_coupled_conveyor.xmile`'s belt contents are fractional where
-conveyors.md §6.4 says they must be integral, both backends agree, and no test notices.
+- simlin-compiler, which every host runs a model with, runs all of them but `queue_coupled_conveyor.xmile`: it has a queue, and queues are opened and saved but not simulated.
+  `two_engines.rs` compares it with the bytecode VM, column for column, and `conveyors.rs` holds the three real models to what is known of their numbers from outside.
+- The bytecode VM and generated WebAssembly run all but the three real models.
+  `simulate_special_path` in `simulate.rs` compares those two, and each model with what it is after a round trip through each format.
 
-**Every model file in this directory is accounted for by name**, in one of two lists
-in that same file. `CONVEYOR_CORPUS_FIXTURES` gets one test each;
-`BLOCKED_CONVEYOR_FIXTURES` pins the `ErrorCode` that keeps a fixture out.
-`conveyor_fixture_directory_is_fully_accounted_for` fails if a new model file
-belongs to neither — adding a fixture to a directory is not the same as running it,
-and both `test/queues/` fixtures once sat in a corpus that never executed them.
+**Every model file in this directory is accounted for by name** in `simulate.rs`: `CONVEYOR_CORPUS_FIXTURES` gives each a test, and `BLOCKED_CONVEYOR_FIXTURES` has the reason why the bytecode VM refuses one.
+`conveyor_fixture_directory_is_fully_accounted_for` fails for a model file that is in neither.
+
+Only `depreciate` has numbers from outside, `depreciate.csv`.
 
 ## Files
 
-| File | Source | License | Conveyor features | Status |
-|------|--------|---------|-------------------|--------|
-| `minimal_conveyor.xmile` | hand-authored (this repo) | project | transit time + capacity, single outflow, no leak | Corpus. The clean core-conveyor oracle: initialized at its steady state (`V = 250·4 = 1000`), so contents and outflow stay constant. |
-| `arrayed_conveyor.xmile` | hand-authored (this repo) | project | one independent belt per element, per-element `<len>` (design doc §10) | Corpus. |
-| `leaky_conveyor.xmile` | hand-authored (this repo) | project | two leak flows with different path zones (§5.1, §5.3) | Corpus. Each leak drains to its own sink, so conservation is a checked column rather than only a VM-vs-wasm diff. |
-| `conveyor_containers.xmile` | hand-authored (this repo) | project | `SUM`/`MEAN`/`MIN`/`MAX`/`STDDEV`/`SIZE` over a belt, `conv[j]` slat access, `INIT(SUM(belt))` (§10) | Corpus. Seeded at the steady-state fill and then ramped, so no two slats carry the same volume and a reducer folding the wrong slat range cannot coincide with the right answer. |
-| `discrete_conveyor.xmile` | hand-authored (this repo) | project | whole-unit admission + quantization carry (§6.4), per-time-unit `<in_limit>` (§6.3) | Corpus. |
-| `queue_coupled_conveyor.xmile` | hand-authored (this repo) | project | queue → discrete conveyor coupling (§11 / queues.md §9), with the queue's `<overflow/>` | Corpus. The only fixture in the repo covering the interleaved phase-A / serve / phase-B order. |
-| `sir_social_distancing_mixnot.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | transit time (`<len>transit_time</len>`) + **distribution-based spread inflow** (`isee:spreadflow="dist"`, §8) | **Blocked**, see below. `dt = 1/4`, Days, 0–100. |
-| `covid19_severity.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | transit time + leakage (`<leak/>` flows) + arrayed conveyors (`Severity` dim) + `exponential_leak="true"` | **Blocked**, see below. |
-| `reference_prototype.py` | this repo | project | — | Not a model. Executable reference implementation of the spec's per-DT algorithm (§4–§7). Run `python3 test/conveyors/reference_prototype.py`; it prints the §15 worked-example trajectories and asserts every invariant (steady state, transit delay, linear/exponential leak conservation, capacity/inflow-limit clipping, non-integer-transit rounding). NOT production code — a faithful transcription of the spec, and the acceptance oracle for the core continuous conveyor. |
-
-### Why the two vendored models are blocked
-
-Neither is blocked by anything to do with conveyor support, and neither is evidence
-of a wasm-backend gap: both are refused by the SHARED `queue_compile::compile_sim`
-dispatch, so the VM never simulates them either.
-
-- `sir_social_distancing_mixnot.stmx`: both conveyors are `Infected` stocks inside
-  the `Not_Mixing` / `Not_Mixing_at_all` sub-models, and expansion never descends
-  into a sub-model — `ConveyorInSubmodelUnsupported` (GH #940). Even once that is fixed it needs the §8 `dist`
-  placement (GH #946) and the isee builtin `LOOKUPMEAN` for its transit time.
-- `covid19_severity.stmx`: its `death rate` aux is `SUM(contagious_deaths[*]) + ...`,
-  a same-step read of four conveyor-driven leak flows, which the engine refuses with
-  `ConveyorDrivenFlowRead` (GH #944) because the belt pass runs between the Flows and
-  Stocks phases. Real Stella models use exactly this idiom to report leak rates, so
-  #944 blocks a legitimate model rather than an edge case. It also has several
-  unit-consistency errors (`bad_binary_op_in_units`), independent of conveyors.
-
-Both are pinned on their exact `ErrorCode` (in `simulate.rs` and again, at the wasm
-lowering layer, in `src/simlin-wasmgen/src/belt_tests.rs`), so fixing #944 or
-#940 turns those pins red and forces the fixture into the corpus — rather than
-leaving it parked forever as a silently-tolerated "expected failure".
+| File | Source | License | Conveyor features |
+|------|--------|---------|-------------------|
+| `minimal_conveyor.xmile` | hand-authored (this repo) | project | transit time + capacity, single outflow, no leak. Initialized at its steady state (`V = 250·4 = 1000`), so contents and outflow stay constant. |
+| `arrayed_conveyor.xmile` | hand-authored (this repo) | project | one independent belt per element, per-element transit time |
+| `leaky_conveyor.xmile` | hand-authored (this repo) | project | two leak flows with different path zones. Each leak drains to its own sink, so conservation is a checked column. |
+| `conveyor_containers.xmile` | hand-authored (this repo) | project | `SUM`/`MEAN`/`MIN`/`MAX`/`STDDEV`/`SIZE` over a belt, `conv[j]` slat access, `INIT(SUM(belt))`. Seeded at the steady-state fill and then ramped, so no two slats carry the same volume and a reducer that folds the wrong slats cannot coincide with the right answer. |
+| `discrete_conveyor.xmile` | hand-authored (this repo) | project | whole-unit admission + quantization carry, per-time-unit `<in_limit>` |
+| `queue_coupled_conveyor.xmile` | hand-authored (this repo) | project | a queue that feeds a discrete conveyor, with the queue's `<overflow/>` |
+| `depreciate.stmx` | climateinteractive/SDEverywhere | MIT | a conveyor in a module, filled along its whole length (`isee:spreadflow="even"`) |
+| `sir_social_distancing_mixnot.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | conveyors in modules, a transit time that is a variable, an inflow spread by a table (`isee:spreadflow="dist"`). `dt = 1/4`, Days, 0–100. |
+| `covid19_severity.stmx` | peterhovmand/COVID-19-SD-generic-structures | CC BY 4.0 | transit time + leakage (`<leak/>` flows) + arrayed conveyors (`Severity` dim) + `exponential_leak="true"` |
+| `reference_prototype.py` | this repo | project | Not a model: what the bytecode VM's conveyors do in each time step, in plain Python. `python3 test/conveyors/reference_prototype.py` prints worked examples and asserts what holds of each. |
 
 ## Provenance and attribution
 
@@ -84,6 +48,15 @@ leaving it parked forever as a silently-tolerated "expected failure".
 
 CC BY 4.0 requires attribution; this section satisfies it. Do not remove.
 
+### climateinteractive/SDEverywhere
+
+- Repository: https://github.com/climateinteractive/SDEverywhere
+- Commit: `d427130626b9f95502acee25dede81af2f8483bb`
+- License: MIT, Copyright (c) 2016-2024 Todd Fincannon and Climate Interactive / New Venture Fund
+- `depreciate.stmx` and `depreciate.csv` = repo paths `models/depreciate/depreciate.stmx` and `models/depreciate/depreciate.csv`.
+  Both came with commit `573ff15` there ("add initial set of XMILE sample models"), by an author at isee; that the numbers are Stella's own is likely, and not written down.
+  Vensim's run of the same model by its `DEPRECIATE STRAIGHTLINE` (`models/depreciate/depreciate.dat` there) has the same ones.
+
 ### Other candidates (not vendored)
 
 Available in the same peterhovmand repo if more coverage is needed:
@@ -102,32 +75,8 @@ No open-source model was found that exercises conveyor `<capacity>`,
 capacity, discrete, `<in_limit>`, and queue-coupling fixtures above are
 hand-authored.
 
-Known corpus gaps. `<arrest>` and `<sample>` have no fixture, nor do
-`exponential_leak`, `<leak_integers/>`, the §7.2 explicit init list, or a
-time-varying `<len>`. That is deliberate (GH #949): `conveyor_tests.rs` and
-`wasmgen/belt_tests.rs` cover their behaviour, and their round trips are covered by
-the XMILE tests in `xmile/variables.rs` (`conveyor_block_all_fields_roundtrip`,
-`exponential_leak_attr_roundtrips`) and by the protobuf proptest, which generates
-every conveyor field (`serde_proptest.rs`). Three more that are easy to assume away
-(the first two covered outside the corpus, GH #954; the third GH #950):
-
-- **No fixture combines a queue-coupled inflow with an equation-driven inflow on
-  the same belt.** `queue_coupled_conveyor.xmile`'s belt has only the coupled
-  inflow, so the corpus never exercises the `rem_cap` drawdown between `conv_vol`
-  and the equation-driven apportion loop (`belt::emit_phase_b_active` step 4); a
-  fault injected into the apportion loop alone leaves that fixture green.
-  `wasmgen/belt_tests.rs`'s `conv_vol_charges_capacity_room` covers that drawdown,
-  with a conveyor-driven inflow in the queue's place.
-- **No fixture exercises FIFO backlog or the four `(one_at_a_time,
-  batch_integrity)` batch rules.** `queue_coupled_conveyor.xmile`'s queue carries
-  an `<overflow/>`, so it drains fully every DT (queues.md §4.5) and never holds a
-  second cohort, and `test/queues/queue_wait.xmile`, the backlog oracle queues.md
-  §12 asks for, does not exist. `wasmgen/belt_tests.rs`'s `every_coupled_batch_rule_matches_vm`
-  builds a backlog and checks all four rules VM against wasm, and the coupling
-  tests in `queue_compile.rs` pin the VM's values.
-- **`discrete="true"` in the coupled fixture is a gate, not an observable.** XMILE
-  §3.7.2 requires a queue-fed belt to be discrete; it does not make that belt's
-  contents integral here. See GH #950.
+`<arrest>` and `<sample>` have no fixture, nor do `<leak_integers/>`, an initial list, or a transit time that changes.
+`src/simlin-compiler/src/tests/conveyors.rs` has what each does, in a few lines each, and `conveyors.rs` makes random models of them all.
 
 ### Search method note
 

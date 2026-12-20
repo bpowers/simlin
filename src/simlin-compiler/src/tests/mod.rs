@@ -6,15 +6,18 @@
 //! what it should give.
 
 mod arrays;
+mod conveyors;
 mod elements;
 mod findings;
 mod issues;
 mod large;
 mod loops;
 mod loops_written_out;
+mod many_conveyors;
 mod models;
 mod reader;
 mod reads;
+mod rides;
 mod runs;
 pub mod text;
 pub mod values;

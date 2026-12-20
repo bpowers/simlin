@@ -26,7 +26,7 @@ use simlin_engine::db::{
 use simlin_engine::simulation::{Compilation, units};
 
 use crate::test_helpers::corpus;
-use crate::two_engines::{is_special, open};
+use crate::two_engines::open;
 
 /// Every equation of a variable.
 fn texts(v: &mut datamodel::Variable) -> Vec<&mut String> {
@@ -668,16 +668,20 @@ const DIFFERS: &[Differs] = &[
     (DoesNotExist, "is not a variable this equation can read", One(&[MismatchedDimensions]), RELATED),
     (DoesNotExist, "is not a variable this equation can read", One(&[UnrecognizedToken]), "an element's text that is no equation is told before what those of the others name"),
     (EmptyEquation, "has no equation", Nothing, "an input that is given its value needs no equation"),
+    (EmptyEquation, "has no equation", One(&[DuplicateVariable]), "an input that is given its value needs no equation, and another has its name"),
     (Generic, "Invalid active subscript", One(&[MismatchedDimensions]), RELATED),
     (Generic, "exists but could not translate subscript", One(&[MismatchedDimensions]), RELATED),
     (Generic, "array-valued subscript expression", One(&[MismatchedDimensions]), SAME),
     (Generic, "array-valued subscript expression", Nothing, BY_ELEMENTS),
     (LookupReferencedWithoutArgument, "is a lookup table", One(&[BadTable]), SAME),
+    (LookupReferencedWithoutArgument, "is a lookup table", Nothing, "a module can be given a table, which the bytecode compiler lacks"),
     (MismatchedDimensions, "which the variable reading it is not", Nothing, BY_ELEMENTS),
     (MismatchedDimensions, "which the variable reading it is not", One(&[BadTable, CircularDependency]), FIRST),
+    (MismatchedDimensions, "'new_infections_by_severity' is arrayed over", One(&[MismatchedDimensions]), "a flow of an array of conveyors joins a stock that is not one, and another fault is found"),
     (MismatchedDimensions, "is subscripted on more dimensions than it has", Nothing, COMES_OF_IT),
     (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[BadTable, CircularDependency, MismatchedDimensions]), FIRST),
     (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[BadDimensionName]), FIRST_OF_ALL),
+    (MismatchedDimensions, "is subscripted on more dimensions than it has", One(&[NotSimulatable]), "a conveyor has one subscript more, for what is on it"),
     (MismatchedDimensions, "is not an element of the variable's dimensions", One(&[UnknownElementSubscript]), LEFT_OUT),
     (MissingElementEquation, "", One(&[BadDimensionName, MismatchedDimensions]), FIRST_OF_ALL),
     (NotSimulatable, "DELAY (Vensim's DELAY FIXED)", Whatever, LACKS),
@@ -694,6 +698,7 @@ const DIFFERS: &[Differs] = &[
     (UnknownBuiltin, "'cosh' is not a known function", Whatever, LACKS),
     (UnknownBuiltin, "'forcst' is not a known function", Whatever, LACKS),
     (UnknownBuiltin, "'game' is not a known function", Whatever, LACKS),
+    (UnknownBuiltin, "'lookupmean' is not a known function", Whatever, LACKS),
     (UnknownBuiltin, "'power' is not a known function", Whatever, LACKS),
     (UnknownBuiltin, "'prod' is not a known function", Whatever, LACKS),
     (UnknownBuiltin, "'sinh' is not a known function", Whatever, LACKS),
@@ -723,6 +728,9 @@ const BESIDES: &[(ErrorCode, &str, &str)] = &[
     (CircularDependency, "depends on itself", "every circle there is, and not the first alone: some ran, with a wrong number"),
     (BadTable, "is a lookup table: give it a value", "a table read as a value inside a module, which was not told"),
     (DuplicateVariable, "two dimensions", "which was not told"),
+    (EmptyEquation, "the leak has no leak fraction yet", "which counted as none that leaks"),
+    (MismatchedDimensions, "is not over the same dimensions as it is", "a flow of a conveyor that is over other dimensions, which was told only as it ran"),
+    (NotSimulated, "opened and saved, but not simulated", "a queue, which the bytecode compiler runs"),
     (UnknownDependency, "is a module: name one of its variables", "a module's name read as a value, which was not told"),
     (UnknownDependency, "there is no variable named", "a macro's output that is gone, and was read as nothing"),
 ];
@@ -757,11 +765,30 @@ impl Both {
     }
 }
 
+/// Whether something is about what flows out of a conveyor or a queue. That is to
+/// have no equation (XMILE 1.0 section 4.3), and nothing reads one that it has.
+fn is_of_an_outflow(project: &Project, d: &Diagnostic) -> bool {
+    let Some(model) = project.get_model(&d.model) else {
+        return false;
+    };
+    model.variables.iter().any(|v| {
+        let datamodel::Variable::Stock(s) = v else {
+            return false;
+        };
+        let is_leak = |flow: &str| {
+            let flow = model.get_variable(flow);
+            matches!(flow, Some(datamodel::Variable::Flow(f)) if f.compat.leakage.is_some())
+        };
+        let is_it = |flow: &String| canonicalize(flow) == whose(d) && !is_leak(flow);
+        (s.compat.conveyor.is_some() || s.compat.queue.is_some()) && s.outflows.iter().any(is_it)
+    })
+}
+
 /// Holds what is said of a project to what the bytecode compiler says. `before`
 /// is what was said of it before it was broken: that is no answer to what is
 /// told of the break. But where a variable was in error already it still is, by
 /// the fault that comes first, and the break of it is no more to tell.
-fn compare(both: &Both, before: &Both, needed: &mut Needed) -> Vec<String> {
+fn compare(project: &Project, both: &Both, before: &Both, needed: &mut Needed) -> Vec<String> {
     let shown = |all: &[Diagnostic]| all.iter().map(show).collect::<BTreeSet<_>>();
     let (told_before, said_before) = (shown(&before.told), shown(&before.said));
     let mut wrong = Vec::new();
@@ -781,7 +808,8 @@ fn compare(both: &Both, before: &Both, needed: &mut Needed) -> Vec<String> {
             .filter(|n| is_same_variable(old, n))
             .filter(|n| !(is_new && said_before.contains(&show(n))))
             .collect();
-        if of_it.iter().any(|new| is_as_good(old, new)) {
+        let is_good = of_it.iter().any(|new| is_as_good(old, new));
+        if is_good || is_of_an_outflow(project, old) {
             continue;
         }
         let reason = old.reason().unwrap_or_default();
@@ -855,7 +883,7 @@ fn look(project: &Project, before: &Both, what: &'static str, place: &str) -> (B
     let compilation = Compilation::new(project, main);
     let both = Both::of(project, &compilation);
     let mut swept = Swept::default();
-    let mut wrong = compare(&both, before, &mut swept.needed);
+    let mut wrong = compare(project, &both, before, &mut swept.needed);
     let said = compilation.diagnostics(project);
     let is_error = |d: &&Diagnostic| d.severity == DiagnosticSeverity::Error;
     let errors: Vec<&Diagnostic> = said.iter().filter(is_error).collect();
@@ -882,7 +910,7 @@ fn look(project: &Project, before: &Both, what: &'static str, place: &str) -> (B
 /// Looks at projects as they are, and broken in each way in `places` places.
 fn sweep(paths: &[String], places: u64) -> Swept {
     let of_one = |(nth, path): (usize, &String)| {
-        let whole = open(path).filter(|p| !is_special(p) && !p.models.is_empty());
+        let whole = open(path).filter(|p| !p.models.is_empty());
         let Some(whole) = whole else {
             return Swept::default();
         };

@@ -184,6 +184,7 @@ Project {
                                     one_at_a_time: false,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: false,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(
@@ -238,6 +239,7 @@ Project {
                                     one_at_a_time: true,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: false,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(
@@ -342,6 +344,7 @@ Project {
                                     one_at_a_time: false,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: true,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(
@@ -517,6 +520,7 @@ Project {
                                     one_at_a_time: true,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: false,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(
@@ -752,6 +756,7 @@ Project {
                                     one_at_a_time: false,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: true,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(
@@ -994,6 +999,7 @@ Project {
                                     one_at_a_time: true,
                                     exponential_leak: true,
                                     ignore_earlier_zone_losses: true,
+                                    other_options: [],
                                 },
                             ),
                             leakage: None,
@@ -1391,6 +1397,7 @@ Project {
                                     one_at_a_time: false,
                                     exponential_leak: false,
                                     ignore_earlier_zone_losses: false,
+                                    other_options: [],
                                 },
                             ),
                             leakage: Some(

@@ -288,7 +288,8 @@ class Loop:
 
     When obtained from Model.loops (structural), behavior_time_series is None.
     When obtained from a run (Run.loops, Model.analyze), it is the loop's share of
-    what all the loops of its partition did at each time step.
+    what all the loops of its partition did at each time step, or None for a loop
+    that has no score (:attr:`not_scored`).
 
     Immutable - modifying attributes will not change the model.
     """
@@ -325,7 +326,7 @@ class Loop:
     absolute loop score, with sign preserved (a balancing loop reads negative).
     Comparable across loops, so ``abs(...)`` ranks loops by dominance.
     None for structural loops; populated for loops from ``Run`` objects and
-    ``Model.analyze()``.
+    ``Model.analyze()``, but for one that has no score.
     """
 
     name: str | None = None
@@ -342,7 +343,8 @@ class Loop:
     score: NDArray[np.float64] | None = None
     """The loop's score at each step, the product of the scores of its links, before
     it is made a share of its partition: what says something of a loop that is alone
-    in its partition, whose share is 1 whatever it does. None for structural loops."""
+    in its partition, whose share is 1 whatever it does. None for structural loops, and
+    for one that has no score."""
 
     loop_count: int = 1
     """How many loops it is: more than one for those that the elements of an array
@@ -354,6 +356,12 @@ class Loop:
     little to speak of or were too many. The share of each is of what went on among
     the stocks that it feeds, and where those are its own that of all of them
     together is the mean of theirs."""
+
+    not_scored: str | None = None
+    """Why the loop has no score in any run, such as ``"passes a leak"``, or ``None`` for
+    one that has. The method has no rule for what leaks from a conveyor, nor for what
+    changes how one carries, such as its transit time: what the loop did is not known,
+    and no other loop's share counts it."""
 
     def __str__(self) -> str:
         """Return a human-readable string representation."""
@@ -379,7 +387,8 @@ class Loop:
         (the signed relative loop score in ``[-1, 1]``), so the result is in
         ``[0, 1]`` and comparable across loops -- a higher value means the loop
         is more dominant on average.
-        Returns None if behavior_time_series is not available (structural loops).
+        Returns None if behavior_time_series is not available (structural loops, and
+        one that has no score).
 
         Returns:
             Average importance score, or None if no behavioral data
@@ -404,7 +413,8 @@ class Loop:
         Computes the maximum of the absolute value of the behavior time series
         (the signed relative loop score in ``[-1, 1]``), so the result is in
         ``[0, 1]``: the peak share of partition activity this loop ever drives.
-        Returns None if behavior_time_series is not available (structural loops).
+        Returns None if behavior_time_series is not available (structural loops, and
+        one that has no score).
 
         Returns:
             Maximum importance score, or None if no behavioral data
@@ -468,8 +478,10 @@ class Analysis:
     the score of the first, so a lead changes hands no nearer than that."""
 
     note: str | None = None
-    """Why no loop has a score, of a run in which none was active, as in a model at
-    rest: ``loops`` then has those of the model's equations. None otherwise."""
+    """What there is to say of the scores of a run: why no loop has one, where none was
+    active, as in a model at rest, and ``loops`` has those of the model's equations; and
+    that each share is of the loops that have a score, where others have none
+    (:attr:`Loop.not_scored`). None otherwise."""
 
     analysis_error: str | None = None
     """Why there is no analysis, when the model does not compile or run. Every

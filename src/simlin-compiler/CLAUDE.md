@@ -14,6 +14,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   - `notes.rs` has what is to be said of a variable as it is written, whether or not anything uses it: a flow listed twice, an equation for no element, an element without one, an equation still to be written.
   - `reads.rs` is what reads what, as the person wrote it: before modules and functions are expanded, and of an equation that is wrong too.
   - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, a lookup in a table that is picked as the model runs, and the functions that give arrays.
+  - `conveyor.rs` writes the equations of a conveyor and of its flows (below).
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
 - `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
 - `machine.rs`: runs a program's instructions over one memory of numbers.
@@ -21,6 +22,25 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
   Running to the end is that loop with no step to stop at.
   A `History` is what a run was made from and every number it was given, enough to make it again.
 - `loops/`: the feedback loops of a run, which it is asked for after it is made ("Loops" below).
+
+## Conveyors
+
+A conveyor is one state that the machine keeps, its belt (`belt.rs`: the lots of material on it, each by how many steps it has still to ride), one operation that asks something of a belt (`Op::Belt`), and otherwise equations like any other (`lower/conveyor.rs`).
+
+- The conveyor itself is a variable that is what its belt holds, and the belt is a variable of a class of its own (`Class::Belt`), which is worked out at the end of a step like any other state.
+  So whatever reads a conveyor or one of its flows is put in order like any other equation, and conveyors that feed each other need no order among them.
+- What an equation asks of a belt never changes it.
+  The next belt is made beside the one that is, and they change places when every one has been made.
+- Everything is in amounts and not in rates, and a flow is what it moves in a step over the time step: whole units stay whole at any time step, and what one conveyor lets go is what the next takes in.
+- What enters is never less than nothing, and what may enter is worked out before it does (`Lower::inflows`); a belt takes what it is given.
+  What comes in by a port of its model has to be what it is outside, so where a conveyor may hold it back it is refused (`refuse_ports`).
+- What a belt cannot go on from stops the run (`belt::Why`, `Run::stopped`), which is the one way in which a run ends before its last step: the rows up to then are there, and `Compiled::why_stopped` has a sentence for each.
+- What an isee page says is cited beside the code that does it, by the title of the page; where the pages contradict each other, or say nothing, that says so.
+- What Stella has and this does not is refused with a sentence, never left out.
+
+`docs/design/conveyors.md` has what a conveyor does in prose, and `tests/conveyors.rs` holds it to that in a few lines each.
+`tests/rides.rs` is a conveyor by those rules alone, for `tests/reader.rs`, and `tests/many_conveyors.rs` holds random models to it, a hundred in the suite and 100,000 as a gate.
+There is no list of what the two may differ by: where they do, one of them is wrong.
 
 ## Units
 
@@ -94,6 +114,9 @@ Nothing is asked of a run before it is made, and one that nobody asks for its lo
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
   What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
 - `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
+- `conveyors.rs` has a conveyor as a step on the way round: a stock that its net flow changes, whose content moves what leaves at its end as if all on it were mixed (the reference, section 7.2).
+  The method has no rule for the other ways through one, a leak or what changes how it carries.
+  A link by those is `How::Unscored`: it has a sign and no score, and a loop with one is known from the structure, which says what it passes (`Loop::unscored`), and is not among a run's, which says that there are such and in which groups (`Loops::unscored`, `Group::leaves_out`).
 
 A `LoopSearch` is of a run, or of what the equations make (`of_structure`): those have no scores, and `settled.rs` says which links have a sign.
 A function there is one link however many it has inside, and of its ways one that does something goes before one that does nothing.
@@ -122,6 +145,7 @@ What holds there:
 - **Work is counted and not timed,** so an answer is the same on every machine; one that was cut short says so.
 
 `tests/loops_written_out.rs` holds the loops of random models to the definition: each score worked out by brute force over the model written out, by `tests/reader.rs`, and each cycle found by trying every path.
+  It does so for models with conveyors too (`many_conveyors::Maker`), a hundred in the suite and 20,000 as a gate.
 
 ## The words
 

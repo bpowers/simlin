@@ -17,6 +17,7 @@
 //! for its loops pays nothing.
 
 mod choose;
+mod conveyors;
 mod edges;
 mod links;
 mod periods;
@@ -32,6 +33,7 @@ mod tests;
 
 use std::sync::Arc;
 
+pub use conveyors::Unscored;
 pub use periods::{Period, periods};
 pub use report::{Family, Group, Link, Links, Loop, LoopSearch, Loops, Sign, Step, links};
 #[cfg(test)]
@@ -45,6 +47,7 @@ use crate::ir::VarId;
 use crate::lower::Class;
 use crate::order::{Often, order_again};
 use crate::run::{History, Run};
+use conveyors::Conveyors;
 use split::Role;
 
 /// A compiled project made ready to score.
@@ -59,6 +62,8 @@ struct Ready {
     order: Vec<u32>,
     /// What made each variable.
     roles: Vec<Role>,
+    /// Whether each variable is a stock, a conveyor being one.
+    stocks: Vec<bool>,
     /// The variable each place is of, [`NONE`] where it is of none that a link
     /// can touch.
     owner: Vec<VarId>,
@@ -75,21 +80,34 @@ impl Ready {
         let (mut flat, limits) = (compiled.flat().clone(), compiled.limits());
         let row = compiled.program().row;
         let changes = |v: VarId| compiled.program().slots[v.0 as usize].at < row;
+        let conveyors = Conveyors::open(&mut flat);
+        // What was added has no place there, and moves as what it is worked out from.
+        let count = compiled.flat().vars.len() as u32;
+        let changes = |v: VarId| v.0 >= count || changes(v);
         let on = if all {
             links::all_values(&flat)
         } else {
-            links::on_loops(&flat, &changes)
+            links::on_loops(&flat, &conveyors, &changes)
         };
-        let (roles, terms) = split::split(&mut flat, &on);
+        let (roles, terms) = split::split(&mut flat, &on, &conveyors.roles);
         let plan = order_again(&mut flat, limits).map_err(|_| too_large())?;
         let on = if all {
             links::all_values(&flat)
         } else {
-            links::on_loops(&flat, &|v| plan.often[v.0 as usize] == Often::Step)
+            links::on_loops(&flat, &conveyors, &|v| {
+                plan.often[v.0 as usize] == Often::Step
+            })
         };
         let at = places(&flat, &plan, &on);
         let equations = plan.once.iter().chain(&plan.step).copied();
-        let found = links::find(&flat, &at, &roles, &on, equations, &terms, all);
+        let within = links::Within {
+            flat: &flat,
+            p: &at,
+            roles: &roles,
+            conveyors: &conveyors,
+            on: &on,
+        };
+        let found = links::find(within, equations, &terms, all);
         let (program, again) = emit_again(&flat, &plan, limits, &on, &found.again);
         if program.image.len() as u64 > limits.numbers {
             return Err(too_large());
@@ -98,7 +116,12 @@ impl Ready {
         for (v, slot) in program.slots.iter().enumerate().filter(|(v, _)| on[*v]) {
             owner[slot.at as usize..][..slot.len as usize].fill(VarId(v as u32));
         }
+        let is_stock = |v: &crate::lower::Var| v.class == Class::Stock;
+        let mut stocks: Vec<bool> = flat.vars.iter().map(is_stock).collect();
+        let contents = conveyors.contents.iter();
+        contents.for_each(|e| stocks[e.var.0 as usize] = true);
         Ok(Ready {
+            stocks,
             links: found.links(&again),
             order: plan.once.iter().chain(&plan.step).copied().collect(),
             compiled: Arc::new(compiled.with(flat, program)),
@@ -132,11 +155,7 @@ impl Ready {
     }
 
     fn is_stock(&self, place: u32) -> bool {
-        let var = self
-            .compiled
-            .flat()
-            .vars
-            .get(self.owner[place as usize].0 as usize);
-        var.is_some_and(|v| v.class == Class::Stock)
+        let of = self.stocks.get(self.owner[place as usize].0 as usize);
+        of.is_some_and(|is| *is)
     }
 }

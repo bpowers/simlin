@@ -758,6 +758,7 @@ class TestCompatConveyorWireFormat:
                     "oneAtATime": True,
                     "exponentialLeak": True,
                     "ignoreEarlierZoneLosses": True,
+                    "otherOptions": ["fifo=true"],
                 }
             },
         }

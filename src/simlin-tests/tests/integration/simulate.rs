@@ -1988,8 +1988,7 @@ fn wasm_parity_hook(
 /// 2. **The VM is the oracle.** No reference series is checked in beside these
 ///    fixtures (no other SD tool writes the `simlin:`-flavoured queue XMILE we
 ///    parse), so there is no cross-simulator gate to clear. The VM's queue pass
-///    is the reference implementation of `docs/design/queues.md`, unit-tested in
-///    `queue_compile.rs`; what this harness adds is that every OTHER path --
+///    is unit-tested in `queue_compile.rs`; what this harness adds is that every OTHER path --
 ///    protobuf round-trip, XMILE round-trip, wasm lowering -- reproduces it
 ///    column-for-column, at the corpus comparator's existing epsilons.
 /// 3. **`ensure_results` iterates the VM baseline's offsets**, which for an
@@ -2112,26 +2111,22 @@ special_stock_tests! {
     simulates_queue_coupled_conveyor => "queue_coupled_conveyor.xmile",
 }
 
-/// The `test/conveyors/` model files that NEITHER backend can simulate, each with
-/// the `ErrorCode` that blocks it. Both are real, authoritative Stella models
-/// (CC BY 4.0, see the directory README), and neither is blocked by anything to do
-/// with the wasm backend:
+/// The `test/conveyors/` models that the bytecode VM and generated wasm do not
+/// have, each with the `ErrorCode` that says why. All three are real Stella models
+/// (see the directory's README), and simlin-compiler runs them: `conveyors.rs` has
+/// what is known of their numbers.
 ///
-/// - `covid19_severity.stmx` sums its belts' conveyor-driven leak flows into an aux,
-///   which the engine refuses with `ConveyorDrivenFlowRead` (GH #944).
-/// - `sir_social_distancing_mixnot.stmx` puts its conveyors in sub-models, which
-///   expansion never descends into (`ConveyorInSubmodelUnsupported`, GH #940).
-///
-/// [`blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason`] asserts the
-/// exact code rather than a bare `is_err()`, so resolving #944 or #940 turns this
-/// list RED and forces the fixture into [`CONVEYOR_CORPUS_FIXTURES`], instead of
-/// leaving it parked forever as a silently-tolerated "expected failure".
+/// - `covid19_severity.stmx` sums its belts' leaks in an auxiliary
+///   (`ConveyorDrivenFlowRead`).
+/// - `sir_social_distancing_mixnot.stmx` and `depreciate.stmx` have their
+///   conveyors in modules (`ConveyorInSubmodelUnsupported`).
 static BLOCKED_CONVEYOR_FIXTURES: &[(&str, ErrorCode)] = &[
     ("covid19_severity.stmx", ErrorCode::ConveyorDrivenFlowRead),
     (
         "sir_social_distancing_mixnot.stmx",
         ErrorCode::ConveyorInSubmodelUnsupported,
     ),
+    ("depreciate.stmx", ErrorCode::ConveyorInSubmodelUnsupported),
 ];
 
 /// The `.xmile`/`.stmx` model files in `dir`, sorted. Everything else in a fixture
@@ -2185,24 +2180,11 @@ fn queue_fixture_directory_is_fully_accounted_for() {
     assert_directory_accounted_for("../../test/queues", QUEUE_CORPUS_FIXTURES, &[]);
 }
 
-/// The two conveyor fixtures that cannot join the corpus, pinned on the EXACT
-/// `ErrorCode` that blocks each -- see [`BLOCKED_CONVEYOR_FIXTURES`]. A bare
-/// `is_err()` would keep passing if the fixture later failed for an unrelated
-/// reason, and would keep passing after #944/#940 are fixed; asserting the code
-/// makes the fixture's promotion to the corpus a test failure someone must act on.
-///
-/// Both backends are checked, because the block is in the SHARED dispatch
-/// (`queue_compile::compile_sim`) rather than in either backend: neither the VM nor
-/// the wasm lowering ever sees these models. That is the whole point -- a reader
-/// must not mistake "the engine refuses a real model" for "the wasm backend has a
-/// gap".
-///
-/// The wasm side asserts the CODE too, not merely `is_err()`. `compile_datamodel_to_artifact`
-/// wraps a dispatch failure as `Unsupported(format!("wasmgen: incremental compile failed:
-/// {{e:?}}"))`, and `Error`'s derived `Debug` carries the `ErrorCode` variant name, so the
-/// code is recoverable from the message. Without that check a blanket wasm-side conveyor
-/// reject -- exactly the thing this test's rustdoc claims to distinguish from a shared-dispatch
-/// block -- would satisfy `is_err()` and keep the test green.
+/// The fixtures that cannot join the corpus of this harness, held to the
+/// `ErrorCode` that keeps each out: a bare `is_err()` would pass for any other
+/// reason too. The VM and the wasm lowering share the dispatch that refuses them
+/// (`queue_compile::compile_sim`), so both are asked and both give that code,
+/// which the wasm entry point has in its message.
 #[test]
 fn blocked_conveyor_fixtures_stay_blocked_for_their_stated_reason() {
     for (name, expected_code) in BLOCKED_CONVEYOR_FIXTURES {

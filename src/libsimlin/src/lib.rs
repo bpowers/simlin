@@ -194,6 +194,10 @@ pub enum SimlinErrorCode {
     /// tool session's run (`simlin_tool_session_get_run`) reports it, where no
     /// such run is `DoesNotExist`.
     Interrupted = 46,
+    /// A run that began cannot go on from the time it has come to, which the
+    /// message says. `simlin_sim_get_stepcount` and `simlin_sim_get_series` have
+    /// the rows up to then.
+    RunStopped = 47,
 }
 
 impl TryFrom<u32> for SimlinErrorCode {
@@ -248,6 +252,7 @@ impl TryFrom<u32> for SimlinErrorCode {
             44 => Ok(SimlinErrorCode::ExpectedModule),
             45 => Ok(SimlinErrorCode::ExpectedIdent),
             46 => Ok(SimlinErrorCode::Interrupted),
+            47 => Ok(SimlinErrorCode::RunStopped),
             _ => Err(()),
         }
     }
@@ -334,6 +339,7 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             simlin_base::ErrorCode::ConveyorTransitTooLong => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorTransitNotDtMultiple => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLeakFractionsExceedOne => SimlinErrorCode::Generic,
+            simlin_base::ErrorCode::ConveyorLeakFractionOutsideRange => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorLtmDegraded => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorDrivenFlowRead => SimlinErrorCode::Generic,
             simlin_base::ErrorCode::ConveyorNotExpanded => SimlinErrorCode::Generic,
@@ -369,6 +375,8 @@ impl From<simlin_base::ErrorCode> for SimlinErrorCode {
             // A save step off the step grid likewise collapses to the wire
             // Generic code; the message says what the saved rows are.
             simlin_base::ErrorCode::SaveStepOffTheStepGrid => SimlinErrorCode::Generic,
+            simlin_base::ErrorCode::NotSimulated => SimlinErrorCode::NotSimulatable,
+            simlin_base::ErrorCode::RunStopped => SimlinErrorCode::RunStopped,
             simlin_base::ErrorCode::SubscriptOutOfRange => SimlinErrorCode::Generic,
         }
     }
@@ -498,11 +506,10 @@ pub struct SimlinProject {
     /// -- a run, the loops, what is wrong with the model -- keeps no one waiting,
     /// and an edit that lands meanwhile leaves it the contents it has.
     pub datamodel: OrderedMutex<ProjectContents>,
-    /// Whether anyone asked for the loops or the links of a run of this project. A
-    /// model with a conveyor or a queue then gets a warning that they have no
-    /// scores (`simlin_project_get_errors`), which is of no interest to one who
-    /// never asked for them (GH #466).
-    pub(crate) scores_requested: AtomicBool,
+    /// Whether anyone asked for the loops or the links of a run of this project. A name
+    /// that is of no loop is then told of (`simlin_project_get_errors`): whoever never
+    /// asks is not kept waiting for a search.
+    pub(crate) loops_requested: AtomicBool,
     pub ref_count: AtomicUsize,
 }
 
@@ -512,7 +519,7 @@ impl SimlinProject {
     pub(crate) fn new(datamodel: simlin_base::datamodel::Project) -> SimlinProject {
         SimlinProject {
             datamodel: OrderedMutex::new(Rank::Contents, ProjectContents::new(datamodel)),
-            scores_requested: AtomicBool::new(false),
+            loops_requested: AtomicBool::new(false),
             ref_count: AtomicUsize::new(1),
         }
     }
@@ -589,7 +596,7 @@ pub(crate) struct SimState {
     /// one that a reset makes.
     pub(crate) overrides: HashMap<usize, f64>,
     /// What `results` were made from, which is what their loops are worked out
-    /// from; `None` for a model with a conveyor or a queue.
+    /// from.
     pub(crate) history: Option<simlin_engine::loops::History>,
     /// The loops of what was run so far, once someone asked for them. Whatever
     /// moves the run or sets a value drops them.
@@ -738,6 +745,7 @@ pub(crate) unsafe fn drop_loop(loop_item: SimlinLoop) {
     drop_c_string(loop_item.name);
     drop_f64_array(loop_item.score, loop_item.score_len);
     drop_f64_array(loop_item.relative_score, loop_item.relative_score_len);
+    drop_c_string(loop_item.not_scored);
 }
 
 pub(crate) unsafe fn drop_link(link: &mut SimlinLink) {

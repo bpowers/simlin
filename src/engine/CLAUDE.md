@@ -74,12 +74,8 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
   `DirectBackend` demuxes every sim op on the entry's engine: a `'wasm'` handle has no native sim pointer (`ptr === 0`); it owns a `WebAssembly.Instance` plus decoded `WasmLayout`, drives the blob's exports directly (`run_to`/`reset`/`set_value`/`memory`), reads series strided from linear memory, and resolves caller names via `canonicalizeIdent`.
   `'vm'` (the default/absent case) calls libsimlin.
 - Worker path: an optional `engine` field on the `simNew` worker message (`worker-protocol.ts` / `-server.ts` / `-backend.ts`) threads selection through; it is purely additive and defaults to vm when absent.
-- Runtime errors on wasm: a wasm export cannot return a `Result`, so a blob that hits a simulation error (today only the conveyor belt pass's `ConveyorTransitTooLong` / `ConveyorTransitNotPositive`) abandons the failing step, records the error in an internal channel, and returns *normally*.
-  `DirectBackend` therefore polls the blob's `get_error()` after every `run_to` (`throwIfWasmRuntimeError`) and throws, so the wasm path cannot hand back a silently truncated series where the VM would have returned `Err`.
-  The channel is sticky until `reset`.
-  It reports the raw `ErrorCode` discriminant and conveyor plan index rather than the VM's message text, which needs the model's `ConveyorPlan` list (Rust-side only: `wasmgen::reconstruct_error`).
-  Reachable since GH #924 removed the wasm-side conveyor reject: a belt model compiles to wasm, and a non-positive or out-of-bound transit raises.
-  A queue-only or ordinary model still cannot raise (its blob elides the guards).
+- Runtime errors on wasm: a wasm export cannot return a `Result`, so a blob that hits a simulation error abandons the failing step, records the error, and returns normally; `DirectBackend` polls `get_error()` after each run and throws.
+  Only a conveyor can raise one, and no blob is made for a host of a model with a conveyor (it is refused with a sentence when the simulation is made), so none raises today.
   The decode half is unit-tested by the pure `decodeWasmError` tests.
 - `Sim.getLinks` and `Run.links` on a wasm sim hand the rows its module saved to `simlin_analyze_links_from_wasm_results`, which makes the run again to ask for its links, so they are those of the same run on the engine.
   The wasm sim retains its model pointer (`simlin_model_ref`/`unref` paired with `simNew`/`dispose`) so the from-wasm analysis FFI has a valid handle.

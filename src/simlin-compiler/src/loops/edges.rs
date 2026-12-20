@@ -18,6 +18,9 @@ pub struct Node {
     pub shown: bool,
     /// Whether it is part of another's equation, and no node of its own.
     pub hidden: bool,
+    /// Whether a way that comes from it is told by a function that it is of. One that is
+    /// not is told as if the equation read what the way comes from.
+    pub named: bool,
     pub stock: bool,
     /// Whether it is one element of several.
     pub element: bool,
@@ -359,7 +362,9 @@ impl Ways<'_> {
 /// is the strongest simple path (the reference, sections 6.3 and 6.4). Where the
 /// macro is an array of them, or a `PREVIOUS` in a sum takes an array, a source
 /// that several elements read moves them all at once: the ways through the
-/// elements are one edge too, and their scores add up.
+/// elements are one edge too, and their scores add up. So do those of a way that has no
+/// name, by what a conveyor keeps, and of the edge that it is told as: they are one
+/// thing to whoever reads of it.
 ///
 /// A loop that stays inside a macro goes with it. One from a variable back to
 /// itself is kept where it goes through a stock: `x` reading a smooth of itself
@@ -399,40 +404,55 @@ pub fn collapse(edges: Edges, nodes: &[Node], budget: &mut Budget) -> (Edges, bo
         known: Map::default(),
         budget,
     };
-    let mut kept = Edges::new(edges.rows, edges.signs);
     for (e, (from, to)) in edges.ends().enumerate() {
-        let series = edges.series(e as u32);
-        match (hidden(from), hidden(to)) {
-            (false, false) => {
-                kept.push(from, to, edges.of[e], series.iter().copied());
-            }
-            (false, true) => ways.walk(from, root(&mut part, to), to, series),
-            _ => {}
+        if !hidden(from) && hidden(to) {
+            ways.walk(from, root(&mut part, to), to, edges.series(e as u32));
         }
     }
-    // By the variable of the least of a part's places, which is one variable
-    // for the parts of one array.
-    let mut ways = ways.best;
-    let key = |w: &(Through, Vec<f64>)| (w.0.from, w.0.to, nodes[w.0.part as usize].variable);
-    ways.sort_by_key(key);
-    for same in ways.chunk_by_mut(|a, b| key(a) == key(b)) {
-        let Some(((way, series), rest)) = same.split_first_mut() else {
-            continue;
-        };
-        for (other, more) in rest {
-            if edges.signs {
-                agree(series, more, u64::from(other.part));
-                continue;
-            }
-            series.iter_mut().zip(more).for_each(|(sum, s)| *sum += *s);
+    let add = |all: &mut Vec<f64>, more: &[f64], number: u32| {
+        if edges.signs {
+            agree(all, more, u64::from(number));
+        } else {
+            all.iter_mut().zip(more).for_each(|(sum, s)| *sum += *s);
         }
+    };
+    // By the variable of the least of a part's places, which is one variable
+    // for the parts of one array; those that have no name are one.
+    let mut ways = ways.best;
+    let key = |w: &Through| {
+        let of = nodes[w.part as usize].variable;
+        let has_name = nodes[w.last as usize].named;
+        (w.from, w.to, if has_name { of } else { NONE })
+    };
+    ways.sort_by_key(|w| key(&w.0));
+    let mut told: Vec<(Through, Vec<f64>)> = Vec::new();
+    let mut nameless: Map<(u32, u32), usize> = Map::default();
+    for (way, series) in ways {
+        match told.last_mut().filter(|(last, _)| key(last) == key(&way)) {
+            Some((_, all)) => add(all, &series, way.part),
+            None => {
+                if !nodes[way.last as usize].named {
+                    nameless.insert((way.from, way.to), told.len());
+                }
+                told.push((way, series));
+            }
+        }
+    }
+    let mut kept = Edges::new(edges.rows, edges.signs);
+    let ends = edges.ends().enumerate();
+    for (e, (from, to)) in ends.filter(|&(_, (from, to))| !hidden(from) && !hidden(to)) {
+        let mut series = edges.series(e as u32).to_vec();
+        if let Some(n) = nameless.remove(&(from, to)) {
+            let (way, more) = &mut told[n];
+            add(&mut series, more, way.part);
+            more.clear();
+        }
+        kept.push(from, to, edges.of[e], series.into_iter());
+    }
+    for (way, series) in told.iter().filter(|(_, series)| !series.is_empty()) {
         if way.from != way.to || holds[way.part as usize] {
-            kept.push(
-                way.from,
-                way.to,
-                Of::Through(way.last),
-                series.iter().copied(),
-            );
+            let through = Of::Through(way.last);
+            kept.push(way.from, way.to, through, series.iter().copied());
         }
     }
     budget.spend(edges.numbers());

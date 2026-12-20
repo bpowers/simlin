@@ -197,8 +197,7 @@ fn a_plan_that_replaces_an_equation_leaves_the_model_as_it_is() {
 
 /// A plan that changes only the run specs runs the model's own program under
 /// them. The run is the one a model with those specs makes, bit for bit. A plan
-/// that replaces an equation has a copy of the project compiled, and so has a spec
-/// change on a model with a conveyor, whose expansion reads the specs.
+/// that replaces an equation has a copy of the project compiled.
 #[test]
 fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
     let project = inventory().build_datamodel();
@@ -244,10 +243,7 @@ fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
         equations: vec![equation("production", "10")],
         ..RunPlan::default()
     };
-    assert!(
-        equations.stages(&project, &model.name),
-        "an equation is compiled in a copy"
-    );
+    assert!(equations.stages(), "an equation is compiled in a copy");
 
     let conveyor = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -266,7 +262,7 @@ fn a_plan_of_run_specs_alone_runs_the_models_own_program() {
         },
         ..RunPlan::default()
     };
-    assert!(plan.stages(&host.project, &model.name));
+    assert!(!plan.stages());
     let shorter = execute(&mut host.workspace(), &model, &plan)
         .unwrap()
         .results;

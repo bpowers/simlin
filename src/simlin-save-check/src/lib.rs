@@ -568,6 +568,7 @@ struct ConveyorMeaning {
     one_at_a_time: bool,
     exponential_leak: bool,
     ignore_earlier_zone_losses: bool,
+    other_options: Vec<String>,
 }
 
 impl ConveyorMeaning {
@@ -583,6 +584,7 @@ impl ConveyorMeaning {
             one_at_a_time,
             exponential_leak,
             ignore_earlier_zone_losses,
+            other_options,
         } = conveyor;
         let optional = |text: &Option<String>| {
             text.as_deref()
@@ -599,6 +601,7 @@ impl ConveyorMeaning {
             one_at_a_time: *one_at_a_time,
             exponential_leak: *exponential_leak,
             ignore_earlier_zone_losses: *ignore_earlier_zone_losses,
+            other_options: other_options.clone(),
         }
     }
 }

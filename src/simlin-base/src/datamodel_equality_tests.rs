@@ -323,6 +323,7 @@ fn every_stock_and_flow_option_is_an_expression_text_with_its_role() {
             one_at_a_time: true,
             exponential_leak: false,
             ignore_earlier_zone_losses: false,
+            other_options: Vec::new(),
         }),
         ..Compat::default()
     };

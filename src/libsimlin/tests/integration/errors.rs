@@ -2,13 +2,13 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::ptr;
 
 use simlin::*;
 use simlin_engine::test_common::TestProject;
 
-use crate::common::{expect_error_code, expect_no_error, open_project_from_datamodel};
+use crate::common::{expect_no_error, open_project_from_datamodel};
 
 #[test]
 fn test_error_kind_equation_error() {
@@ -249,36 +249,10 @@ fn test_error_str() {
     }
 }
 
-/// Returns true if any error detail's message contains `needle`.
-///
-/// # Safety
-/// `all_errors` must be a valid non-null `SimlinError` pointer.
-unsafe fn any_detail_message_contains(all_errors: *const SimlinError, needle: &str) -> bool {
-    let count = simlin_error_get_detail_count(all_errors);
-    if count == 0 {
-        return false;
-    }
-    let details = simlin_error_get_details(all_errors);
-    let slice = std::slice::from_raw_parts(details, count);
-    slice.iter().any(|d| {
-        if d.message.is_null() {
-            return false;
-        }
-        CStr::from_ptr(d.message)
-            .to_str()
-            .map(|m| m.contains(needle))
-            .unwrap_or(false)
-    })
-}
-
-/// F2 regression: `simlin_project_get_errors` must NOT report the
-/// `QueueNotExpanded` guard error for a valid queue model. The queue fixtures
-/// emit no Error-severity diagnostic, so `get_errors` returns NULL (no errors).
-/// Before the `build_sim` dispatch, `get_errors` computed `vm_error` via the
-/// ordinary `compile_project_incremental`, which hit the guard and produced a
-/// spurious error for a model that simulates fine.
+/// A queue is opened and saved, and not simulated: `simlin_project_get_errors`
+/// says so once, of the queue.
 #[test]
-fn test_get_errors_queue_model_reports_none() {
+fn test_get_errors_says_that_a_queue_is_not_simulated() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
         .expect("parse queue_drain.xmile");
@@ -288,14 +262,17 @@ fn test_get_errors_queue_model_reports_none() {
         let mut err: *mut SimlinError = ptr::null_mut();
         let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
         assert!(err.is_null(), "out_error must be null");
-        assert!(
-            all_errors.is_null(),
-            "valid queue model must report no errors"
+        assert!(!all_errors.is_null());
+        assert_eq!(simlin_error_get_detail_count(all_errors), 1);
+        let detail = &*simlin_error_get_details(all_errors);
+        assert_eq!(detail.code, SimlinErrorCode::NotSimulatable);
+        let text = |p: *const std::ffi::c_char| CStr::from_ptr(p).to_str().unwrap();
+        assert_eq!(text(detail.variable_name), "waiting");
+        assert_eq!(
+            text(detail.details),
+            "queues are opened and saved, but not simulated"
         );
-
-        if !all_errors.is_null() {
-            simlin_error_free(all_errors);
-        }
+        simlin_error_free(all_errors);
         simlin_project_unref(proj);
     }
 }
@@ -336,10 +313,7 @@ fn test_get_errors_conveyor_model_has_no_not_expanded() {
 }
 
 /// A two-model XMILE whose main model instantiates `sub` as a module and whose
-/// `sub` model holds a `<conveyor>` stock. Conveyor/queue support is main-model
-/// only for now (an undocumented limitation, GH #940), so this must be rejected
-/// with a clear, user-facing limitation naming the stock and its model -- NOT the
-/// engine-internal "reached the ordinary compile path un-expanded" guard text.
+/// `sub` model holds a `<conveyor>` stock.
 const CONVEYOR_IN_SUBMODEL_XMILE: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
   <header><name>t</name><vendor>t</vendor><product version="1.0">t</product>
@@ -360,16 +334,10 @@ const CONVEYOR_IN_SUBMODEL_XMILE: &str = r#"<?xml version="1.0" encoding="utf-8"
   </model>
 </xmile>"#;
 
-/// F3: a conveyor stock in a NON-main (module-referenced) model is permanently
-/// un-simulatable (support is main-model only), and every FFI surface must
-/// surface a CLEAR, user-facing limitation rather than the engine-internal
-/// `ConveyorNotExpanded` guard text. Before the fix the all-models guard tripped
-/// with "reached the ordinary compile path un-expanded", which reads like an
-/// engine bug. This pins both `simlin_project_get_errors` (a sensible message
-/// naming the stock + model) and `simlin_sim_new` + run (surfaces the same error,
-/// never a panic or a silent success).
+/// A conveyor runs in a model that is used as a module as it does in the main
+/// model: 10 a month enter from 0 on, ride 4 months, and fill the belt to 40.
 #[test]
-fn test_submodel_conveyor_surfaces_clear_error() {
+fn test_a_conveyor_in_a_module_runs() {
     let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(
         CONVEYOR_IN_SUBMODEL_XMILE.as_bytes(),
     ))
@@ -377,53 +345,26 @@ fn test_submodel_conveyor_surfaces_clear_error() {
     let proj = open_project_from_datamodel(&datamodel);
 
     unsafe {
-        // get_errors: a real error, with a message naming the stock and its
-        // model, and NOT the internal un-expanded guard text.
         let mut err: *mut SimlinError = ptr::null_mut();
         let all_errors = simlin_project_get_errors(proj, &mut err as *mut *mut SimlinError);
-        assert!(err.is_null(), "out_error must be null");
-        assert!(
-            !all_errors.is_null(),
-            "a submodel conveyor must report an error"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "belt"),
-            "the error must name the offending stock"
-        );
-        assert!(
-            any_detail_message_contains(all_errors, "main model"),
-            "the error must state the main-model-only limitation"
-        );
-        assert!(
-            !any_detail_message_contains(all_errors, "un-expanded"),
-            "the error must NOT be the engine-internal un-expanded guard text"
-        );
-        simlin_error_free(all_errors);
+        assert!(err.is_null() && all_errors.is_null());
 
-        // simlin_sim_new + run: the sim is created (a latent vm_error), and
-        // running it surfaces the clear error -- never a panic or silent success.
-        let mut merr: *mut SimlinError = ptr::null_mut();
-        let model = simlin_project_get_model(proj, ptr::null(), &mut merr as *mut *mut SimlinError);
-        assert!(merr.is_null(), "get_model must succeed");
-        let mut serr: *mut SimlinError = ptr::null_mut();
-        let sim = simlin_sim_new(model, &mut serr as *mut *mut SimlinError);
-        assert!(!sim.is_null(), "sim handle is created");
-
-        let mut rerr: *mut SimlinError = ptr::null_mut();
-        simlin_sim_run_to_end(sim, &mut rerr as *mut *mut SimlinError);
-        assert!(
-            !rerr.is_null(),
-            "running a submodel-conveyor sim must surface an error"
+        let model = simlin_project_get_model(proj, ptr::null(), &mut err as *mut *mut SimlinError);
+        assert!(err.is_null(), "get_model must succeed");
+        let sim = simlin_sim_new(model, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null() && !sim.is_null());
+        simlin_sim_run_to_end(sim, &mut err as *mut *mut SimlinError);
+        assert!(err.is_null(), "it runs");
+        let name = std::ffi::CString::new("sub.belt").unwrap();
+        let mut value = 0.0;
+        simlin_sim_get_value(
+            sim,
+            name.as_ptr(),
+            &mut value,
+            &mut err as *mut *mut SimlinError,
         );
-        let msg = CStr::from_ptr(simlin_error_get_message(rerr))
-            .to_str()
-            .unwrap()
-            .to_string();
-        assert!(
-            !msg.contains("un-expanded"),
-            "run error must be the clear limitation, not the internal guard: {msg}"
-        );
-        simlin_error_free(rerr);
+        assert!(err.is_null());
+        assert_eq!(value, 40.0);
 
         simlin_sim_unref(sim);
         simlin_model_unref(model);
@@ -472,140 +413,8 @@ fn asking_for_loops_that_have_scores_adds_no_error() {
     }
 }
 
-/// A wasm module of a model, run to its end: the rows that it saved and its layout.
-unsafe fn wasm_run(model: *mut SimlinModel) -> (Vec<u8>, Vec<u8>) {
-    let (mut wasm, mut wasm_len) = (ptr::null_mut(), 0);
-    let (mut layout, mut layout_len) = (ptr::null_mut(), 0);
-    let mut err = ptr::null_mut();
-    simlin_model_compile_to_wasm(
-        model,
-        &mut wasm,
-        &mut wasm_len,
-        &mut layout,
-        &mut layout_len,
-        &mut err,
-    );
-    expect_no_error(err, "compiling to wasm");
-    let bytes = std::slice::from_raw_parts(layout, layout_len).to_vec();
-    simlin_free(wasm);
-    simlin_free(layout);
-    // Loops that have no scores are the model's, whatever was saved.
-    let number = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize;
-    (vec![0; number(0) * number(8) * 8], bytes)
-}
-
-/// The loops and the links of a model with a conveyor or a queue have no scores, and
-/// that is said to who asks for those of a run, whichever call asks, and to nobody
-/// before. A run on a wasm module has the same of them as a simulation.
-#[test]
-fn a_special_stocks_loops_have_no_scores_and_who_asks_for_them_is_told() {
-    type Ask = unsafe fn(*mut SimlinModel, *mut SimlinSim) -> usize;
-    unsafe fn loops(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let mut err = ptr::null_mut();
-        let loops = simlin_analyze_get_loops_runtime(sim, 0, &mut err);
-        expect_no_error(err, "the loops of a run");
-        let count = (*loops).count;
-        assert!((0..count).all(|i| (*(*loops).loops.add(i)).score.is_null()));
-        assert!(!(*loops).complete, "those through it are not among them");
-        simlin_free_loops(loops);
-        count
-    }
-    unsafe fn links(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let mut err = ptr::null_mut();
-        let links = simlin_analyze_get_links(sim, &mut err);
-        expect_no_error(err, "the links of a run");
-        let count = (*links).count;
-        assert!((0..count).all(|i| (*(*links).links.add(i)).score.is_null()));
-        simlin_free_links(links);
-        count
-    }
-    unsafe fn score(_: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let (mut err, mut written) = (ptr::null_mut(), 0);
-        let (mut into, id) = ([0.0; 4], CString::new("r1").unwrap());
-        let ask = simlin_analyze_get_relative_loop_score;
-        ask(
-            sim,
-            id.as_ptr(),
-            into.as_mut_ptr(),
-            4,
-            &mut written,
-            &mut err,
-        );
-        expect_error_code(err, SimlinErrorCode::DoesNotExist, "there is none");
-        written
-    }
-    unsafe fn loops_from_wasm(model: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let (slab, layout) = wasm_run(model);
-        let mut err = ptr::null_mut();
-        let ask = simlin_analyze_loops_from_wasm_results;
-        let (at, len) = (layout.as_ptr(), layout.len());
-        let loops_of = ask(model, slab.as_ptr(), slab.len(), at, len, &mut err);
-        expect_no_error(err, "the loops of a module's run");
-        let count = (*loops_of).count;
-        simlin_free_loops(loops_of);
-        assert_eq!(count, loops(model, sim));
-        count
-    }
-    unsafe fn links_from_wasm(model: *mut SimlinModel, sim: *mut SimlinSim) -> usize {
-        let (slab, layout) = wasm_run(model);
-        let mut err = ptr::null_mut();
-        let ask = simlin_analyze_links_from_wasm_results;
-        let (at, len) = (layout.as_ptr(), layout.len());
-        let links_of = ask(model, slab.as_ptr(), slab.len(), at, len, &mut err);
-        expect_no_error(err, "the links of a module's run");
-        let count = (*links_of).count;
-        simlin_free_links(links_of);
-        assert_eq!(count, links(model, sim));
-        count
-    }
-    let asks: [Ask; 5] = [loops, links, score, loops_from_wasm, links_from_wasm];
-    for (xml, stock) in [
-        (
-            include_str!("../../../../test/conveyors/minimal_conveyor.xmile"),
-            "conveyor stock",
-        ),
-        (
-            include_str!("../../../../test/queues/queue_drain.xmile"),
-            "queue stock",
-        ),
-    ] {
-        let datamodel =
-            simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes())).unwrap();
-        for (i, ask) in asks.into_iter().enumerate() {
-            let project = open_project_from_datamodel(&datamodel);
-            unsafe {
-                let mut err = ptr::null_mut();
-                let is_told = || {
-                    let mut err = ptr::null_mut();
-                    let errors = simlin_project_get_errors(project, &mut err);
-                    expect_no_error(err, "get_errors");
-                    let said = !errors.is_null()
-                        && any_detail_message_contains(errors, stock)
-                        && any_detail_message_contains(errors, "is degraded");
-                    simlin_error_free(errors);
-                    said
-                };
-                let model = simlin_project_get_model(project, ptr::null(), &mut err);
-                expect_no_error(err, "get_model");
-                let sim = simlin_sim_new(model, &mut err);
-                expect_no_error(err, "sim_new");
-                simlin_sim_run_to_end(sim, &mut err);
-                expect_no_error(err, "running it");
-                simlin_free_loops(simlin_analyze_get_loops(model, &mut err));
-                expect_no_error(err, "the model's loops");
-                assert!(!is_told(), "nobody asked for a score: {stock}, {i}");
-                ask(model, sim);
-                assert!(is_told(), "{stock}, {i}");
-                simlin_sim_unref(sim);
-                simlin_model_unref(model);
-                simlin_project_unref(project);
-            }
-        }
-    }
-}
-
 /// The two spec-mandated compile-time conveyor advisories -- transit time not
-/// an integer multiple of dt (docs/design/conveyors.md §4.1) and constant
+/// an integer multiple of dt (docs/design/conveyors.md) and constant
 /// linear leak fractions summing above 1 (§5.1) -- must reach callers through
 /// `simlin_project_get_errors` as Warning-severity details, with NO sim
 /// created: they ride the same diagnostic accumulator as the unit
@@ -688,7 +497,7 @@ fn test_get_errors_surfaces_conveyor_spec_warnings() {
             })
         };
 
-        let (transit, transit_msg) = find("not an integer multiple")
+        let (transit, transit_msg) = find("not a whole number of time steps")
             .expect("the ConveyorTransitNotDtMultiple warning must be present");
         assert_eq!(
             transit.severity,
@@ -696,20 +505,20 @@ fn test_get_errors_surfaces_conveyor_spec_warnings() {
             "the transit-quantization advisory must carry Warning severity through the FFI"
         );
         assert!(
-            transit_msg.contains("effective transit time of 1.25"),
+            transit_msg.contains("rides 5 of them, which is 1.25"),
             "the transit warning must report the effective transit time 1.25: {transit_msg}"
         );
 
-        let (leaks, leak_msg) = find("leak fractions")
-            .expect("the ConveyorLeakFractionsExceedOne warning must be present");
+        let (leaks, leak_msg) =
+            find("its leaks").expect("the ConveyorLeakFractionsExceedOne warning must be present");
         assert_eq!(
             leaks.severity,
             SimlinErrorSeverity::Warning,
             "the leak-fraction-sum advisory must carry Warning severity through the FFI"
         );
         assert!(
-            leak_msg.contains("sum to 1.2,"),
-            "the leak warning must report the fraction sum 1.2: {leak_msg}"
+            leak_msg.contains("of 0.7 and 0.5, are to take more than all"),
+            "the leak warning must report the fractions: {leak_msg}"
         );
 
         simlin_error_free(all_errors);

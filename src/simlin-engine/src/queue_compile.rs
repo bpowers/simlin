@@ -1648,8 +1648,7 @@ pub(crate) fn build_compiled_fresh(
 ///
 /// `special` is what a caller needs in order to reason about LTM: the expansion
 /// path compiles a different `SourceProject` (with the LTM overlay `Off`), so a
-/// special-stock model carries no LTM instrumentation
-/// ([`crate::simulation::Simulation::has_loop_scores`]).
+/// special-stock model carries no LTM instrumentation.
 #[derive(Debug)]
 pub struct SimBuild {
     /// The salsa memo's own `Arc`, on both paths: the `Vm` takes the same one,
@@ -1751,7 +1750,6 @@ mod db_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::build_sim;
     use simlin_base::common::Ident;
     use std::io::BufReader;
 
@@ -1784,41 +1782,6 @@ mod tests {
         let mut vm = build_vm(project, &main).expect("build queue vm");
         vm.run_to_end().expect("run");
         vm
-    }
-
-    /// F2: `build_sim` routes a queue model
-    /// through the special expansion build path, while the ordinary
-    /// `compile_project_incremental` still (correctly) rejects an un-expanded
-    /// queue with the `QueueNotExpanded` guard. This pins that the dispatch --
-    /// not a weakened guard -- is what lets every non-`sim_new` caller simulate a
-    /// queue model.
-    #[test]
-    fn build_sim_routes_queue_around_the_guard() {
-        let project = parse(QUEUE_DRAIN);
-        let main = project.models[0].name.clone();
-
-        let mut db = crate::db::SimlinDb::default();
-        let sync = crate::db::sync_from_datamodel_incremental(&mut db, &project, None);
-
-        // The ordinary incremental compile path MUST still reject the un-expanded
-        // queue -- the guard's whole purpose (docs/design/queues.md §10.3).
-        let guard_err = crate::db::compile_project_incremental(
-            &db,
-            sync.project,
-            &main,
-            crate::db::LtmOverlay::Off,
-        )
-        .expect_err("ordinary compile must reject an un-expanded queue");
-        assert_eq!(
-            guard_err.code,
-            simlin_base::common::ErrorCode::QueueNotExpanded
-        );
-
-        // `build_sim` routes around it via the special build path and produces a
-        // runnable VM whose queue stock simulates.
-        let mut vm = build_sim(&project, &main).expect("build_sim compiles a queue model");
-        vm.run_to_end().expect("queue model runs");
-        assert!(vm.series(&Ident::new("waiting")).is_some());
     }
 
     #[test]
@@ -1955,20 +1918,6 @@ mod tests {
   </model>
 </xmile>"#;
 
-    /// Compile `project` through `build_sim` (what every
-    /// caller other than `simlin_sim_new` uses) and return the expected error.
-    fn build_sim_err(project: &datamodel::Project) -> simlin_base::common::Error {
-        let main = project
-            .models
-            .iter()
-            .find(|m| m.name == "main")
-            .expect("a main model")
-            .name
-            .clone();
-        build_sim(project, &main)
-            .expect_err("a special stock outside the main model must be rejected")
-    }
-
     #[test]
     fn conveyor_in_submodel_rejected_by_build_compiled() {
         let project = parse(CONVEYOR_IN_SUBMODEL);
@@ -1981,13 +1930,6 @@ mod tests {
     }
 
     #[test]
-    fn conveyor_in_submodel_rejected_by_build_sim() {
-        let project = parse(CONVEYOR_IN_SUBMODEL);
-        let err = build_sim_err(&project);
-        assert_eq!(err.code, ErrorCode::ConveyorInSubmodelUnsupported);
-    }
-
-    #[test]
     fn queue_in_submodel_rejected_by_build_compiled() {
         let project = parse(QUEUE_IN_SUBMODEL);
         let err = build_compiled_fresh(&project, "main")
@@ -1996,13 +1938,6 @@ mod tests {
         let details = err.details.expect("a diagnostic message");
         assert!(details.contains("waiting"), "names the stock: {details}");
         assert!(details.contains("sub"), "names the model: {details}");
-    }
-
-    #[test]
-    fn queue_in_submodel_rejected_by_build_sim() {
-        let project = parse(QUEUE_IN_SUBMODEL);
-        let err = build_sim_err(&project);
-        assert_eq!(err.code, ErrorCode::QueueInSubmodelUnsupported);
     }
 
     /// The SPECIAL build path (a main-model conveyor routes through
@@ -2059,7 +1994,8 @@ mod tests {
         // the guard scans every synced model, so it can never slip through as a
         // silently-mis-simulated plain stock.
         let project = parse(CONVEYOR_IN_DEAD_MODEL);
-        let err = build_sim_err(&project);
+        let err = build_compiled_fresh(&project, "main")
+            .expect_err("a conveyor in a model that nothing uses must be rejected");
         assert_eq!(err.code, ErrorCode::ConveyorInSubmodelUnsupported);
         let details = err.details.expect("a diagnostic message");
         assert!(details.contains("dead"), "names the dead model: {details}");
@@ -2544,15 +2480,6 @@ mod tests {
         assert_eq!(err.code, ErrorCode::StockBothConveyorAndQueue);
         let details = err.details.expect("a diagnostic message");
         assert!(details.contains("belt"), "names the stock: {details}");
-    }
-
-    #[test]
-    fn stock_with_both_conveyor_and_queue_markers_rejected_by_build_sim() {
-        let project = parse(BOTH_MARKERS_STOCK);
-        let main = project.models[0].name.clone();
-        let err =
-            build_sim(&project, &main).expect_err("build_sim must reject a both-marked stock");
-        assert_eq!(err.code, ErrorCode::StockBothConveyorAndQueue);
     }
 
     #[test]
@@ -4415,13 +4342,5 @@ mod tests {
             "names both original spellings: {details}"
         );
         assert!(details.contains("main"), "names the model: {details}");
-    }
-
-    #[test]
-    fn duplicate_canonical_idents_rejected_by_build_sim() {
-        let project = parse(DUPLICATE_FLOW_CONVEYOR);
-        let main = project.models[0].name.clone();
-        let err = build_sim(&project, &main).expect_err("build_sim must reject the duplicate pair");
-        assert_eq!(err.code, simlin_base::common::ErrorCode::DuplicateVariable);
     }
 }

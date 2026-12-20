@@ -43,7 +43,7 @@ struct Stored {
     sha256: &'static str,
 }
 
-const STORED: [Stored; 12] = [
+const STORED: [Stored; 13] = [
     // One of everything the schema defines, written by the schema that has
     // `Model.sim_specs`, `View.sketch_compat` and the sketch fields of
     // `ViewElementCompat`.
@@ -77,6 +77,13 @@ const STORED: [Stored; 12] = [
         name: "queue-coupled-conveyor",
         bytes: "protobuf-compat/queue-coupled-conveyor.pb",
         sha256: "9114eccd7970a995f58b805e5751d8f38881e368c8938c39d4ab33d8b8c5635c",
+    },
+    // A conveyor with an option that has no meaning here
+    // (`Variable.Conveyor.other_options`).
+    Stored {
+        name: "depreciate",
+        bytes: "protobuf-compat/depreciate.pb",
+        sha256: "26ec06907a22ee4db5d344326bb2ab8f1099dc242890033923e4b8d6f0af282a",
     },
     Stored {
         name: "modules",

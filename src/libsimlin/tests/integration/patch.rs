@@ -194,10 +194,9 @@ fn test_project_apply_patch_upsert_flow() {
     }
 }
 
-/// `simlin_project_apply_patch` with `allow_errors=false` accepts a benign edit to
-/// a queue model. A check of the edit that compiled the model without expanding
-/// its queue would refuse every one (`QueueNotExpanded`), and the model could
-/// never be edited.
+/// `simlin_project_apply_patch` with `allow_errors=false` ACCEPTS a benign edit to
+/// a model with a queue. That it does not simulate is said among the collected
+/// errors and is no reason to refuse the edit, or no such model could be edited.
 #[test]
 fn test_project_apply_patch_queue_model_accepts_benign_edit() {
     let xml = include_str!("../../../../test/queues/queue_drain.xmile");
@@ -241,7 +240,12 @@ fn test_project_apply_patch_queue_model_accepts_benign_edit() {
             out_error.is_null(),
             "benign edit to a queue model must not be rejected"
         );
-        assert!(collected_errors.is_null(), "no errors expected");
+        assert_eq!(
+            simlin_error_get_detail_count(collected_errors),
+            1,
+            "that the queue is not simulated is said"
+        );
+        simlin_error_free(collected_errors);
 
         let project_locked = (*proj).datamodel.lock().unwrap();
         let model = project_locked.get_model("main").unwrap();
@@ -251,6 +255,37 @@ fn test_project_apply_patch_queue_model_accepts_benign_edit() {
         );
         drop(project_locked);
 
+        simlin_project_unref(proj);
+    }
+}
+
+/// What is wrong with a model that has a queue still rejects a patch.
+#[test]
+fn test_project_apply_patch_queue_model_rejects_what_is_wrong() {
+    let xml = include_str!("../../../../test/queues/queue_drain.xmile");
+    let datamodel = simlin_formats::open_xmile(&mut std::io::BufReader::new(xml.as_bytes()))
+        .expect("parse queue_drain.xmile");
+    let proj = open_project_from_datamodel(&datamodel);
+    let patch = br#"{"models": [{"name": "main", "ops": [{"type": "upsertAux", "payload":
+        {"aux": {"name": "probe", "equation": "there_is_none"}}}]}]}"#;
+
+    unsafe {
+        let mut out_error: *mut SimlinError = ptr::null_mut();
+        simlin_project_apply_patch(
+            proj,
+            patch.as_ptr(),
+            patch.len(),
+            false,
+            false,
+            ptr::null_mut(),
+            &mut out_error,
+        );
+        assert!(!out_error.is_null());
+        assert_eq!(
+            simlin_error_get_code(out_error),
+            SimlinErrorCode::UnknownDependency
+        );
+        simlin_error_free(out_error);
         simlin_project_unref(proj);
     }
 }

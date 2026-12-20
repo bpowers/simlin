@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::arithmetic::STEP_TOLERANCE;
+use crate::belt::Belts;
 use crate::compiled::Compiled;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::machine::{self, Kept, Shared};
@@ -125,6 +126,8 @@ pub struct Run {
     /// since with the step that it has it from.
     first: Vec<(u32, f64)>,
     later: Vec<(u64, u32, f64)>,
+    /// Why it cannot go on from the step it stands at, if it cannot.
+    stopped: Option<Box<Finding>>,
     /// Whether what is worked out once has to be again, for a number that was
     /// given since.
     stale: bool,
@@ -154,8 +157,10 @@ pub struct History {
     pub(crate) specs: Specs,
     pub(crate) first: Vec<(u32, f64)>,
     pub(crate) later: Vec<(u64, u32, f64)>,
-    /// The step it stood at.
+    /// How many steps it took, and whether the last of them is one that it could not
+    /// go on from.
     pub(crate) step: u64,
+    pub(crate) stopped: bool,
 }
 
 /// A step of a run with every value worked out for it, before it is taken.
@@ -205,9 +210,16 @@ impl Run {
             return Err(finding(FindingKind::TooLarge, message));
         }
         let stocks = vec![0.0; p.stocks.len as usize];
+        if let Some(wrong) = compiled
+            .needs_euler()
+            .filter(|_| specs.method != Method::Euler)
+        {
+            return Err(Box::new(wrong));
+        }
         let kept = Kept {
             hints: vec![0; p.hints as usize],
             delays: vec![(Vec::new(), 0); p.delays as usize],
+            belts: Belts::new(p.belts.len, limits, (grid.last + 1) as f64),
         };
         Ok(Run {
             memory: vec![0.0; p.image.len()],
@@ -217,6 +229,7 @@ impl Run {
             given: Vec::new(),
             first: Vec::new(),
             later: Vec::new(),
+            stopped: None,
             stale: false,
             started: false,
             step: 0,
@@ -253,12 +266,14 @@ impl Run {
         } else {
             &self.given
         };
+        let stopped = self.started && self.stopped.is_some();
         History {
             compiled: self.compiled.clone(),
             specs: self.specs.clone(),
             first: first.clone(),
             later: self.later.clone(),
-            step: self.step,
+            step: self.step + u64::from(stopped),
+            stopped,
         }
     }
 
@@ -271,9 +286,9 @@ impl Run {
     /// and in every run of this after a [`Run::reset`]. Says whether it is one:
     /// nothing else can be given a value.
     pub fn set(&mut self, place: u32, value: f64) -> bool {
-        if !self.compiled.is_number(place) {
+        let Some(place) = self.compiled.number_at(place) else {
             return false;
-        }
+        };
         self.given.retain(|g| g.0 != place);
         self.given.push((place, value));
         self.change(place, value);
@@ -340,6 +355,7 @@ impl Run {
     pub fn reset(&mut self) {
         (self.started, self.step, self.saved) = (false, 0, 0);
         self.later.clear();
+        self.stopped = None;
         self.rows.clear();
         self.before.clear();
         self.past = 0;
@@ -361,7 +377,8 @@ impl Run {
 
     /// Takes every step before step `limit`, a count of steps, and stands at
     /// the next one, its values worked out by the numbers as they are given
-    /// now. A run that is over takes none and stays as it is.
+    /// now. A run that is over takes none and stays as it is, and so does one that
+    /// cannot go on, which says so each time it is asked to.
     pub fn to_step(&mut self, limit: f64) -> Result<(), Box<Finding>> {
         self.watch(limit, &mut |_| ())
     }
@@ -388,6 +405,9 @@ impl Run {
 
     /// The initial values, if the run has not started.
     fn begin(&mut self) -> Result<(), Box<Finding>> {
+        if let Some(why) = &self.stopped {
+            return Err(why.clone());
+        }
         if self.started {
             return Ok(());
         }
@@ -402,13 +422,26 @@ impl Run {
         self.memory[..4].copy_from_slice(&[start, dt, start, stop]);
         self.kept.hints.fill(0);
         self.kept.delays.fill((Vec::new(), 0));
+        let steps = (self.grid.last + 1) as f64;
+        self.kept.belts = Belts::new(p.belts.len, self.compiled.limits(), steps);
         self.phase(Phase::Start);
-        if let Some(wrong) = self.compiled.crowded(&self.memory) {
-            return Err(Box::new(wrong));
-        }
+        self.go_on()?;
+        self.compiled
+            .make_room(&self.memory, &mut self.kept.belts)?;
         (self.started, self.stale) = (true, true);
         self.first.clone_from(&self.given);
         Ok(())
+    }
+
+    /// Whether what was just worked out has a meaning. A conveyor finds out only
+    /// as the model runs that what enters it rides for no time.
+    fn go_on(&mut self) -> Result<(), Box<Finding>> {
+        let Some(stopped) = self.kept.belts.stopped else {
+            return Ok(());
+        };
+        let why = Box::new(self.compiled.why_stopped(stopped, &self.memory));
+        self.stopped = Some(why.clone());
+        Err(why)
     }
 
     fn phase(&mut self, phase: Phase) {
@@ -416,6 +449,7 @@ impl Run {
         let shared = Shared {
             places: &p.places,
             tables: &p.tables,
+            shapes: &p.shapes,
         };
         machine::run(
             instructions(p, phase),
@@ -459,6 +493,7 @@ impl Run {
         }
         if states.len as usize > stocks {
             self.phase(Phase::Lag);
+            self.go_on()?;
         }
         self.memory
             .copy_within(next..next + states.len as usize, from);
@@ -513,6 +548,11 @@ impl Run {
     /// values to read.
     pub fn is_started(&self) -> bool {
         self.started
+    }
+
+    /// Why it cannot go on, if it cannot.
+    pub fn stopped(&self) -> Option<&Finding> {
+        self.stopped.as_deref()
     }
 
     /// How many rows it has saved.

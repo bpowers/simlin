@@ -9,9 +9,11 @@
 //! are grouped first, and only links between places that feed each other are
 //! laid out, so an array that feeds no loop costs nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::conveyors::{self, Conveyors, Unscored};
 use super::split::{Role, Terms};
+use crate::belt;
 use crate::dims::NONE;
 use crate::emit::Again;
 use crate::ir::{
@@ -42,6 +44,9 @@ pub enum How {
     Sum,
     /// The target is a stock and its source its net flow.
     Stock,
+    /// The same of a conveyor. One that is full takes in what it lets go, but for
+    /// rounding, which is no change ([`super::score::MOVES`]).
+    Belt,
     /// The target is its source one step ago, or as long ago as the place this
     /// far past the target holds.
     Lag(Option<u32>),
@@ -51,6 +56,9 @@ pub enum How {
     /// The target adds up terms, whose equation is worked out with the sources
     /// moved.
     Terms(u32),
+    /// There is a link and no rule for its score ([`super::conveyors`]). Its weight is
+    /// its sign, or no number where it has none.
+    Unscored(Unscored),
 }
 
 /// Links scored together. Where an equation is worked out, no value of it reads
@@ -164,7 +172,7 @@ impl By {
 
 /// The variables that can be on a loop: those in a group that feed each other.
 /// `changes` says whether a computed value can from step to step.
-pub fn on_loops(flat: &Flat, changes: &dyn Fn(VarId) -> bool) -> Vec<bool> {
+pub fn on_loops(flat: &Flat, conveyors: &Conveyors, changes: &dyn Fn(VarId) -> bool) -> Vec<bool> {
     let moves = |v: VarId| match flat.var(v).class {
         Class::Value => changes(v),
         Class::Stock | Class::Previous | Class::Delayed => true,
@@ -173,13 +181,14 @@ pub fn on_loops(flat: &Flat, changes: &dyn Fn(VarId) -> bool) -> Vec<bool> {
     let mut edges = Vec::new();
     for v in (0..flat.vars.len() as u32).map(VarId).filter(|&v| moves(v)) {
         for e in flat.equations(flat.var(v).equations) {
-            flat.exprs.reads(e.x, &mut |r, _| {
+            conveyors.reads(flat, e.x, &mut |r| {
                 if moves(r) {
                     edges.push((r.0, v.0));
                 }
             });
         }
     }
+    conveyors.links(flat, &mut |from, to| edges.push((from.0, to.0)));
     let group = grouped(flat.vars.len(), edges.iter().copied());
     group.iter().map(|&g| g != NONE).collect()
 }
@@ -208,22 +217,32 @@ pub struct Found {
     cut: bool,
 }
 
+/// What links are found in: a flat project and what made each of its variables.
+#[derive(Clone, Copy)]
+pub struct Within<'a> {
+    pub flat: &'a Flat,
+    /// A program that has a place for each variable that `on` holds.
+    pub p: &'a Program,
+    pub roles: &'a [Role],
+    pub conveyors: &'a Conveyors,
+    pub on: &'a [bool],
+}
+
 /// The links between the variables that `on` holds: all of them, or only those a
-/// loop can use. `plan` are the equations that give those values, and `p` is a
-/// program that has a place for each variable that it holds.
-pub fn find(
-    flat: &Flat,
-    p: &Program,
-    roles: &[Role],
-    on: &[bool],
-    plan: impl Iterator<Item = u32>,
-    terms: &[Terms],
-    all: bool,
-) -> Found {
+/// loop can use. `plan` are the equations that give those values.
+pub fn find(within: Within, plan: impl Iterator<Item = u32>, terms: &[Terms], all: bool) -> Found {
+    let Within {
+        flat,
+        p,
+        roles,
+        conveyors,
+        on,
+    } = within;
     let mut f = Finder {
         flat,
         p,
         roles,
+        conveyors,
         on,
         again: Vec::new(),
         families: Vec::new(),
@@ -261,7 +280,11 @@ pub fn find(
         let done = |point| to(point) == NONE || summed[to(point) as usize];
         // A part is no node: what it reads is read by the equation it is of.
         let is_node = on[v] && roles[v] != Role::Part;
-        if !is_node || (0..equation.points()).all(done) {
+        if !is_node || conveyors.is_content(equation.var) || (0..equation.points()).all(done) {
+            continue;
+        }
+        if let Op::Belt(..) = flat.exprs.op(equation.x) {
+            f.belt(equation, &to);
             continue;
         }
         let mut added = Vec::new();
@@ -286,6 +309,13 @@ pub fn find(
             let to = |point| own + flat.element(equation, point);
             f.equation(equation, how, None, reads(flat, equation), &to);
         }
+    }
+
+    for equation in conveyors.contents.iter().filter(|e| on[e.var.0 as usize]) {
+        let own = p.slots[equation.var.0 as usize].at;
+        f.equation(equation, How::Belt, None, reads(flat, equation), &|point| {
+            own + point
+        });
     }
 
     let ends = f.families.iter().flat_map(|(_, pairs)| pairs);
@@ -330,6 +360,7 @@ struct Finder<'a> {
     flat: &'a Flat,
     p: &'a Program,
     roles: &'a [Role],
+    conveyors: &'a Conveyors,
     on: &'a [bool],
     again: Vec<Vec<u32>>,
     families: Vec<(How, Vec<Pair>)>,
@@ -402,6 +433,50 @@ impl<'a> Finder<'a> {
                     .map(|r| (parts.len(), Read { weight, ..r })),
             );
         }
+    }
+
+    /// Adds the links into what a belt is asked, which is all of an equation.
+    fn belt(&mut self, equation: &'a Equation, to: &dyn Fn(u32) -> u32) {
+        let exprs = &self.flat.exprs;
+        let Op::Belt(part, of, access, args) = exprs.op(equation.x) else {
+            return;
+        };
+        let read = |of, access, weight| Read {
+            of,
+            access,
+            weight,
+            across: 0,
+            any: false,
+        };
+        let args = exprs.args(args);
+        let port = args.first().map(|&x| exprs.op(x));
+        let mut unscored = Vec::new();
+        let mut by = Unscored::Slats;
+        if part == belt::Part::Out && port == Some(Op::Const(0.0)) {
+            let mixed = self.conveyors.mixed(self.flat, of);
+            self.equation(
+                equation,
+                How::Stock,
+                None,
+                vec![read(mixed, access, 1.0)],
+                to,
+            );
+            let c = &self.flat.conveyors[self.flat.var(of).tables.0 as usize];
+            unscored.extend(c.sample.map(|v| read(v, access, f64::NAN)));
+        } else {
+            let conveyor = self.flat.of_belt(of);
+            unscored.push(read(conveyor, access, conveyors::sign_of(part)));
+            if part == belt::Part::Out {
+                by = Unscored::Leak;
+            }
+        }
+        for (k, &x) in args.iter().enumerate() {
+            // The more a leak's own fraction is, the more it takes.
+            let is_own = port == Some(Op::Const(k as f64));
+            let weight = if is_own { 1.0 } else { f64::NAN };
+            exprs.reads(x, &mut |of, access| unscored.push(read(of, access, weight)));
+        }
+        self.equation(equation, How::Unscored(by), None, unscored, to);
     }
 
     /// Adds an equation's links, those from one variable together. `to` is the
@@ -482,6 +557,14 @@ impl<'a> Finder<'a> {
                 }
                 same
             });
+            let how = match (how, self.conveyors.unscored(same[0].1.of)) {
+                (_, None) => how,
+                (How::Unscored(_), Some((by, _))) => How::Unscored(by),
+                (_, Some((by, sign))) => {
+                    found.iter_mut().for_each(|l| l.weight = sign);
+                    How::Unscored(by)
+                }
+            };
             self.families.push((how, found));
         }
     }
@@ -517,6 +600,16 @@ impl Found {
 }
 
 impl Links {
+    /// What the links that have no score go by, each once.
+    pub fn unscored(&self) -> Vec<Unscored> {
+        let some = self.moves.iter().filter(|m| m.links.0 < m.links.1);
+        let by = some.filter_map(|m| match m.how {
+            How::Unscored(by) => Some(by),
+            _ => None,
+        });
+        by.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// Adds links to be scored together, from pairs in the order of their
     /// sources and then their targets.
     fn add(&mut self, how: How, pairs: &[Pair]) {

@@ -983,8 +983,14 @@ pub fn ltm_series(results: &Results, name: &str, slot: usize) -> Vec<f64> {
     results.iter().map(|row| row[offset]).collect()
 }
 
-/// Every model file under `test/`, sorted, by its path from the checkout's
-/// root.
+/// Model files that the corpus has had since the sweeps that break its models
+/// made their lists. They come last: where a model is broken goes by its place, and
+/// one more in the middle would have every other after it broken elsewhere. Add
+/// one at the end.
+const ADDED: [&str; 1] = ["test/conveyors/depreciate.stmx"];
+
+/// Every model file under `test/`, sorted but for those that are [`ADDED`], by
+/// its path from the checkout's root.
 pub fn corpus() -> Vec<String> {
     let root = std::path::PathBuf::from("../..");
     let mut files = Vec::new();
@@ -1007,5 +1013,6 @@ pub fn corpus() -> Vec<String> {
         }
     }
     files.sort();
+    files.sort_by_key(|file| ADDED.iter().position(|added| file == added));
     files
 }

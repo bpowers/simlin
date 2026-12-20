@@ -29,6 +29,7 @@ mod array_values;
 mod broken_equations;
 mod build_determinism;
 mod compiler_vector;
+mod conveyors;
 mod diagram;
 mod element_subscripts;
 mod field_edits;

@@ -115,6 +115,14 @@ impl Lower<'_> {
         )
     }
 
+    /// Tells of what is wrong with the tables of a variable that something is
+    /// looked up in. Of others that is no more than a warning.
+    pub fn look_at_tables(&mut self, v: VarId) {
+        for (text, fault) in self.faults_of(v).to_vec() {
+            self.report(v, text, &fault);
+        }
+    }
+
     /// Which of a variable's tables a reference reads: one that is worked out as
     /// the model runs is for [`Lower::pick_table`].
     pub fn table_access(
@@ -126,9 +134,7 @@ impl Lower<'_> {
         span: Span,
     ) -> Lowered<Access> {
         if self.flat.var(v).class == Class::Table {
-            for (text, fault) in self.faults_of(v).to_vec() {
-                self.report(v, text, &fault);
-            }
+            self.look_at_tables(v);
         }
         if self.is_one_empty(self.flat.var(v).tables) {
             let message = format!("{} has no points to look up in", self.name_in(cx.scope, v));
@@ -161,7 +167,7 @@ impl Lower<'_> {
 
     /// Where a reference reads its variable, one index for each of the
     /// variable's dimensions.
-    fn access(
+    pub fn access(
         &mut self,
         cx: &Context,
         v: VarId,

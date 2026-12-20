@@ -496,6 +496,49 @@ fn a_graphical_function_type_the_reader_does_not_know_opens_as_continuous_and_is
     );
 }
 
+/// A conveyor's attributes are kept whatever they are, so what is not kept is an
+/// element that the reader does not know, and what one element of an arrayed
+/// conveyor has of its own.
+#[test]
+fn what_a_conveyor_has_and_simlin_has_not_is_reported() {
+    let known = "<len>3</len><capacity>4</capacity><in_limit>5</in_limit>\
+                 <sample>1</sample><arrest>0</arrest>";
+    let belt = |own: &str, option: &str| {
+        let stock = format!(
+            "<stock name=\"belt\"><dimensions><dim name=\"D\"/></dimensions>\
+             <element subscript=\"a\"><eqn>0</eqn>{own}</element>\
+             <outflow>out</outflow><conveyor fifo=\"true\">{known}{option}</conveyor></stock>\
+             <flow name=\"out\"><dimensions><dim name=\"D\"/></dimensions></flow>"
+        );
+        file_with(&stock, "", "").replace(
+            "<model>",
+            "<dimensions><dim name=\"D\"><elem name=\"a\"/></dim></dimensions><model>",
+        )
+    };
+    assert_eq!(report(&belt("", "")), NO_WARNINGS);
+    assert_eq!(
+        report(&belt("", "<fifo/>")),
+        [
+            "1 conveyor option in the model is not one Simlin has, so the model runs without it: \
+          'fifo on belt'"
+        ]
+    );
+    for own in ["<len>2</len>", "<conveyor><len>2</len></conveyor>"] {
+        let tag = if own.starts_with("<len") {
+            "len"
+        } else {
+            "conveyor"
+        };
+        assert_eq!(
+            report(&belt(own, "")),
+            [format!(
+                "1 conveyor option of one element in the model is not kept, so every element \
+                 has the conveyor's own: '{tag} on belt[a]'"
+            )]
+        );
+    }
+}
+
 /// `<gf discrete="...">` is a draft-format spelling (the corpus's
 /// `test_lookups_no-indirect.xmile`, written by go-xmile, has
 /// `discrete="false"`), not XMILE 1.0's. What `discrete="true"` asks for is

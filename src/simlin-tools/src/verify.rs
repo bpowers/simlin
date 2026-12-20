@@ -628,9 +628,14 @@ fn check(
                 .strongest
                 .map(|key| session.evidence.loop_id(&key))
                 .unwrap_or_default();
+            let of = if lead.leaves_out {
+                "what the loops of its partition that have a score did"
+            } else {
+                "its partition's loop activity"
+            };
             Err(format!(
-                "{loop_id} held {} of its partition's loop activity between {from} and {to} in \
-                 run '{}'; {strongest} held the most, {}",
+                "{loop_id} held {} of {of} between {from} and {to} in run '{}'; {strongest} held \
+                 the most, {}",
                 rounded_share(lead.share),
                 run.name,
                 rounded_share(lead.largest)

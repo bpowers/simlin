@@ -27,7 +27,7 @@ Each subcommand declares exactly the arguments it accepts.
 | `gen-stdlib` | Generate Rust stdlib code | `--stdlib-dir`, `--output` |
 | `vdf-dump` | Pretty-print VDF file contents | positional `PATH` |
 
-`--ltm` lists the run's loops on STDERR, the most important first, with the sign, the mean share and the variables of each and under it those of an array's elements, says how many there are where not all are listed, and then which led when (`loop_report`), and has the diagnostics say where a model's loops have no scores.
+`--ltm` lists the run's loops on STDERR, the most important first, with the sign, the mean share and the variables of each and under it those of an array's elements, says how many there are where not all are listed, and then which led when (`loop_report`), with `not scored: passes a leak` for a loop that has no score.
 
 `render` writes what `simlin_project_render_svg` / `simlin_project_render_scene` return, for the view the file holds: a model without a view is refused rather than laid out, so the output always describes the diagram on disk (the FFI entry points lay out a viewless model transiently).
 
@@ -39,7 +39,7 @@ Commands that read model files (`simulate`, `convert`, `equations`, `render`, `d
 ## Diagnostic reporting
 
 Every diagnostic goes to **STDERR**, warnings included: STDOUT carries the TSV result table, and interleaving a diagnostic would corrupt a redirected or piped run (the same rule the MDL export warnings follow, #856).
-The severity is not signalled by the stream but by the message itself -- `simlin_engine::errors` words each summary line from the diagnostic's own `DiagnosticSeverity`, so `--ltm` on a conveyor model prints `warning in model 'main': ...conveyor_ltm_degraded...` while a genuine equation error prints `error in model 'main' variable 'x': ...` and a bad `<units>` declaration prints `units error in model ...` (GH #919).
+The severity is not signalled by the stream but by the message itself -- `simlin_engine::errors` words each summary line from the diagnostic's own `DiagnosticSeverity`, so a conveyor whose transit time is no whole number of steps prints `warning in model 'main' ...` while a genuine equation error prints `error in model 'main' variable 'x': ...` and a bad `<units>` declaration prints `units error in model ...` (GH #919).
 The word tracks severity, not the kind of diagnostic, so an advisory is always scannable as one.
 
 A diagnostic that points at a span is printed WITH that span: `collect_formatted_errors` renders the offending equation and underlines `start..end` beneath it, so `1 +` prints its own text above `error in model 'main' variable 'bad': unrecognized_eof`.

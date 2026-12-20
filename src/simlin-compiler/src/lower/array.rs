@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use super::equation::{Context, Where};
 use super::reference::{Read, Star};
 use super::{Class, Equation, Lower, Lowered, Target, Var, fault, set_of};
+use crate::belt::Part;
 use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
@@ -36,7 +37,13 @@ struct Made {
 }
 
 impl Lower<'_> {
-    pub fn reduction(&mut self, cx: &Context, function: Function, arg: NodeId) -> Lowered<ExprId> {
+    pub fn reduction(
+        &mut self,
+        cx: &Context,
+        function: Function,
+        arg: NodeId,
+        span: Span,
+    ) -> Lowered<ExprId> {
         let inside = Context {
             alone: matches!(self.ast.node(arg), Node::Index(..)),
             ..cx.clone()
@@ -46,7 +53,7 @@ impl Lower<'_> {
             if function != Function::Stddev || l.axes.inner.ranges.is_empty() {
                 return Ok(x);
             }
-            let mean = l.reduction(cx, Function::Mean, arg)?;
+            let mean = l.reduction(cx, Function::Mean, arg, span)?;
             let away = l.flat.exprs.binary(Binary::Sub, x, mean);
             Ok(l.flat.exprs.binary(Binary::Mul, away, away))
         })?;
@@ -56,13 +63,23 @@ impl Lower<'_> {
             return Ok(self.within(function, x, along, &inner.ranges));
         }
         let reducer = match function {
-            Function::Sum => Reducer::Sum,
-            Function::Prod => Reducer::Product,
-            Function::Mean => Reducer::Mean,
-            Function::Max => Reducer::Max,
-            Function::Min => Reducer::Min,
-            Function::Stddev => Reducer::Stddev,
-            _ => {
+            // Of what is on a conveyor that is its own value.
+            Function::Sum => return Ok(self.flat.exprs.push(Op::Reduce(Reducer::Sum, along, x))),
+            Function::Prod => Some(Reducer::Product),
+            Function::Mean => Some(Reducer::Mean),
+            Function::Max => Some(Reducer::Max),
+            Function::Min => Some(Reducer::Min),
+            Function::Stddev => Some(Reducer::Stddev),
+            _ => None,
+        };
+        if along != 0 {
+            self.not_both(cx.scope, arg, span)?;
+        } else if let Some(x) = self.of_slats(x, reducer.map_or(Part::Size, Part::Each), span)? {
+            return Ok(x);
+        }
+        let reducer = match reducer {
+            Some(reducer) => reducer,
+            None => {
                 let size = bits(along).map(|a| f64::from(self.axes[a].len)).product();
                 return Ok(self.flat.exprs.number(size));
             }
@@ -535,7 +552,7 @@ impl Lower<'_> {
             Node::Star | Node::StarOf(_) | Node::Range(..) | Node::Position(_) => {
                 unreachable!("only a subscript is one of these")
             }
-            Node::Number(_) => Vec::new(),
+            Node::Number(_) | Node::List(_) => Vec::new(),
         }
     }
 

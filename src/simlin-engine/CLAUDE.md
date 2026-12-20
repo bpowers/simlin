@@ -13,23 +13,23 @@ Design references:
 - [Incremental compilation](/docs/design/2026-02-21-incremental-compilation.md) -- the historical design record of the salsa pipeline and symbolic bytecode
 - [Engine performance](/docs/design/engine-performance.md) -- the measured profile and how to measure a change
 - [Loops That Matter](/docs/design/ltm--loops-that-matter.md) -- the bytecode compiler's loop analysis: LTM data structures, synthetic variables, discovery
-- [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- special stock specifications
+- [Conveyors](/docs/design/conveyors.md) and [queues](/docs/design/queues.md) -- what each does, and where that is from
 - [XMILE v1.0](/docs/reference/xmile-v1.0.html) -- the interchange spec; grep it before claiming what it says
 - [Rust standards](/docs/dev/rust.md) -- error handling, test time budgets, the one-integration-harness rule
 
 ## Which engine runs a model
 
 Two compilers make a model run: [simlin-compiler](/src/simlin-compiler/CLAUDE.md), in one batch from the contents of the project, and the bytecode pipeline below, through the salsa database.
-simlin-compiler runs every model and finds the loops of its runs, except that the bytecode VM runs one with a conveyor or a queue.
-`simulation::runs_on_bytecode` is the one place that decides it; there is no setting and no second try.
+simlin-compiler runs every model and finds the loops of its runs; the bytecode VM runs none for a host.
+There is no setting and no second try.
 
 - `simulation/mod.rs` is what a host simulates with: a `Compilation` (what a model comes to and everything there is to say of its project, which a host can keep while the contents stay the same), a `Simulation` (a model ready to run, any number of times), and a `Run` (which stops at any step, is read and given other numbers, and goes on).
   Each answers alike whichever engine is behind it.
   All of it is worked out from the contents of the project, and no host has a database.
-  A project with a conveyor or a queue has one made for it and dropped, for as long as the bytecode pipeline is what runs it.
   `build_sim` is a run in one call.
 - `simulation/loops.rs` (`simlin_engine::loops`) is the feedback loops of a run and of a model as every host shows them: simlin-compiler finds and scores them, and what is added here is what a person calls them and which are listed as one ("Loops" below).
-- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models but for the parts of a conveyor, whose units `simulation/units.rs` has checked as variables of their own.
+- `simulation/project.rs` gives simlin-compiler a project, and is all that knows both data models.
+  Queues are opened, shown, edited and saved, and not simulated: `not_run` there is the one place that says so, a sentence for the variable that has one (`ErrorCode::NotSimulated`), for which no edit is refused.
 - `simulation/findings.rs` puts what simlin-compiler finds into the product's own words and codes, and adds what is of the project as a document (a save step that is no whole number of steps).
   A host asks `simulation::diagnostics` or `Compilation::diagnostics`, never `collect_all_diagnostics`, which says what the bytecode compiler lacks as if the model lacked it.
 - `simulation/units.rs` is what a host is told of units, which simlin-compiler checks whichever engine runs the model.
@@ -38,7 +38,8 @@ simlin-compiler runs every model and finds the loops of its runs, except that th
   The helper variables that the bytecode pipeline makes (`$⁚...`) are in its results alone.
 - What needs the bytecode itself asks for it by name, `simulation::bytecode`: the WebAssembly that simlin-wasmgen makes of it.
   A model that simlin-compiler refuses is refused there too: the bytecode compiler alone reads some arrays by place.
-- `simulation::reads` is what each variable of a model reads, by the names its texts have, for the diagram's links, the layout and the agent tools.
+  So is a model with a conveyor, which the bytecode compiler has other rules for ([conveyors.md](/docs/design/conveyors.md)).
+- `simulation::reads` is what each variable of a model reads, by the names its texts have, a conveyor's options among them, for the diagram's links, the layout and the agent tools.
 - `simulation::key` (`simulation/key.rs`) is a project as a simulation reads it, as a number: hosts compare it through libsimlin's `simlin_project_get_simulation_key` before simulating again, and the agent tools keep runs fresh by it.
   Every type of the datamodel is destructured there without `..`, leaving out what no run reads (diagrams, notes, sectors, units, uids; a pinned loop's description; a table's y scale, and its x scale beside written x points), so a field that is added is a compile error until the key says whether it counts.
   `simulation/key_tests.rs` takes each type's field list from a pattern that must name them all (`fields!`, `variants!`) and fails for a field or variant with no row.
@@ -69,9 +70,10 @@ There is no mode, and no list of loops that a host has to choose between because
 - **Where nobody has a run, one is made to see the signs** (`Compilation::loops`, `Compilation::links`): of a link whose equation settles no sign what is told is what a run with the model's own values shows, and a loop has the sign of its links.
   A loop that has a link that did nothing there, or was of both signs, has none.
   A model that does not run, or would for more than about a second, has what the equations settle, and those of a `Simulation` are the equations' alone.
-- A model with a conveyor or a queue has no scores.
-  Its loops are those of its structure that pass none, and they and its links are what the bytecode compiler has (`Compilation::loops`, `Compilation::links`).
-  The links of a model that does not compile are what its variables read, with no signs.
+- **A loop that the method has no rule for has no score, and is listed and says why** (`LoopSummary::not_scored`, "passes a leak", which every host shows in this one form): one that passes a leak of a conveyor, or what says how a conveyor carries ([conveyors.md](/docs/design/conveyors.md)).
+  It comes from the model's structure, after the loops that acted; where that has too many loops to list, the simplest twenty come with the run (`FEW_UNSCORED`), and `LoopAnalysis::leaves_out_unscored` says that there are more.
+  Shares are then of what the others did, which `LoopAnalysis::note` says wherever shares are shown, with the partition (`LoopPartition::leaves_out`).
+- The links of a model that does not compile are what its variables read, with no signs.
 
 ## Compilation pipeline
 
@@ -302,7 +304,7 @@ Everything else is tracked queries:
 
 ## Loops That Matter (LTM) in the bytecode compiler
 
-What this section describes is behind no answer of a product, but for the loops of a model with a conveyor or a queue, which are its structure's: a run's loops are simlin-compiler's ("Loops" above).
+What this section describes is behind no answer of a product: a run's loops are simlin-compiler's ("Loops" above).
 Its scores are what simlin-tests' `two_engines_loops` holds those to.
 
 LTM instruments a model with synthetic variables (link scores, loop scores, aggregate nodes, module pathway and composite scores) that are compiled through the same fragment pipeline as user variables and read back after simulation.
@@ -363,6 +365,8 @@ Rules:
 
 ## Special stocks: conveyors and queues
 
+This is the bytecode pipeline's own way with them, which no host runs a model by ("Which engine runs a model"); tests compare it with simlin-compiler's.
+The sections of the design documents that its code names are those of commit 2c26ecde, the specifications it was written to.
 A conveyor or queue stock is not compiled directly.
 `conveyor_compile::expand_conveyors` and `queue_compile::expand_queues` rewrite the datamodel into ordinary stocks, hidden container auxes, and driven flows, clearing the markers; the expanded project is synced into the db's second input slot and compiled incrementally like any other; `resolve_plans` binds the names to slots; and the VM runs the native per-step passes (`conveyor.rs`, `queue.rs`) between Flows and Stocks, interleaving a queue that feeds a discrete conveyor (`CouplingTable`).
 `compile_project_incremental` rejects a surviving marker: an internal error in the main model, `*InSubmodelUnsupported` elsewhere.

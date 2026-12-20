@@ -201,8 +201,11 @@ const RI_BELT_N_SLATS: u32 = 1;
 /// [`compile_simulation_with_plans`]). An incremental-compile failure or an
 /// unsupported construct surfaces as [`WasmGenError`].
 ///
-/// A CONVEYOR or QUEUE model routes through the shared special-stock dispatch
-/// (`simlin_engine::queue_compile::compile_sim`) -- the same one the VM takes -- so the
+/// It is for tests: no host is given a blob of a model with a CONVEYOR or a QUEUE,
+/// whose numbers would be the bytecode compiler's and not a run's
+/// (`simlin_engine::simulation::bytecode`). Here such a model routes through the
+/// bytecode compiler's special-stock dispatch
+/// (`simlin_engine::queue_compile::compile_sim`), so the
 /// expanded project and the resolved [`ConveyorPlan`]/[`QueuePlan`]s are
 /// byte-identical to the VM's, and [`super::belt`]/[`super::passes`] lower the
 /// belt and FIFO passes into the blob. There is no up-front special-stock reject
@@ -233,14 +236,20 @@ pub fn compile_datamodel_to_artifact(
     // (under the requested overlay), a special-stock model to the expansion build
     // path. Going through it rather than reimplementing the dispatch is what
     // guarantees the wasm blob simulates the SAME expanded project the VM does.
-    let build = simlin_engine::simulation::bytecode(
-        &mut db,
-        sync.project,
-        datamodel,
-        model_name,
-        simlin_engine::db::LtmOverlay::from(ltm_enabled),
-    )
-    .map_err(|e| {
+    let overlay = simlin_engine::db::LtmOverlay::from(ltm_enabled);
+    let is_special = datamodel.models.iter().any(|m| {
+        simlin_engine::conveyor_compile::project_has_conveyor(datamodel, &m.name)
+            || simlin_engine::queue_compile::project_has_queue(datamodel, &m.name)
+            || m.variables.iter().any(
+                |v| matches!(v, simlin_base::datamodel::Variable::Flow(f) if f.compat.overflow),
+            )
+    });
+    let compile = if is_special {
+        simlin_engine::queue_compile::compile_sim
+    } else {
+        simlin_engine::simulation::bytecode
+    };
+    let build = compile(&mut db, sync.project, datamodel, model_name, overlay).map_err(|e| {
         WasmGenError::Unsupported(format!("wasmgen: incremental compile failed: {e:?}"))
     })?;
     compile_simulation_with_plans(&build.compiled, &build.conveyor_plans, &build.queue_plans)

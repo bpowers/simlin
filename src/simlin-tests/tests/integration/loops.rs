@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use simlin_base::datamodel::{LoopMetadata, Variable};
 use simlin_engine::loops::{
     LinkPolarity, LoopAnalysis, LoopPolarity, LoopSummary, analyze, links_of,
 };
@@ -15,7 +16,7 @@ use simlin_engine::simulation::{Compilation, Simulation};
 use simlin_engine::test_common::TestProject;
 
 use crate::test_helpers::corpus;
-use crate::two_engines::{is_special, open};
+use crate::two_engines::open;
 
 fn loops_of(path: &str) -> LoopAnalysis {
     let project = open(path).expect("the model opens");
@@ -289,6 +290,74 @@ fn a_long_run_is_scored_at_some_of_its_rows_and_at_the_right_times() {
     }
 }
 
+/// A model of an epidemic whose tests are leaks of its conveyors has too many loops to
+/// list those of its structure. The simplest that have no score are listed with the
+/// run's all the same, and any that the model names, each under a number of its own.
+#[test]
+fn the_simplest_loops_without_a_score_are_listed_of_a_large_model() {
+    let mut project = open("test/conveyors/covid19_severity.stmx").expect("the model opens");
+    let main = project.default_model_name().to_string();
+    let named = [
+        "asymptomatic_testing",
+        "effective_asymptomatic_test_rate",
+        "testing_not_contagious",
+        "testing_positive",
+        "recent_testing_positive",
+    ];
+    let model = &mut project.models[0];
+    let mut uids = Vec::new();
+    model.variables.rewrite(|all| {
+        for (v, n) in all.iter_mut().zip(1..) {
+            if named.contains(&&*simlin_base::canonicalize(v.get_ident())) {
+                uids.push(n);
+            }
+            match v {
+                Variable::Stock(s) => s.uid = Some(n),
+                Variable::Flow(f) => f.uid = Some(n),
+                Variable::Aux(a) => a.uid = Some(n),
+                Variable::Module(m) => m.uid = Some(n),
+            }
+        }
+    });
+    assert_eq!(uids.len(), named.len());
+    model.loop_metadata = vec![LoopMetadata {
+        uids,
+        deleted: false,
+        name: "Tracing".to_string(),
+        description: String::new(),
+    }];
+    let run = analyze(&Compilation::new(&project, &main), None);
+    assert!(run.has_scores() && run.leaves_out_unscored());
+    let list = run.list();
+    let (scored, others): (Vec<&LoopSummary>, _) = list.loops.iter().partition(|l| l.is_scored());
+    assert_eq!((scored.len(), others.len(), list.total), (17, 20, None));
+    let tracing = others.iter().find(|l| l.name.as_deref() == Some("Tracing"));
+    let tracing = tracing.expect("it has a name");
+    assert_eq!(
+        tracing.not_scored.as_deref(),
+        Some("passes a leak fraction")
+    );
+    let deaths = others
+        .iter()
+        .find(|l| l.variables()[0] == "contagious_deaths");
+    let deaths = deaths.expect("those who die leave");
+    assert_eq!(deaths.not_scored.as_deref(), Some("passes a leak"));
+    assert_eq!(
+        (deaths.polarity, deaths.loops),
+        (LoopPolarity::Balancing, 4)
+    );
+    let numbers: std::collections::BTreeSet<&str> = list.loops.iter().map(|l| &l.id[1..]).collect();
+    assert_eq!(numbers.len(), list.loops.len());
+    for l in &list.loops {
+        assert!(
+            l.id.starts_with(['r', 'b', 'u']),
+            "it is of the run: {}",
+            l.id
+        );
+        assert_eq!(run.find(&l.id).as_ref().map(|l| &l.chain), Ok(&l.chain));
+    }
+}
+
 /// How many links and loops of a model have a sign without a run, how many have
 /// none, and each whose sign a run shows to be another, or to be both.
 #[derive(Default)]
@@ -314,7 +383,7 @@ impl Signs {
 }
 
 fn signs_of(path: &str) -> Option<Signs> {
-    let project = open(path).filter(|p| !is_special(p))?;
+    let project = open(path)?;
     let main = &project.default_model()?.name;
     let simulation = Simulation::compile(&project, main).ok()?;
     let mut run = simulation.run().ok()?;

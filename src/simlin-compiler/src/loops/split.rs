@@ -16,6 +16,7 @@
 //! themselves when it is scored, for then elements that are each read by a term
 //! of their own can be moved together ([`Terms`]).
 
+use crate::belt::Part;
 use crate::function::Function;
 use crate::ir::{
     AXES, Access, AxisId, AxisSet, ExprId, Op, Reducer, Renumber, VarId, bits, points,
@@ -23,6 +24,7 @@ use crate::ir::{
 use crate::lower::{Class, Equation, Flat, Target, Var, set_of};
 use crate::names::Map;
 use crate::order::Often;
+use crate::project::ConveyorOption;
 use crate::share::Values;
 
 /// What made a variable, where it was not in the project as compiled.
@@ -41,6 +43,10 @@ pub enum Role {
     Taken,
     /// A reduction in an equation that a person wrote, by its function.
     Reducer(Function),
+    /// An option of a conveyor.
+    Option(ConveyorOption),
+    /// What a conveyor keeps besides its belt.
+    Kept,
 }
 
 /// An equation that is a sum or a mean of more than the elements of a variable:
@@ -75,7 +81,10 @@ struct Split<'a> {
 
 /// Splits the equations of the variables that `on` holds. Says what made each
 /// variable there is then, and has the terms of the sums among them.
-pub fn split(flat: &mut Flat, on: &[bool]) -> (Vec<Role>, Vec<Terms>) {
+///
+/// `given` are the roles of what was added to it already, and what of that is over an
+/// equation of its own.
+pub fn split(flat: &mut Flat, on: &[bool], given: &Map<VarId, Role>) -> (Vec<Role>, Vec<Terms>) {
     // What gives a whole array is made too, but is all of its equation.
     let is_array = |e: &Equation| matches!(flat.exprs.op(e.x), Op::Array(..));
     let is_part = |var: &Var| {
@@ -90,7 +99,11 @@ pub fn split(flat: &mut Flat, on: &[bool]) -> (Vec<Role>, Vec<Terms>) {
         }
     };
     let mut s = Split {
-        roles: flat.vars.iter().map(role).collect(),
+        roles: {
+            let all = (0..).map(VarId).zip(&flat.vars);
+            all.map(|(v, var)| given.get(&v).copied().unwrap_or_else(|| role(var)))
+                .collect()
+        },
         known: Map::default(),
         values: Values::new(flat),
         often: vec![Often::Step; flat.vars.len()],
@@ -124,7 +137,7 @@ impl Split<'_> {
         let is_written = self.flat.var(equation.var).written;
         let is_node = class == Class::Value && one_for_each && is_written;
         let role = match (class, self.flat.exprs.op(x)) {
-            (_, op) if reduction(op).is_some() && !is_node => reduction(op).map(Role::Reducer),
+            (_, op) if of_its_own(op).is_some() && !is_node => of_its_own(op),
             (Class::Value, _) | (_, Op::Const(_) | Op::Nowhere(..)) => None,
             (_, Op::Load(v, a)) if self.is_place(v, a) => None,
             (Class::Stock, _) => Some(Role::Net),
@@ -146,8 +159,8 @@ impl Split<'_> {
         self.flat.exprs.parts(x, &mut |x| parts.push(x));
         for x in parts {
             self.inside(e, x);
-            if let Some(function) = reduction(self.flat.exprs.op(x)) {
-                self.hoist(e, x, Role::Reducer(function));
+            if let Some(role) = of_its_own(self.flat.exprs.op(x)) {
+                self.hoist(e, x, role);
             }
         }
     }
@@ -269,11 +282,21 @@ impl Split<'_> {
     }
 }
 
+/// What a part of an equation is that is a step of its own: one that makes one value
+/// of many, or that asks something of a conveyor's belt.
+fn of_its_own(op: Op) -> Option<Role> {
+    if let Op::Belt(Part::Out | Part::Slat, ..) = op {
+        return Some(Role::Taken);
+    }
+    reduction(op).map(Role::Reducer)
+}
+
 /// The function that an operation makes one value of many by.
 fn reduction(op: Op) -> Option<Function> {
     let reducer = match op {
         Op::Select(..) => return Some(Function::VectorSelect),
-        Op::Reduce(reducer, ..) => reducer,
+        Op::Belt(Part::Size, ..) => return Some(Function::Size),
+        Op::Reduce(reducer, ..) | Op::Belt(Part::Each(reducer), ..) => reducer,
         _ => return None,
     };
     Some(match reducer {

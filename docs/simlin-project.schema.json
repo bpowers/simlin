@@ -423,6 +423,13 @@
         },
         "ignoreEarlierZoneLosses": {
           "type": "boolean"
+        },
+        "otherOptions": {
+          "description": "Options that a file gives the conveyor and that have no meaning here, each\nas `name=value`.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [

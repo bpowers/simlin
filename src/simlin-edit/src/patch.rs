@@ -508,10 +508,9 @@ fn canonicalize_stock_references(stock: &mut datamodel::Stock) {
 /// (`docs/reference/xmile-v1.0.html`, "Stocks") says inflows "appear with
 /// multiple tags in inflow-priority order (if the order of inflow to the stock
 /// is important)", and that a queue's "outflows have a priority order and MAY
-/// have the `<overflow/>` option set on all but the first outflow". The engine
-/// reads both: a queue serves its outflows in list order
-/// (`docs/design/queues.md` section 3.3), and a conveyor admits its coupled
-/// inflows in list order.
+/// have the `<overflow/>` option set on all but the first outflow". A conveyor
+/// that has no room for all of its inflows, or not enough for all of its leaks,
+/// serves them in list order (`docs/design/conveyors.md`).
 fn canonical_flow_list(flows: &[String]) -> Vec<String> {
     datamodel::distinct_stock_flows(flows)
         .flows

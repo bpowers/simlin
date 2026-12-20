@@ -461,6 +461,7 @@ fn a_stock_and_a_flow_read_what_their_options_name() {
             one_at_a_time: true,
             exponential_leak: false,
             ignore_earlier_zone_losses: false,
+            other_options: Vec::new(),
         });
     }
     if let Some(Variable::Flow(leaking)) = model.get_variable_mut("leaking") {
@@ -681,6 +682,12 @@ fn reads_written(
                     .chain(&stock.outflows)
                     .map(|f| simlin_base::canonicalize(f).into_owned()),
             ),
+            // An inflow spread along a conveyor names the table that says how.
+            Variable::Flow(flow) => {
+                if let Some(datamodel::SpreadFlow::Dist(name)) = &flow.compat.spreadflow {
+                    written.insert(simlin_base::canonicalize(name).into_owned());
+                }
+            }
             // A module wired from its own output binds nothing (a Stella
             // import wires those as inputs), so that wire is no read.
             Variable::Module(module) => written.extend(
@@ -800,6 +807,7 @@ fn reads_match_what_the_text_writes() {
         "test/lookup_arrayed/lookup_arrayed.xmile",
         "test/previous/model.stmx",
         "test/conveyors/leaky_conveyor.xmile",
+        "test/conveyors/sir_social_distancing_mixnot.stmx",
     ] {
         assert_reads_match_the_text(path);
     }

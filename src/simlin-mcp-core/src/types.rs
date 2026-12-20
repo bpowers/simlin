@@ -326,8 +326,14 @@ pub struct LoopDominanceSummary {
     /// engine's `LoopSummary::share`): the loop's share of its cycle
     /// partition's total |loop score|, sign preserved.  Comparable across
     /// loops/partitions, so a larger `|importance|` means a more dominant loop.
+    /// Empty for a loop that has no score.
     #[serde(serialize_with = "serialize_importance")]
     pub importance: Vec<f64>,
+    /// Why the loop has no score, as "passes a leak", elided where it has one: the
+    /// method has no rule for what it passes.  What such a loop did is not known, and
+    /// no other's `importance` counts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_scored: Option<String>,
     /// How many loops it is, and those by themselves, the most important first:
     /// elided for one loop.  `elements` has fewer than `loops` where some did too
     /// little to speak of or there were too many ([`MAX_ELEMENTS`]).
@@ -404,6 +410,7 @@ impl From<simlin_engine::loops::LoopSummary> for LoopDominanceSummary {
             name: ls.name,
             polarity: polarity.to_string(),
             importance: ls.share,
+            not_scored: ls.not_scored,
             loops: ls.loops,
             elements: ls.elements.into_iter().map(Into::into).collect(),
             polarity_confidence: ls.polarity_confidence,
@@ -485,7 +492,8 @@ pub struct LoopsOutput {
     /// How many loops there would be with none left out.  More than `loopDominance`
     /// has where there are too many to list: it then has the leading loops of each
     /// partition and step, and fills up with the most important of the others.
-    /// Elided where nobody counted them, since there were too many to look at.
+    /// Elided where nobody counted them, since there were too many to look at, or some
+    /// with no score are not listed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total_loops: Option<usize>,
     /// Loops were scored at the first step in `time` and at every so many after it;
@@ -493,11 +501,12 @@ pub struct LoopsOutput {
     /// was.
     #[serde(skip_serializing_if = "is_one")]
     pub scored_every: usize,
-    /// Why no loop has a score, of a run in which none was active, as in a model at
-    /// rest: `loopDominance` then has the loops of the model's equations.  Elided
-    /// otherwise.
+    /// What there is to say of the scores: why no loop has one, where none was active,
+    /// as in a model at rest, and `loopDominance` has the loops of the model's
+    /// equations; and that every `importance` is of the loops that have a score, where
+    /// others have none.  Elided otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<&'static str>,
+    pub note: Option<String>,
     /// Why there are no loops, when the model does not compile or run (GH #660).
     /// Elided when it does, and an empty `loopDominance` then means that the model
     /// has none that acted.
@@ -823,6 +832,7 @@ mod tests {
             polarity: "positive".into(),
             variables: vec![],
             importance: vec![2.449, 0.0, 0.000004781, 25.189],
+            not_scored: None,
             loops: 1,
             elements: vec![],
             polarity_confidence: 1.0,
@@ -846,6 +856,7 @@ mod tests {
             polarity: "mostly_reinforcing".into(),
             variables: vec![],
             importance: vec![0.5],
+            not_scored: None,
             loops: 1,
             elements: vec![],
             polarity_confidence: 0.993871,

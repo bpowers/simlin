@@ -104,6 +104,12 @@ describe('what a worker is asked after an edit', () => {
     await sim.dispose();
   });
 
+  it('one that has taken no step says that it has none to give', async () => {
+    const sim = await model.simulate();
+    await expect(sim.getRun()).rejects.toThrow('simulation has no results');
+    await sim.dispose();
+  });
+
   it('what each of several variables depends on comes in one message', async () => {
     const names = ['teacup_temperature', 'heat_loss_to_room', 'room_temperature'];
     const oneByOne = [];

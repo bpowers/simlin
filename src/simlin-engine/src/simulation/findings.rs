@@ -12,7 +12,7 @@ use simlin_base::common::{
     CanonicalElementName, EquationError, Error, ErrorCode, ErrorKind, MismatchedRead, ReadPast,
 };
 use simlin_base::datamodel;
-use simlin_base::results::save_step_is_on_the_step_grid;
+use simlin_base::results::{STEP_TOLERANCE, save_step_is_on_the_step_grid, written};
 use simlin_compiler::{At, Clause, Finding, FindingKind, Misread, Project};
 
 use crate::diagnostic::{Diagnostic, DiagnosticError, DiagnosticSeverity};
@@ -145,27 +145,77 @@ pub fn of_specs(project: &datamodel::Project) -> Vec<Diagnostic> {
         .iter()
         .filter_map(|m| Some((m.name.as_str(), m.sim_specs.as_ref()?)));
     let all = std::iter::once(("", &project.sim_specs)).chain(own);
-    let said = all.filter_map(|(model, specs)| {
-        Some(Diagnostic {
-            model: model.to_string(),
-            variable: None,
-            owner: None,
-            severity: DiagnosticSeverity::Warning,
-            error: save_step_between_steps(specs)?,
-        })
+    let warning = |model: &str, variable: Option<&str>, error| Diagnostic {
+        model: model.to_string(),
+        variable: variable.map(|v| simlin_base::canonicalize(v).into_owned()),
+        owner: None,
+        severity: DiagnosticSeverity::Warning,
+        error,
+    };
+    let save_steps = all.filter_map(|(model, specs)| {
+        let error = save_step_between_steps(specs)?;
+        Some(warning(model, None, error))
     });
-    said.collect()
+    let mut said: Vec<Diagnostic> = save_steps.collect();
+    for m in &project.models {
+        let specs = m.sim_specs.as_ref().unwrap_or(&project.sim_specs);
+        for v in &m.variables {
+            if let datamodel::Variable::Stock(s) = v
+                && let Some(c) = &s.compat.conveyor
+                && let Some(error) = transit_time_between_steps(m, c, time_step(&specs.dt))
+            {
+                said.push(warning(&m.name, Some(&s.ident), error));
+            }
+        }
+    }
+    said
+}
+
+fn time_step(dt: &datamodel::Dt) -> f64 {
+    match dt {
+        datamodel::Dt::Dt(v) => *v,
+        datamodel::Dt::Reciprocal(v) => 1.0 / *v,
+    }
+}
+
+/// That how long material rides a conveyor is not a whole number of time steps,
+/// and how long it is then, for one whose transit time is a number or the name
+/// of a variable that is one. What another comes to is not known before a run.
+fn transit_time_between_steps(
+    m: &datamodel::Model,
+    c: &datamodel::Conveyor,
+    dt: f64,
+) -> Option<DiagnosticError> {
+    let number = |text: &str| text.trim().parse::<f64>().ok();
+    let named = || match m.get_variable(&c.transit_time)? {
+        datamodel::Variable::Aux(datamodel::Aux {
+            equation: datamodel::Equation::Scalar(text),
+            ..
+        }) => number(text),
+        _ => None,
+    };
+    let time = number(&c.transit_time).or_else(named)?;
+    let ratio = time / dt;
+    let steps = (ratio + 0.5).floor().max(1.0);
+    let is_time = dt > 0.0 && time > 0.0 && ratio.is_finite();
+    if !is_time || (ratio - steps).abs() <= STEP_TOLERANCE {
+        return None;
+    }
+    let [time, dt, rides] = [time, dt, steps * dt].map(written);
+    let message = format!(
+        "the transit time {time} is not a whole number of time steps of {dt}: what enters rides {} of them, which is {rides}",
+        written(steps)
+    );
+    let code = ErrorCode::ConveyorTransitNotDtMultiple;
+    let error = Error::new(ErrorKind::Model, code, Some(message));
+    Some(DiagnosticError::Model(error))
 }
 
 /// That a save step is not a whole number of time steps, and what the saved rows
 /// are then (`results::Specs` has the rule). Of a time step that no run can be
 /// made with, the run says so.
 fn save_step_between_steps(specs: &datamodel::SimSpecs) -> Option<DiagnosticError> {
-    let value = |dt: &datamodel::Dt| match dt {
-        datamodel::Dt::Dt(v) => *v,
-        datamodel::Dt::Reciprocal(v) => 1.0 / *v,
-    };
-    let (dt, save) = (value(&specs.dt), value(specs.save_step.as_ref()?));
+    let (dt, save) = (time_step(&specs.dt), time_step(specs.save_step.as_ref()?));
     let can_run = dt > 0.0 && dt.is_finite() && save.is_finite();
     if !can_run || save_step_is_on_the_step_grid(dt, save) {
         return None;

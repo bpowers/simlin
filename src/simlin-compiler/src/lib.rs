@@ -34,6 +34,7 @@
 //!         initial: None,
 //!         table: None,
 //!     }],
+//!     not_run: None,
 //! };
 //! let births = Kind::Stock { inflows: vec!["births".into()], outflows: vec![] };
 //! let project = Project {
@@ -65,6 +66,7 @@
 
 mod arithmetic;
 mod arrange;
+mod belt;
 mod compiled;
 mod dims;
 mod emit;
@@ -91,8 +93,8 @@ pub use finding::{Finding, FindingKind, Misread, Place};
 pub use lower::{Read, Reads, reads};
 pub use parse::Span;
 pub use project::{
-    At, Call, Clause, Connection, Dimension, Elements, Kind, Mapping, Model, Project,
-    UnitDefinition, Variable,
+    At, Call, Clause, Connection, Conveyor, ConveyorOption, Dimension, Elements, Inflow, Kind,
+    Leak, Mapping, Model, Outflow, Project, Spread, UnitDefinition, Variable,
 };
 pub use run::{History, Method, Run, Specs};
 pub use table::{Mode, Table};

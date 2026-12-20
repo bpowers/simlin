@@ -18,7 +18,7 @@ use crate::function::Function;
 use crate::ir::Axis;
 use crate::names::{HIDDEN, Map, PATH, Sym};
 use crate::parse::{List, Node, NodeId, names_in, parse};
-use crate::project::Project;
+use crate::project::{ConveyorOption, Kind, Project, Spread};
 
 /// What a variable reads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -47,6 +47,9 @@ pub struct Read {
     /// Whether it is one of the flows of the stock that reads it, which no text
     /// says.
     pub is_flow: bool,
+    /// The option of a conveyor or of a leak that it is in, if it is in none of
+    /// the variable's equations.
+    pub option: Option<ConveyorOption>,
     /// Whether it is in a text that is no equation, and what is to come of it
     /// is still open.
     pub is_garbled: bool,
@@ -95,6 +98,7 @@ struct At<'a> {
     garbled: bool,
     /// Whether it is no text, but a stock's list of its flows.
     flow: bool,
+    option: Option<ConveyorOption>,
 }
 
 struct Reader<'a> {
@@ -109,7 +113,7 @@ impl Reader<'_> {
         let mut out = Reads::default();
         let var = &self.lower.models[model].vars[i];
         let (name, dims) = (var.name, dims_of(var));
-        let is_stock = matches!(var.kind, VarKind::Stock(..));
+        let is_stock = matches!(var.kind, VarKind::Stock(..) | VarKind::Conveyor);
         let at = At {
             model,
             me: name,
@@ -119,6 +123,7 @@ impl Reader<'_> {
             lagged: None,
             garbled: false,
             flow: false,
+            option: None,
         };
         if let VarKind::Stock(inflows, outflows) = &var.kind {
             let flows: Vec<Sym> = inflows.iter().chain(outflows).copied().collect();
@@ -161,6 +166,7 @@ impl Reader<'_> {
             }
             self.garbled(at, i, &mut out);
             self.left_out(at, i, &mut out);
+            self.of_conveyor(at, i, &mut out);
         }
         // What a module has inside gives it nothing, though Stella writes such
         // connections.
@@ -173,6 +179,65 @@ impl Reader<'_> {
             }
         }
         Reads { reads: kept, ..out }
+    }
+
+    /// What a conveyor names beside its equation: its flows and what is in its
+    /// options. What a leak's options name is read by the leak, and the table
+    /// that says where an inflow's material is put by that flow.
+    fn of_conveyor(&mut self, at: At, i: usize, out: &mut Reads) {
+        let Some(written) = self.lower.project.models.get(at.model) else {
+            return;
+        };
+        let at = At {
+            at_start: false,
+            ..at
+        };
+        if let Kind::Conveyor(c) = &written.variables[i].kind {
+            let flows = written.variables[i].kind.flows().into_iter().flatten();
+            for flow in flows.flatten() {
+                let flow = self.lower.names.sym(flow);
+                self.mention(At { flow: true, ..at }, flow, false, &mut out.reads);
+            }
+            self.options(at, &c.options(), out);
+            return;
+        }
+        if !self.lower.models[at.model].conveyors.drive(i as u32) {
+            return;
+        }
+        for v in &written.variables {
+            let Kind::Conveyor(c) = &v.kind else { continue };
+            for outflow in &c.outflows {
+                if let Some(leak) = &outflow.leak
+                    && self.lower.names.sym(&outflow.flow) == at.me
+                {
+                    self.options(at, &leak.options(), out);
+                }
+            }
+            for inflow in &c.inflows {
+                if let Spread::Table(table) = &inflow.spread
+                    && self.lower.names.sym(&inflow.flow) == at.me
+                {
+                    let table = self.lower.names.sym(table);
+                    self.mention(at, table, true, &mut out.reads);
+                }
+            }
+        }
+    }
+
+    fn options(&mut self, at: At, options: &[(ConveyorOption, Option<&str>)], out: &mut Reads) {
+        for (option, text) in options {
+            let option = Some(*option);
+            self.text(At { option, ..at }, text.unwrap_or_default(), out);
+        }
+    }
+
+    /// What a text reads that is no clause of its variable.
+    fn text(&mut self, at: At, text: &str, out: &mut Reads) {
+        match parse(text, &mut self.lower.names, &mut self.lower.ast) {
+            Ok(None) => {}
+            Ok(Some(n)) => self.node(at, n, &mut out.reads),
+            Err(_) => self.names_of(at, text, false, out),
+        }
     }
 
     /// The names in the texts of a variable that are no equations.
@@ -226,15 +291,8 @@ impl Reader<'_> {
             .collect();
         for (text, initial) in of_nothing {
             let Some(text) = text else { continue };
-            let start = At {
-                at_start: at.at_start || initial,
-                ..at
-            };
-            match parse(&text, &mut self.lower.names, &mut self.lower.ast) {
-                Ok(None) => {}
-                Ok(Some(n)) => self.node(start, n, &mut out.reads),
-                Err(_) => self.names_of(at, &text, initial, out),
-            }
+            let at_start = at.at_start || initial;
+            self.text(At { at_start, ..at }, &text, out);
         }
     }
 
@@ -249,6 +307,7 @@ impl Reader<'_> {
             at_start: at.at_start,
             is_table,
             is_flow: at.flow,
+            option: at.option,
             is_garbled: at.garbled,
         });
     }
@@ -299,6 +358,10 @@ impl Reader<'_> {
     fn node(&mut self, at: At, n: NodeId, out: &mut Vec<Read>) {
         match self.lower.ast.node(n) {
             Node::Number(_) | Node::Star | Node::StarOf(_) | Node::Position(_) => {}
+            Node::List(items) => {
+                let items = self.lower.ast.list(items).to_vec();
+                items.into_iter().for_each(|n| self.node(at, n, out));
+            }
             Node::Name(name) => {
                 // As the name is understood where it stands
                 // (`Lower::name`): a dimension of the equation's, or of what

@@ -209,6 +209,43 @@ impl Maker {
         }
     }
 
+    /// A conveyor of these units, with what flows out of it and leaks from it: what
+    /// flows out has no equation, and a leak's is the fraction that leaks.
+    fn conveyor(&mut self, i: usize, unit: Unit) -> String {
+        let rate = times(unit, DAY, -1);
+        let is_exponential = self.random.below(2) == 0;
+        let fraction = if is_exponential {
+            times(NONE, DAY, -1)
+        } else {
+            NONE
+        };
+        let (own, other) = (self.of(fraction, 1), self.leaf(fraction));
+        let mut line = format!(
+            "conveyor x{i} = y{i} + f{i} - o{i} - l{i}! - k{i}!({other}) | len {}",
+            self.of(DAY, 1)
+        );
+        if is_exponential {
+            line += " | exponential";
+        }
+        for (option, unit) in [("capacity", unit), ("limit", rate)] {
+            if self.random.below(2) == 0 {
+                line += &format!(" | {option} {}", self.of(unit, 1));
+            }
+        }
+        for option in ["sample", "arrest"] {
+            if self.random.below(3) == 0 {
+                let of = self.unit();
+                line += &format!(" | {option} {} > {}", self.of(of, 1), self.of(of, 1));
+            }
+        }
+        // Last, since an option that waits for a flow may go round in a circle.
+        self.add(format!("o{i}"), rate, format!("o{i} = 0"), true);
+        self.add(format!("l{i}"), rate, format!("l{i} = 1 * {own}"), true);
+        // Nothing reads the equation of a leak that says its fraction.
+        self.add(format!("k{i}"), rate, format!("k{i} = {other}"), true);
+        line
+    }
+
     fn new(seed: u64) -> Maker {
         let mut m = Maker {
             random: Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1),
@@ -218,6 +255,9 @@ impl Maker {
             let unit = m.unit();
             let equation = m.of(unit, 2);
             if i % 3 == 2 {
+                // Before what flows in, which a capacity cannot wait for.
+                let is_conveyor = m.random.below(2) == 0;
+                let conveyor = is_conveyor.then(|| m.conveyor(i, unit));
                 let flow = m.of(times(unit, DAY, -1), 1);
                 let line = format!("f{i} = 1 * {flow}");
                 m.add(format!("f{i}"), times(unit, DAY, -1), line, false);
@@ -227,7 +267,8 @@ impl Maker {
                     format!("y{i} = 1 * {equation}"),
                     false,
                 );
-                let line = format!("stock x{i} = y{i} + f{i}");
+                let stock = format!("stock x{i} = y{i} + f{i}");
+                let line = conveyor.unwrap_or(stock);
                 m.add(format!("x{i}"), unit, line, false);
             } else {
                 m.add(

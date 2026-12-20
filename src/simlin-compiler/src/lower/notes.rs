@@ -41,6 +41,12 @@ impl Lower<'_> {
                     say(FindingKind::RepeatedFlow, None, message);
                 }
                 let model = &self.models[m];
+                if let Some(message) = self.overdrawn(model, i) {
+                    say(FindingKind::TooManyLeaks, None, message);
+                }
+                if let Some(message) = self.leak_fraction(model, i) {
+                    say(FindingKind::LeakFraction, None, message);
+                }
                 let var = &model.vars[i];
                 // Which element an equation is for is known when the dimensions
                 // are, and no array is larger than there is room for.
@@ -78,7 +84,7 @@ impl Lower<'_> {
                     }
                 };
                 let missing = match var.kind {
-                    VarKind::Stock(..) => "no initial value",
+                    VarKind::Stock(..) | VarKind::Conveyor => "no initial value",
                     _ => "no equation",
                 };
                 let message = format!(
@@ -91,9 +97,7 @@ impl Lower<'_> {
     }
 
     fn repeated_flows(&mut self, kind: &Kind) -> Option<String> {
-        let Kind::Stock { inflows, outflows } = kind else {
-            return None;
-        };
+        let [inflows, outflows] = kind.flows()?;
         let mut lists = Vec::new();
         for (what, flows) in [("inflows", inflows), ("outflows", outflows)] {
             let mut seen = Vec::with_capacity(flows.len());

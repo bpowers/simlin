@@ -15,6 +15,7 @@
 //! dimensions.
 
 mod array;
+mod conveyor;
 mod equation;
 mod expand;
 mod expression;
@@ -33,7 +34,9 @@ use crate::parse::{Ast, Node, NodeId, Span};
 use crate::project::Project;
 use crate::table::Table;
 
+pub use conveyor::FlatConveyor;
 pub use equation::{pin, point};
+pub use notes::element_name;
 pub use reads::{Read, Reads, reads};
 
 /// How a variable gets its value.
@@ -50,6 +53,9 @@ pub enum Class {
     /// what holds until then, and `tables.0` is the variable that holds how
     /// long.
     Delayed,
+    /// What is on the belt of a conveyor: `equations` have it go on, `initial`
+    /// load it, and `tables.0` is its conveyor in `Flat::conveyors`.
+    Belt,
     /// Taken once, as the run starts: `initial` is it.
     Initial,
     /// None: it is lookup tables, one or one for each element.
@@ -189,6 +195,10 @@ pub struct Flat {
     pub parts: Vec<Vec<u32>>,
     pub exprs: Exprs,
     pub tables: Vec<Table>,
+    pub conveyors: Vec<FlatConveyor>,
+    /// What conveyors keep from step to step besides their belts, such as the part of a
+    /// unit that has come.
+    pub kept: Vec<VarId>,
     pub dims: Dims,
     pub scopes: Vec<Scope>,
     /// What there is to say of a project that runs all the same.
@@ -484,6 +494,8 @@ struct Lower<'a> {
     /// Whether the subscript worked out last is before the first element, if it
     /// is a number that is no element.
     before: Option<bool>,
+    /// What was made for conveyors so far.
+    made: conveyor::Made,
     /// The variables whose equations are still to be lowered.
     todo: Vec<VarId>,
     /// How many expansions have been given names.
@@ -530,6 +542,7 @@ impl<'a> Lower<'a> {
             axes: Axes::default(),
             text: None,
             before: None,
+            made: conveyor::Made::default(),
             todo: Vec::new(),
             hidden: 0,
             size: 0,
@@ -587,8 +600,10 @@ impl<'a> Models<'a> {
     pub fn lower(&mut self, main: usize) -> Lowering {
         let l = &mut self.0;
         l.todo.clear();
+        l.made = conveyor::Made::default();
         (l.hidden, l.size, l.full) = (0, 0, false);
-        l.expand(main, String::new(), Vec::new(), Vec::new(), None);
+        let scope = l.expand(main, String::new(), Vec::new(), Vec::new(), None);
+        l.connect_all(scope);
         while !l.full
             && let Some(v) = l.todo.pop()
         {
@@ -668,7 +683,10 @@ impl Lower<'_> {
             let has_text = |&i: &u32| {
                 let var = &vars[i as usize];
                 !var.garbled.is_empty()
-                    || matches!(var.kind, models::VarKind::Stock(..))
+                    || matches!(
+                        var.kind,
+                        models::VarKind::Stock(..) | models::VarKind::Conveyor
+                    )
                     || var.clauses.iter().any(says_more)
             };
             let given = given.iter().flatten().copied().filter(has_text);

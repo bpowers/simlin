@@ -311,8 +311,7 @@ pub async fn edit_model<A: ProjectAccess>(
         None
     };
 
-    // The loops of a run are a part of the answer, so where they have no scores (a
-    // model with a conveyor or a queue) the warnings say so (GH #662).
+    // The loops of a run are a part of the answer, so a name that is of none is told of.
     let mut all_diagnostics = simlin_engine::simulation::diagnostics(&project);
     all_diagnostics.extend(simlin_engine::simulation::loop_advice(&project));
     let post_formatted = simlin_engine::errors::collect_formatted_errors(

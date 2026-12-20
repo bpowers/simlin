@@ -89,6 +89,7 @@ const BASE_PROJECT = JSON.stringify({
               oneAtATime: true,
               exponentialLeak: true,
               ignoreEarlierZoneLosses: true,
+              otherOptions: ['fifo=true'],
             },
           },
         },
@@ -287,6 +288,7 @@ function assertAllFieldsPresent(parsed: ParsedProject): void {
     oneAtATime: true,
     exponentialLeak: true,
     ignoreEarlierZoneLosses: true,
+    otherOptions: ['fifo=true'],
   });
 
   const backlog = parsed.models[0].stocks.find((s) => s.name === 'backlog');

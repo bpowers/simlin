@@ -14,6 +14,7 @@
 
 use super::Ready;
 use super::links::{How, Link, Move};
+use crate::belt::Belts;
 use crate::dims::NONE;
 use crate::finding::Finding;
 use crate::machine::{self, Kept, Shared};
@@ -57,6 +58,11 @@ impl Scores {
 /// itself is the model's own time.
 const HARD: u64 = 500_000_000;
 
+/// What part of all that is on a conveyor its net flow has to change by, in a step,
+/// to be a change. What it lets in when it is full is worked out from what is on it,
+/// so the two differ by the rounding of that.
+pub const MOVES: f64 = 1e-12;
+
 /// Makes the run of a history again, as far as that goes, and scores every link
 /// at the rows it saves, or at one row in so many where the scores would be more
 /// than `most` numbers or take too long.
@@ -95,7 +101,11 @@ pub fn scores(
         }
         scorer.stale = true;
     }
-    run.watch(history.step as f64, &mut |seen| scorer.see(seen))?;
+    let end = run.watch(history.step as f64, &mut |seen| scorer.see(seen));
+    // One that stopped does so again, once it has shown the step that it stopped at.
+    if !history.stopped {
+        end?;
+    }
     let mut scores = scorer.scores;
     scores.saved = Saved {
         times: run.series(0).take(saved).collect(),
@@ -160,6 +170,7 @@ impl<'a> Machine<'a> {
             kept: Kept {
                 hints,
                 delays: Vec::new(),
+                belts: Belts::default(),
             },
             saved: Vec::new(),
             terms: Vec::new(),
@@ -174,6 +185,7 @@ impl<'a> Machine<'a> {
         let shared = Shared {
             places: &p.places,
             tables: &p.tables,
+            shapes: &p.shapes,
         };
         let (code, n) = &self.ready.again.equations[e as usize];
         machine::run(code, memory, &shared, &mut self.kept);
@@ -254,6 +266,14 @@ impl<'a> Machine<'a> {
                     put(i, f64::from(u8::from(acts)));
                 }
             }
+            How::Belt => {
+                for (i, l) in numbered {
+                    let change = now[l.from as usize] - before[l.from as usize];
+                    let acts = (change * now[1]).abs() > MOVES * now[l.to as usize].abs();
+                    put(i, f64::from(u8::from(acts)));
+                }
+            }
+            How::Unscored(_) => {}
             How::Lag(time) => {
                 for (i, l) in numbered {
                     // Until the first value taken comes out, the target holds

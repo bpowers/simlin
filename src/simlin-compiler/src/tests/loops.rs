@@ -6,12 +6,14 @@
 //! worked out by hand. `loops_written_out` holds random models to the
 //! definition.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::*;
 use crate::loops::{
-    Ask, Family, Link, Loop, LoopSearch, Loops, Period, Sign, links, links_within, periods,
+    Ask, Family, Link, Loop, LoopSearch, Loops, Period, Sign, Unscored, links, links_within,
+    periods,
 };
+use crate::project::ConveyorOption;
 use crate::run::History;
 
 /// The whole run of a model.
@@ -42,6 +44,10 @@ pub fn link(text: &str, from: &str, to: &str) -> Link {
         .into_iter()
         .find(|l| (&l.from[..], &l.to[..]) == (from, to));
     found.unwrap_or_else(|| panic!("no link from {from} to {to}\n{text}"))
+}
+
+fn times(a: &[f64], b: &[f64]) -> Vec<f64> {
+    a.iter().zip(b).map(|(a, b)| a * b).collect()
 }
 
 #[track_caller]
@@ -1457,4 +1463,337 @@ fn a_run_too_short_to_score() {
         let told = loops(&format!("{clock}\nstock s = 10 + f\nf = 0.1 * s"));
         assert_eq!((told.structure, told.found), (true, 1), "{clock}");
     }
+}
+
+/// The loops of a model's structure, each with its sign and what it passes that there is
+/// no score for.
+fn structure(text: &str) -> Vec<(String, Sign, String)> {
+    let mut search = LoopSearch::of_structure(&ready(text).history()).unwrap();
+    assert!(search.advance(u64::MAX));
+    let told = search.finish(&[]);
+    for f in &told.families {
+        let own = f.told.iter().map(|&l| &told.loops[l].unscored);
+        assert!(own.into_iter().all(|by| *by == f.unscored), "{f:?}");
+    }
+    let one = |l: &Loop| {
+        let by: Vec<&str> = l.unscored.iter().map(|by| by.name()).collect();
+        let alone = Loops {
+            loops: vec![l.clone()],
+            ..told.clone()
+        };
+        (chains(&alone).remove(0), l.sign, by.join(", "))
+    };
+    let mut all: Vec<_> = told.loops.iter().map(one).collect();
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
+/// "Treats the instantaneous response to changing inputs as if it were the eventual
+/// response" (the reference, section 7.2): a conveyor is a stock that what flows in
+/// and out of changes, and what is on it moves what leaves at its end.
+#[test]
+fn a_conveyor_is_a_stock_whose_outflow_goes_by_what_is_on_it() {
+    // There are 40 on it, 10 a step, and half of that again flows in:
+    //   s    40  50  65   87.5   121.25  161.875
+    //   in   20  25  32.5 43.75  60.625  80.9375
+    //   out  10  10  10   10     20      25
+    //   net  10  15  22.5 33.75  40.625  55.9375
+    let text = "run 0 to 5 by 1\nconveyor s = 40 + in - out | len 4\nin = 0.5 * s";
+    let told = loops(text);
+    assert_eq!(chains(&told), ["in s", "out s"]);
+    let score = |name: &str| {
+        let mut all = told.loops.iter();
+        let l = all.find(|l| l.chain[0].name == name).unwrap();
+        assert!(l.chain[1].stock && l.unscored.is_empty(), "{l:?}");
+        (l.sign, l.score.clone())
+    };
+    let (sign, grows) = score("in");
+    assert_eq!(sign, Sign::Plus);
+    near(
+        &grows,
+        &[0.0, 1.0, 1.0, 1.0, 16.875 / 6.875, 20.3125 / 15.3125],
+    );
+    // What leaves changes when what flowed in since the start comes to the end, and
+    // until then what is on it does nothing to it.
+    let (sign, drains) = score("out");
+    assert_eq!(sign, Sign::Minus);
+    near(
+        &drains,
+        &[0.0, 0.0, 0.0, 0.0, -10.0 / 6.875, -5.0 / 15.3125],
+    );
+    assert_eq!(told.groups[0].stocks, ["s"]);
+    near(
+        &link(text, "s", "out").score,
+        &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0],
+    );
+    near(&link(text, "out", "s").score, &drains);
+    assert_eq!(
+        structure(text),
+        [
+            ("in s".into(), Sign::Plus, "".into()),
+            ("out s".into(), Sign::Minus, "".into())
+        ]
+    );
+}
+
+/// What is on it counts beside a transit time that changes too: what would leave is
+/// the one over the other.
+#[test]
+fn what_is_on_a_conveyor_moves_its_outflow_beside_a_transit_time() {
+    //   s    40  40  50  70  100  140  180
+    //   in   10  20  30  40  50   60
+    //   out  10  10  10  10  10   20   30
+    //   s/4  10  10  12.5    25   35        and at 6 it is 180/8
+    let text = "run 0 to 6 by 1\nconveyor s = 40 + in - out | len ride\nin = 10 + 10 * TIME\nride = 4 + STEP(4, 6)";
+    let by_content = link(text, "s", "out");
+    assert!(by_content.unscored.is_empty() && by_content.sign == Sign::Plus);
+    near(
+        &by_content.score,
+        &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 10.0 / 12.5],
+    );
+    let by_time = link(text, "ride", "out");
+    let time = [Unscored::Option(ConveyorOption::TransitTime)];
+    assert_eq!(
+        (&by_time.unscored[..], by_time.sign),
+        (&time[..], Sign::Minus)
+    );
+    assert_eq!(by_time.score, [0.0; 7]);
+}
+
+/// The paper has no rule for a leak, for how much a slat holds, nor for what changes
+/// the way that material rides. A loop through one is known, has no score, and says what
+/// it passes.
+#[test]
+fn a_loop_that_there_is_no_rule_for_has_no_score() {
+    let (up, down, none) = (Sign::Plus, Sign::Minus, Sign::Mixed);
+    let own = |more: &[(&'static str, Sign, &'static str)]| {
+        let mut all = vec![("out s", down, "")];
+        all.extend(more);
+        all
+    };
+    let grows = ("in s", up, "");
+    for (text, want) in [
+        (
+            "conveyor s = 40 + in - out | len 4\nin = 0.5 * s",
+            own(&[grows]),
+        ),
+        (
+            "conveyor s = 40 + in - out - lost! | len 4\nin = 0.5 * s\nlost = 0.1",
+            own(&[grows, ("lost s", down, "a leak")]),
+        ),
+        // The more there is, the longer it rides, and the less leaves.
+        (
+            "conveyor s = 40 + in - out | len ride\nin = 0.5 * s\nride = 4 + s / 100",
+            own(&[grows, ("out s ride (transit time)", up, "a transit time")]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4 + s / 100\nin = 9",
+            own(&[("out s (transit time)", up, "a transit time")]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4 | arrest s > 90\nin = 9",
+            own(&[
+                ("in s (arrest condition)", none, "an arrest condition"),
+                ("out s (arrest condition)", none, "an arrest condition"),
+            ]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4 + TIME | sample s < 90\nin = 9",
+            own(&[("out s (sample condition)", none, "a sample condition")]),
+        ),
+        (
+            "conveyor s = 40 + in - out - lost! | len 4\nin = 9\nlost = s / 1000",
+            own(&[
+                ("lost s", down, "a leak"),
+                ("lost s (leak fraction)", down, "a leak fraction"),
+                ("out s (leak fraction)", none, "a leak fraction"),
+            ]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4\nin = 0.2 * s[1] + 1",
+            own(&[("in s", up, "the slats of a conveyor")]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4\nin = 0.2 * MEAN(s) + 1",
+            own(&[("in s (mean)", up, "the slats of a conveyor")]),
+        ),
+        (
+            "conveyor s = 40 + in - out | len 4\nin = 0.2 * SIZE(s) + 1",
+            own(&[("in s (size)", none, "the slats of a conveyor")]),
+        ),
+        // All that is on it is what it is.
+        (
+            "conveyor s = 40 + in - out | len 4\nin = 0.2 * SUM(s)",
+            own(&[("in s (sum)", up, "")]),
+        ),
+    ] {
+        let text = &format!("run 0 to 9 by 1\n{text}");
+        let mut want: Vec<_> = want
+            .into_iter()
+            .map(|(chain, sign, by)| (chain.to_string(), sign, by.to_string()))
+            .collect();
+        want.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(structure(text), want, "{text}");
+        // None without a score is among those of the run, which says so.
+        let told = loops(text);
+        let by: BTreeSet<&str> = want
+            .iter()
+            .map(|w| &w.2[..])
+            .filter(|by| !by.is_empty())
+            .collect();
+        let all: BTreeSet<&str> = told.unscored.iter().map(|by| by.name()).collect();
+        assert_eq!((told.structure, all), (false, by.clone()), "{text}");
+        assert!(
+            told.groups.iter().all(|g| g.leaves_out != by.is_empty()),
+            "{text}"
+        );
+        let scored = want.iter().filter(|w| w.2.is_empty()).map(|w| &w.0);
+        assert!(
+            chains(&told).iter().all(|c| scored.clone().any(|w| w == c)),
+            "{text}"
+        );
+    }
+}
+
+/// A capacity is a limit like any other: what is on a conveyor leaves less room, and
+/// what leaves makes some.
+#[test]
+fn a_capacity_makes_loops_of_its_own() {
+    // It is full from the start: what flows in is what leaves.
+    let text =
+        "run 0 to 6 by 1\nconveyor s = 10, 20, 30, 40 + in - out | len 4 | capacity 100\nin = 50";
+    assert_eq!(
+        structure(text),
+        [
+            ("in s".into(), Sign::Minus, "".into()),
+            ("in s out".into(), Sign::Plus, "".into()),
+            ("out s".into(), Sign::Minus, "".into()),
+        ]
+    );
+    near(
+        &link(text, "out", "in").score,
+        &[0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    );
+}
+
+/// A conveyor that is full takes in what it lets go. What is on it does not change but
+/// for the rounding of that, so no loop acts through it, whatever flows.
+#[test]
+fn what_is_on_a_full_conveyor_does_not_change() {
+    let text = "run 0 to 20 by 0.25\nconveyor s = 17.3, 21.9, 3.77, 40.1 + in - out | len 4 | capacity 83.07\nstock v = 1 + net\nnet = 0.1 * v\nin = 90 - v";
+    let mut run = ready(text);
+    run.to_end().unwrap();
+    let on: Vec<f64> = run.series(place(&run, "s")).collect();
+    assert!(on.iter().any(|v| *v != on[0]), "it is rounded: {on:?}");
+    let told = loops_of(&run.history());
+    assert_eq!(chains(&told), ["net v"]);
+
+    // What is a billionth of what is on one is a change.
+    let much = "run 0 to 3 by 1\nconveyor s = 4000000 + in - out | len 4\nin = 1000000 + TIME * 0.004 + 0 * s";
+    assert_eq!(link(much, "in", "s").score, [0.0, 1.0, 1.0, 1.0]);
+}
+
+/// One at rest has the loops of its structure, as any stock has.
+#[test]
+fn a_conveyor_at_rest_has_the_loops_of_its_structure() {
+    let told = loops("run 0 to 9 by 0.25\nconveyor s = 40 + in - out | len 4\nin = s / 4");
+    assert_eq!((told.structure, told.found), (true, 2));
+}
+
+/// What leaves a conveyor for a stock, and comes back by it.
+#[test]
+fn a_loop_goes_through_a_conveyor_and_on() {
+    // The training of section 11.5 of the reference: who is hired is an apprentice
+    // for four months. The loops through the workers and the one of the conveyor by
+    // itself add up to what goes on at every step.
+    let text = "run 0 to 24 by 1\nconveyor apprentices = 40 + hiring - finishing | len 4\nstock workers = 90 + net\nnet = finishing - leaving\nleaving = 0.1 * workers\nhiring = MAX(0, leaving + (110 - workers) / 5)";
+    let told = loops(text);
+    assert_eq!(
+        chains(&told),
+        [
+            "apprentices finishing",
+            "apprentices finishing net workers hiring",
+            "apprentices finishing net workers leaving hiring",
+            "leaving net workers",
+        ]
+    );
+    assert_eq!(told.groups.len(), 1);
+    assert_eq!(told.groups[0].stocks, ["apprentices", "workers"]);
+    let signs: Vec<Sign> = told.families.iter().map(|f| f.sign).collect();
+    assert!(
+        signs.contains(&Sign::Minus) && told.unscored.is_empty(),
+        "{signs:?}"
+    );
+    for t in 0..25 {
+        let sum: f64 = told.loops.iter().map(|l| l.share[t].abs()).sum();
+        assert!(sum == 0.0 || (sum - 1.0).abs() < 1e-9, "{t}: {sum}");
+    }
+    // And in two conveyors, each of which waits for nothing of the other.
+    let ring =
+        "run 0 to 9 by 1\nconveyor a = 1, 2, 4 + y - x | len 3\nconveyor b = 3, 5 + x - y | len 2";
+    let told = loops(ring);
+    assert_eq!(chains(&told), ["a x", "a x b y", "b y"]);
+}
+
+/// Each element of an array of conveyors has loops of its own, and a conveyor in a
+/// module has them there.
+#[test]
+fn conveyors_in_arrays_and_modules_have_loops() {
+    let array = "run 0 to 9 by 1\ndim D = p q\nk[p] = 0.5\nk[q] = 0.1\nconveyor s[D] = 40 + in - out | len 4\nin[D] = k[D] * s[D]";
+    let told = loops(array);
+    assert_eq!(
+        chains(&told),
+        ["in[p] s[p]", "in[q] s[q]", "out[p] s[p]", "out[q] s[q]"]
+    );
+    assert_eq!((told.groups.len(), told.families.len()), (2, 2));
+    let alone = loops("run 0 to 9 by 1\nconveyor s = 40 + in - out | len 4\nin = 0.5 * s");
+    let of = |told: &Loops, name: &str| {
+        let mut all = told.loops.iter();
+        all.find(|l| l.chain[0].name == name).unwrap().score.clone()
+    };
+    near(&of(&told, "out[p]"), &of(&alone, "out"));
+    let module = "run 0 to 9 by 1\nh = 0.5\nmodule m = sub k<-h\nmodel sub\nk = 0\nconveyor s = 40 + in - out | len 4\nin = k * s";
+    let told = loops(module);
+    assert_eq!(chains(&told), ["m\u{b7}in m\u{b7}s", "m\u{b7}out m\u{b7}s"]);
+    near(&of(&told, "m\u{b7}out"), &of(&alone, "out"));
+}
+
+/// What a discrete conveyor keeps of a unit is the conveyor: a loop that goes by that is
+/// the one that a person drew, and has its score too.
+#[test]
+fn what_a_conveyor_keeps_makes_no_loop_of_its_own() {
+    let text = "run 0 to 8 by 0.5\nconveyor a = 40 + in - out | len 4 | discrete | limit 12\nin = 0.36 * a";
+    let told = loops(text);
+    assert_eq!(chains(&told), ["a in", "a out"]);
+    assert_eq!(structure(text).len(), 2);
+    let own = told.loops.iter().find(|l| l.chain[1].name == "in").unwrap();
+    let both = times(&link(text, "a", "in").score, &link(text, "in", "a").score);
+    near(&own.score, &both);
+    // At the third step the part of a unit takes the one way and the rest the other.
+    near(
+        &own.score[..6],
+        &[0.0, 1.0 / 12.0, 0.0, 41.0 / 336.0, 0.0, 55.0 / 552.0],
+    );
+}
+
+/// A run that stopped has the loops of what there is of it, the step that it could not
+/// go on from too.
+#[test]
+fn a_run_that_stopped_has_loops() {
+    let text = |end: &str, at: &str| {
+        format!(
+            "run 0 to {end} by 1\nconveyor s = 40 + in - out | len 4 - STEP(4, {at})\nin = 0.5 * s"
+        )
+    };
+    let mut run = ready(&text("9", "6"));
+    assert!(run.to_end().is_err());
+    let told = loops_of(&run.history());
+    let whole = loops(&text("6", "7"));
+    assert_eq!((told.times.len(), run.rows()), (7, 7));
+    assert_eq!(chains(&told), chains(&whole));
+    for (told, whole) in told.loops.iter().zip(&whole.loops) {
+        // What leaves goes by the time that is none now.
+        near(&told.score[..6], &whole.score[..6]);
+    }
+    near(&told.loops[0].score, &whole.loops[0].score);
 }

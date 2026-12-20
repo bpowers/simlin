@@ -32,7 +32,7 @@ Edits to a project: the patches a host or an agent lands, the plans of a person'
 ### `src/simlin-engine` (Rust)
 Core simulation engine.
 Compiles, type-checks, and simulates SD models, and gives hosts what simlin-compiler says of their units; [src/simlin-engine/CLAUDE.md](/src/simlin-engine/CLAUDE.md) is the map of the crate and its standing invariants.
-- `simulation/` is what every host compiles and runs a model with, and the one place that decides which engine does: simlin-compiler runs every model, except that the bytecode VM runs one with a conveyor or a queue.
+- `simulation/` is what every host compiles and runs a model with: simlin-compiler runs every model, and the bytecode VM runs none for a host.
   `simulation/loops.rs` names the feedback loops that simlin-compiler finds in a run, for every host
 - Equation text becomes bytecode, and that a run, in six stages: parse (simlin-base's `parser`, `variable.rs`), module-function expansion (`builtins_visitor.rs`, `capture.rs`), AST lowering (`ast/`, `model.rs`), per-variable fragment compilation (`compiler/fragment.rs`, `compiler/`), assembly (`db/layout.rs`, `db/assemble.rs`, `compiler/symbolic.rs`) and execution (`vm.rs`, simlin-wasmgen).
   `queue_compile::compile_sim()` is the way in, over salsa tracked queries (`db.rs`, `db/`) keyed per variable so an edit recompiles the variables it touches

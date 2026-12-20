@@ -311,6 +311,11 @@ fn materialize_whole_dep(
         "{FREEZE_HELPER_PREFIX}{}",
         sanitize(base_canonical.as_ref())
     );
+    // The clock of the step before has one helper, whichever way it is read: a
+    // subscript on it, as in `TIME[Region]`, says nothing.
+    if name == FROZEN_CLOCK_HELPER && fallback_text.is_none() {
+        return Some(frozen_clock_helper());
+    }
     let axes: Vec<FreezeAxis> = declared.iter().map(sliced_axis_full).collect();
     let dims: Vec<String> = axes
         .iter()
