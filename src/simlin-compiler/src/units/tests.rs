@@ -254,11 +254,14 @@ fn every_part_of_an_equation_is_read() {
         a = 1 ~ w
         bad = 1 ~ g
         table f = (0,1) (1,2) ~ w
+        table fs[D] = (0,1) (1,2) ~ w
         arr[D] = 1 ~ w";
     for equation in [
         "IF a + bad > 1 THEN a ELSE a",
         "f(a + bad)",
         "LOOKUP(f, a + bad)",
+        "LOOKUP(fs[a + bad], 1)",
+        "LOOKUP(fs[TIME], a + bad)",
         "arr[a + bad]",
         "a * 2^(a + bad)",
         "(0,1) (1,2) of a + bad",

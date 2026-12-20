@@ -40,7 +40,7 @@ fn of_first_in(project: &Project) -> String {
 /// `b`, `c`, a table `t`, arrays `v` and `w`, a module `m` and a function `f`.
 #[test]
 fn what_a_variable_reads() {
-    let rest = "a = 1\nb = 1\nc = 1\ntable t = (0,1) (1,2)\nv[D] = 1\nw[D,E] = 1\nq = 1\nmodule m = sub in<-a\nmodel sub\nin = 1\nout[E] = in\nmodel f(p, start) = o\np = 0\nstart = 0\nstock s = start + p\no = s";
+    let rest = "a = 1\nb = 1\nc = 1\ntable t = (0,1) (1,2)\ntable ts[p] = (0,1) (1,2)\ntable ts[q] = (0,1) (1,2)\nv[D] = 1\nw[D,E] = 1\nq = 1\nmodule m = sub in<-a\nmodel sub\nin = 1\nout[E] = in\nmodel f(p, start) = o\np = 0\nstart = 0\nstock s = start + p\no = s";
     for (equation, want) in [
         ("x = 1 + pi * TIME + nosuch", ""),
         ("x = a + b * a - \"a\"", "a, b"),
@@ -65,6 +65,8 @@ fn what_a_variable_reads() {
         // A table by its name, and by a variable's own.
         ("x = LOOKUP(t, a)", "table t, a"),
         ("x = t(a)", "table t, a"),
+        ("x = LOOKUP(ts[a], b)", "table ts, a, b"),
+        ("x = LOOKUP(ts[p], b)", "table ts, b"),
         ("x = t(a) + t", "table t, a, t"),
         (
             "x = SMTH1(a, b, LOOKUP(t, c))",

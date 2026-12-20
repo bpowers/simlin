@@ -30,8 +30,9 @@ use crate::share::Values;
 pub enum Role {
     /// Any other variable of the compiled project, written or not.
     Model,
-    /// A part of an equation that is too tall to be followed as one. It is worked
-    /// out with the equation that reads it, and is no step on any way.
+    /// A part of an equation that has a variable of its own: one that is too tall
+    /// to be followed as one, or what each table gives of which one is picked. It
+    /// is worked out with the equation that reads it, and is no step on any way.
     Part,
     /// The net flow of a stock.
     Net,

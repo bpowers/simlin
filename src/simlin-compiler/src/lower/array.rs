@@ -5,6 +5,8 @@
 //! What needs more than an operation: reductions, functions that give arrays,
 //! and the functions of what was, each of which has a variable made for it.
 
+use std::collections::BTreeMap;
+
 use super::equation::{Context, Where};
 use super::reference::{Read, Star};
 use super::{Class, Equation, Lower, Lowered, Target, Var, fault, set_of};
@@ -12,11 +14,12 @@ use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
 use crate::function::Function;
 use crate::ir::{
-    AXES, ArrayFunction, Axis, AxisId, AxisSet, Binary, ExprId, Index, Op, Reducer, Renumber,
-    Unary, VarId, bits,
+    AXES, Access, ArrayFunction, Axis, AxisId, AxisSet, Binary, ExprId, Index, Op, Reducer,
+    Renumber, Unary, VarId, bits,
 };
 use crate::names::Sym;
 use crate::parse::{Node, NodeId, Span};
+use crate::table::Mode;
 
 /// The equations of a variable that is made on the way.
 #[derive(Clone, Copy, Default)]
@@ -618,6 +621,46 @@ impl Lower<'_> {
         let (v, used) = self.make(cx, Class::Delayed, "delayed", made)?;
         self.flat.vars[v.0 as usize].tables.0 = length.0;
         Ok(self.read_back(v, used))
+    }
+
+    /// A lookup in a table that is picked as the model runs, along any of the
+    /// dimensions of its variable: a read of a variable that has what each table
+    /// there gives, by the same index. So the index means what it does for an array.
+    pub fn pick_table(
+        &mut self,
+        cx: &Context,
+        mode: Option<Mode>,
+        (v, access): (VarId, Access),
+        at: NodeId,
+        read: Read,
+        span: Span,
+    ) -> Lowered<ExprId> {
+        let dims = self.flat.var(v).dims.clone();
+        let mut each = self.flat.exprs.indexes(access).to_vec();
+        let mut picked: BTreeMap<AxisId, Index> = BTreeMap::new();
+        for (index, d) in each.iter_mut().zip(dims) {
+            if let Index::Computed(_) = index {
+                // In use while the argument is lowered, which has axes of its own.
+                let a = self.axis(d, span)?;
+                picked.insert(a, std::mem::replace(index, Index::Axis(a)));
+            }
+        }
+        let along = picked.keys().fold(0, |set, a| set | 1 << a);
+        let x = self.expression(cx, at, read)?;
+        self.flat.exprs.here = span;
+        let each = self.flat.exprs.access(&each);
+        let each = self.one_for_all(v, each);
+        let made = Made {
+            now: Some(self.flat.exprs.push(Op::Lookup(mode, v, each, x))),
+            last: along,
+            ..Made::default()
+        };
+        let (v, used) = self.make(cx, Class::Value, "part", made)?;
+        self.give_back(along);
+        let mut indexes: Vec<Index> = bits(used & !along).map(Index::Axis).collect();
+        indexes.extend(picked.into_values());
+        let access = self.flat.exprs.access(&indexes);
+        Ok(self.flat.exprs.push(Op::Load(v, access)))
     }
 
     /// An expression, or if it is a tall one, a read of a variable that has its

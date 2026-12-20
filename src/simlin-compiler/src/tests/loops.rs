@@ -769,6 +769,9 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("LOOKUP(hump, s)", none),
         ("LOOKUP(level, s)", none),
         ("LOOKUP(rising, 0 - s)", down),
+        ("LOOKUP(rise[INT(other)], s)", up),
+        ("LOOKUP(turn[INT(other)], s)", none),
+        ("LOOKUP(rise[INT(s)], other)", none),
         ("STEP(s, 3) + PULSE(s, 1, 2) + RAMP(s, 1, 4)", up),
         ("RAMP(s, 4, 1)", none),
         ("STEP(2, s)", none),
@@ -796,7 +799,7 @@ fn a_sign_is_known_without_a_run_where_the_equations_settle_it() {
         ("SMTH1(s, other)", none),
     ] {
         let text = format!(
-            "dim R = a b c\ndim P = 2\nrun 0 to 6 by 1\ntwo = 2\nhalf = 0.5\nnothing = 0\nmany[R] = R\npair[P] = P\nmixed[R.a] = 1\nmixed[R.b] = 2\nmixed[R.c] = -1\ntable rising = (0,3) (5,3) (9,7)\ntable falling = (0,3) (5,1) (9,1)\ntable hump = (0,3) (5,4) (9,1)\ntable level = (0,3) (5,3)\nrises = LOOKUP(rising, other)\nwide = 2 * other\nstock other = 1 + drift\ndrift = 0.3\nstock s = 5 + f\nf = {flow}"
+            "dim R = a b c\ndim P = 2\nrun 0 to 6 by 1\ntwo = 2\nhalf = 0.5\nnothing = 0\nmany[R] = R\npair[P] = P\nmixed[R.a] = 1\nmixed[R.b] = 2\nmixed[R.c] = -1\ntable rising = (0,3) (5,3) (9,7)\ntable falling = (0,3) (5,1) (9,1)\ntable hump = (0,3) (5,4) (9,1)\ntable level = (0,3) (5,3)\ntable rise[R.a] = (0,3) (9,4)\ntable rise[R.b] = (0,1) (9,7)\ntable rise[R.c] = (0,0) (9,1)\ntable turn[R.a] = (0,3) (9,4)\ntable turn[R.b] = (0,3) (9,1)\ntable turn[R.c] = (0,0) (9,1)\nrises = LOOKUP(rising, other)\nwide = 2 * other\nstock other = 1 + drift\ndrift = 0.3\nstock s = 5 + f\nf = {flow}"
         );
         let mut search = LoopSearch::of_structure(&ready(&text).history()).unwrap();
         assert!(search.advance(u64::MAX));

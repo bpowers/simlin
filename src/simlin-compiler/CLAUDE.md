@@ -13,7 +13,7 @@ The root `CLAUDE.md` holds the development rules; this file is a map of where fu
     `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).
   - `notes.rs` has what is to be said of a variable as it is written, whether or not anything uses it: a flow listed twice, an equation for no element, an element without one, an equation still to be written.
   - `reads.rs` is what reads what, as the person wrote it: before modules and functions are expanded, and of an equation that is wrong too.
-  - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, and the functions that give arrays.
+  - `equation.rs` is a variable's clauses, `expression.rs` a tree, `reference.rs` which elements a reference reads, `array.rs` what has a variable made for it: `PREVIOUS`, `INIT`, `DELAY`, a lookup in a table that is picked as the model runs, and the functions that give arrays.
 - `order.rs`: what is computed when, and in what order, taking apart the equations of variables whose elements wait for each other; `arrange.rs` then keeps such arrays with that dimension first.
 - `share.rs`, `emit/`: the ordered equations to a `program.rs`: values that are wanted twice are worked out once, equations for elements in one form together (`alike.rs`), and large reductions a position at a time (`large.rs`).
 - `machine.rs`: runs a program's instructions over one memory of numbers.
@@ -90,7 +90,7 @@ It makes the run again from its `History`, by a program of its own, and gives a 
 Nothing is asked of a run before it is made, and one that nobody asks for its loops pays nothing.
 
 - `split.rs` gives a variable to each thing that a loop counts as a step (a net flow, a reduction inside an equation, what a `PREVIOUS` takes), and finds the terms of sums; `links.rs` finds every link from what the equations read, and which can be scored together; `score.rs` works each target's own equation out again over the step before with one source moved.
-  A part of a tall equation (`Role::Part`) is no step: it is worked out with the equation that reads it, so a long equation has the links of a short one.
+  A part of an equation that has a variable of its own (`Role::Part`: of a tall one, or what each table gives where one is picked as the model runs) is no step: it is worked out with the equation that reads it, so a long equation has the links of a short one.
 - `edges.rs` has those links as a search has them, with macros' insides left out; `search.rs` finds every loop whose links act at one time, within a limit of work, and `strong.rs` the strongest at each row where that is too many; `tally.rs` adds up what is seen, and `choose.rs` picks what is worth telling.
   What is told is families, some two hundred at most, with their loops as far as there is room for their scores (`Ask::told`).
 - `report.rs` puts names to loops, families and links; `periods.rs` says which of some loops led and when.
