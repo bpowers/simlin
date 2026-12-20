@@ -120,8 +120,9 @@ fn run(text: &str, names: &[String]) -> Out {
 /// both run. What is refused is refused in one of these ways, and a dimension that is
 /// named and that the equation is not over is one that a function goes through.
 fn is_same(head: &str, equation: &str, spelled: &str, names: &[String]) -> bool {
-    const REFUSED: [&str; 4] = [
+    const REFUSED: [&str; 5] = [
         "give each as many",
+        "only the order of writing says which it goes along",
         "where one value belongs",
         "a priority for each request",
         "the priorities are over more than the requests",
@@ -269,24 +270,42 @@ fn in_a_sum(r: &mut Random, head: &str) -> bool {
         );
         return is_same(head, &equation, &spelled, &names);
     }
-    // The one that is written last is what it goes along.
+    // Of an array over two, the star is one and the name the other.
+    let (wide, a, b) = r.pick(&TWICE);
     let is_last = r.one_in(2);
-    let one = if is_last {
-        format!("{star}[*] * {own}[{over}]")
+    let (named, d) = if is_last { (b, a) } else { (a, b) };
+    let over = if named == "F" && r.one_in(2) {
+        "D"
     } else {
-        format!("{own}[{over}] * {star}[*]")
+        named
     };
-    let (dims, read) = if is_last {
-        (format!("{d},{over}"), format!("*,{over}"))
+    let elements: &[&str] = if over == "E" {
+        &["p", "q"]
     } else {
-        (format!("{over},{d}"), format!("{over},*"))
+        &["a", "b", "c"]
     };
+    let names: Vec<String> = elements.iter().map(|e| format!("y[{e}]")).collect();
+    let (at, dims, read) = if is_last {
+        ([d, named], [d, over], ["*", over])
+    } else {
+        ([named, d], [over, d], [over, "*"])
+    };
+    let [at, dims, read] = [at, dims, read].map(|two| two.join(","));
+    let one = match r.below(3) {
+        0 => format!("{wide}[#]"),
+        1 => format!("{wide}[#] * {over}"),
+        _ => format!("{over} * {wide}[#]"),
+    };
+    let star = if is_last { ["*", named] } else { [named, "*"] }.join(",");
     let spelled = format!(
-        "held[{dims}] = {star}[{d}] * {own}[{over}]\nof[{dims}] = {}\n\
-         y[{over}] = SUM(of[{read}] * wt{star}[*])",
-        of(&format!("held[{dims}]"))
+        "held[{dims}] = {}\nof[{dims}] = {} * {wide}[{at}]\ny[{over}] = SUM(of[{read}])",
+        one.replace('#', &at),
+        of(&format!("held[{dims}]")),
     );
-    let equation = format!("y[{over}] = SUM({} * wt{star}[*])", of(&one));
+    let equation = format!(
+        "y[{over}] = SUM({} * {wide}[{star}])",
+        of(&one.replace('#', &star))
+    );
     is_same(head, &equation, &spelled, &names)
 }
 

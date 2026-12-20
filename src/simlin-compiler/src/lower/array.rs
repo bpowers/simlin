@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::equation::{Context, Where};
 use super::reference::{Read, Star};
-use super::{Class, Equation, Lower, Lowered, Target, Var, fault, set_of};
+use super::{Class, Equation, Lower, Lowered, Target, Var, fault, listed, set_of};
 use crate::belt::Part;
 use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
@@ -210,13 +210,13 @@ impl Lower<'_> {
             Function::AllocateAvailable => (ArrayFunction::AllocateAvailable, 2),
             _ => (ArrayFunction::AllocateByPriority, 2),
         };
-        let shape = self.shape(cx, args[0], false, read);
+        let shape = self.shape(cx, args[0], read, span)?;
         // One request beside a priority for each element of the equation: each would
         // get all there is, as if it were alone.
         let of_each = |a: &Along| a.with.is_some();
         let is_one_of_many = arrays == 2
             && shape.is_empty()
-            && self.shape(cx, args[1], false, read).iter().any(of_each);
+            && (self.shapes(cx, args[1], false, read).iter().flatten()).any(of_each);
         let last = shape.last().copied();
         // In a reduction a star is the reduction's, be the equation over the
         // same dimension or not.
@@ -490,32 +490,61 @@ impl Lower<'_> {
         Ok((inside, Some((j, a))))
     }
 
-    /// The dimensions that an argument goes through as it is written: those of
-    /// the array in it that has all the others', and where there is none those
-    /// of each in turn. One that goes with a dimension of the equation is that one,
-    /// whatever its name. Where it is `called` by a function that makes one value of
-    /// it, what it goes through is that function's own, and only what the equation
-    /// is over counts.
-    fn shape(&mut self, cx: &Context, n: NodeId, called: bool, read: Read) -> Vec<Along> {
+    /// The dimensions that the line of an array function is found among, the one that
+    /// it goes along last: those of the reference in its argument that has all the
+    /// others'. Where none has, or two have and end with different ones, only the
+    /// order that they are written in would say which is the last, and a product is
+    /// not to mean another thing turned round.
+    fn shape(&mut self, cx: &Context, n: NodeId, read: Read, span: Span) -> Lowered<Vec<Along>> {
+        let shapes = self.shapes(cx, n, false, read);
+        let has = |all: &[Along], d: &Along| all.iter().any(|x| x.is_same(d));
+        let has_all = |s: &&Vec<Along>| shapes.iter().flatten().all(|d| has(s, d));
+        let whole: Vec<&Vec<Along>> = shapes.iter().filter(has_all).collect();
+        // The first of the longest: one can have a dimension twice.
+        let longest = whole.iter().rev().max_by_key(|s| s.len());
+        let ends = |s: &[Along]| longest.is_some_and(|l| l[l.len() - 1].is_same(&s[s.len() - 1]));
+        if !shapes.is_empty() && !(longest.is_some() && whole.iter().all(|s| ends(s))) {
+            let mut all: Vec<Along> = Vec::new();
+            for d in shapes.iter().flatten() {
+                if !has(&all, d) {
+                    all.push(*d);
+                }
+            }
+            let names = all.iter().map(|d| self.flat.dims.name(d.dim));
+            let names: Vec<String> = names.map(|n| format!("'{}'", self.names.str(n))).collect();
+            let message = format!(
+                "this is over {}, and only the order of writing says which it goes along: put it in a variable of its own, whose last dimension is the one to go along",
+                listed(&names)
+            );
+            return fault(FindingKind::Dimensions, span, message);
+        }
+        let mut out = longest.map_or(Vec::new(), |s| s.to_vec());
+        for one in &mut out {
+            let is_one = *one;
+            for same in shapes.iter().flatten().filter(|d| d.is_same(&is_one)) {
+                one.whole |= same.whole;
+                one.with = one.with.or(same.with);
+            }
+        }
+        Ok(out)
+    }
+
+    /// What each reference in an argument goes through, as it is written, but for
+    /// those that go through nothing. One that goes with a dimension of the equation
+    /// is that one, whatever its name. Where the argument is `called` by a function
+    /// that makes one value of it, what it goes through is that function's own, and
+    /// only what the equation is over counts.
+    fn shapes(&mut self, cx: &Context, n: NodeId, called: bool, read: Read) -> Vec<Vec<Along>> {
         let of_all = |l: &mut Self, ns: &[(NodeId, bool)]| {
-            let shapes = ns.iter().map(|&(n, called)| l.shape(cx, n, called, read));
-            let both = |mut a: Vec<Along>, mut b: Vec<Along>| {
-                let has = |all: &[Along], d: &Along| all.iter().any(|x| x.is_same(d));
-                if b.len() > a.len() && a.iter().all(|d| has(&b, d)) {
-                    std::mem::swap(&mut a, &mut b);
-                }
-                for d in b {
-                    match a.iter_mut().find(|x| x.is_same(&d)) {
-                        Some(same) => {
-                            same.whole |= d.whole;
-                            same.with = same.with.or(d.with);
-                        }
-                        None => a.push(d),
-                    }
-                }
-                a
-            };
-            shapes.reduce(both).unwrap_or_default()
+            let of = |&(n, called): &(NodeId, bool)| l.shapes(cx, n, called, read);
+            ns.iter().flat_map(of).collect()
+        };
+        let one = |all: Vec<Along>| {
+            if all.is_empty() {
+                Vec::new()
+            } else {
+                vec![all]
+            }
         };
         match self.ast.node(n) {
             Node::Name(s) => {
@@ -523,7 +552,12 @@ impl Lower<'_> {
                 let direct =
                     |l: &Self, own: &[DimId]| l.flat.dims.pair(own, &active, Pairing::Direct);
                 if let Some(dim) = self.flat.dims.named(s) {
-                    return vec![Along::new(dim, direct(self, &[dim])[0])];
+                    let along = Along::new(dim, direct(self, &[dim])[0]);
+                    return one(if called && along.whole {
+                        vec![]
+                    } else {
+                        vec![along]
+                    });
                 }
                 let own = self.own_dimensions(cx, s);
                 let pairs = direct(self, &own);
@@ -532,7 +566,7 @@ impl Lower<'_> {
                 let dims = dims.filter(|(_, with)| !called || with.is_some());
                 let out: Vec<Along> = dims.map(|(dim, with)| Along::new(dim, with)).collect();
                 let stars: Vec<usize> = (0..out.len()).filter(|&at| out[at].whole).collect();
-                self.lined_up(cx, out, &stars, &claimed, read)
+                one(self.lined_up(cx, out, &stars, &claimed, read))
             }
             Node::Index(s, subscripts) => {
                 let own = self.own_dimensions(cx, s);
@@ -562,7 +596,7 @@ impl Lower<'_> {
                             with.is_none().then_some(dim)
                         }
                         _ => {
-                            out.extend(self.shape(cx, n, called, read));
+                            out.extend(self.shapes(cx, n, called, read).into_iter().flatten());
                             None
                         }
                     };
@@ -571,20 +605,20 @@ impl Lower<'_> {
                         out.push(Along::new(dim, None));
                     }
                 }
-                self.lined_up(cx, out, &stars, &claimed, read)
+                one(self.lined_up(cx, out, &stars, &claimed, read))
             }
             Node::Call(f, args) => {
                 let args = self.ast.list(args).to_vec();
                 let builtin = Function::from_sym(f).filter(|_| self.called(cx, f).is_none());
                 let reduced = builtin.map_or(0, |b| b.reduced(args.len()));
-                let one = |(i, a): (usize, &NodeId)| (*a, called || i < reduced);
-                let args: Vec<(NodeId, bool)> = args.iter().enumerate().map(one).collect();
+                let arg = |(i, a): (usize, &NodeId)| (*a, called || i < reduced);
+                let args: Vec<(NodeId, bool)> = args.iter().enumerate().map(arg).collect();
                 of_all(self, &args)
             }
-            Node::Negate(a) | Node::Plus(a) | Node::Not(a) => self.shape(cx, a, called, read),
+            Node::Negate(a) | Node::Plus(a) | Node::Not(a) => self.shapes(cx, a, called, read),
             Node::Transpose(a) => {
-                let mut turned = self.shape(cx, a, called, read);
-                turned.reverse();
+                let mut turned = self.shapes(cx, a, called, read);
+                turned.iter_mut().for_each(|s| s.reverse());
                 turned
             }
             Node::Binary(..) => {

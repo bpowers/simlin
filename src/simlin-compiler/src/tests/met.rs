@@ -574,19 +574,6 @@ fn a_row_that_reads_another_by_a_number() {
     );
 }
 
-/// An array function goes along the last dimension of what it is given, which are
-/// those of each array in it in turn where none has all of them.
-#[test]
-fn an_argument_of_two_arrays_that_share_a_dimension() {
-    let head = "dim D = 2\ndim E = 2\ndim F = 2\ndim G = 2\np[D,E] = 3 - D\nq[E,F,G] = G\n\
-                y[D,E,F,G] = VECTOR SORT ORDER(p[D,E] * q[E,F,G], 1)";
-    check(&[
-        (head, "y[1,1,1,1]", &[0.0]),
-        (head, "y[2,1,1,1]", &[0.0]),
-        (head, "y[1,2,2,2]", &[1.0]),
-    ]);
-}
-
 /// Whether an input is given, and which table: what a name that is not there says.
 #[test]
 fn a_part_or_a_table_that_is_not_an_elements_own() {

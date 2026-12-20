@@ -608,18 +608,6 @@ impl Model {
         X::Rank(Box::new(row), None)
     }
 
-    /// Whether what is read has nothing to do with the last dimension of the equation
-    /// of `me`, by that dimension's name.
-    fn is_beside(&self, me: usize, read: &X) -> bool {
-        let dims = &self.vars[me].dims;
-        let last = dims.len() - 1;
-        matches!(read, X::Read(_, ix) if ix.iter().all(|i| match i {
-            Ix::Own(a) | Ix::Beside(a, _) => *a != last,
-            Ix::Each(d) => *d != dims[last],
-            _ => true,
-        }))
-    }
-
     /// A map by some offsets from the element that a read of a variable finds,
     /// which is the same at every time.
     fn offset(&mut self, me: usize, reduced: bool, by: X) -> X {
@@ -733,6 +721,19 @@ impl Model {
                 _ => Ix::At(self.random.pick(d.elements())),
             });
         }
+        // Only the last dimension of the equation is the last of something in a line of
+        // it, or it would not be clear what the line is along.
+        let axis = |i: &Ix| match i {
+            Ix::Own(a) | Ix::Lined(a, _) | Ix::Beside(a, _) => Some(*a),
+            _ => None,
+        };
+        let last = ix.iter().rposition(|i| axis(i).is_some());
+        for at in 0..last.filter(|_| self.in_line).unwrap_or(0) {
+            if axis(&ix[at]) == over.len().checked_sub(1) {
+                let d = self.vars[v].dims[at];
+                ix[at] = Ix::At(self.random.pick(d.elements()));
+            }
+        }
         X::Read(v, ix)
     }
 
@@ -812,15 +813,7 @@ impl Model {
                         let row = self.own_row(me);
                         let each = self.read(me, true);
                         let op = self.random.pick(&["+", "*"]);
-                        match row {
-                            // In the line too a star is the reduction's.
-                            X::Rank(own, None)
-                                if self.random.one_in(2) && self.is_beside(me, &each) =>
-                            {
-                                X::Rank(Box::new(two(op, each, *own)), None)
-                            }
-                            row => two(op, each, row),
-                        }
+                        two(op, each, row)
                     }
                     1 => {
                         let x = self.read(me, true);

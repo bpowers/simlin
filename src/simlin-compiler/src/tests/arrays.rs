@@ -1287,70 +1287,66 @@ fn a_priority_goes_with_the_request_of_its_name() {
     );
 }
 
-/// What an argument is sorted along: the last dimension of the widest array in
-/// it, or of all of them in the order they are written where none has the
-/// others' dimensions.
+/// What an argument is sorted along: the last dimension of the array in it that has all
+/// the others'. Where none has, or two have and end with different ones, only the order
+/// of writing would say, and it is refused.
 #[test]
-fn a_sort_is_along_the_last_dimension_that_is_written() {
-    let head = "dim A = p q\ndim B = u v w\na[p] = 1\na[q] = 2\nb[u] = 30\nb[v] = 10\nb[w] = 20\nm[A,B] = b[B] * a[A]\ns[A,A] = 5\ns[p,q] = 3\ns[q,p] = 7";
+fn a_sort_is_along_the_last_dimension_that_an_array_says() {
+    let head = "dim A = p q\ndim B = u v w\na[p] = 1\na[q] = 2\nb[u] = 30\nb[v] = 10\nb[w] = 20\nm[A,B] = b[B] * a[A]\nt[B,A] = m[A,B]\ns[A,A] = 5\ns[p,q] = 3\ns[q,p] = 7";
+    let [over_b, over_a] = [("y[q,v]", 2.0), ("y[q,v]", 1.0)];
+    for (argument, (name, is)) in [
+        ("a[A] + m[A,B]", over_b),
+        ("m[A,B] + a[A]", over_b),
+        ("b[B] + m[A,B]", over_b),
+        ("m[A,B] * a[*]", over_b),
+        ("m[*,*] + b[*] * a[*]", over_b),
+        ("m[A,B] + A * B", over_b),
+        ("m[A,B] * m[A,B]", over_b),
+        ("m[A,B] + t[u,A]", over_b),
+        ("a[A] + t[B,A]", over_a),
+        ("t[B,A] + b[B]", over_a),
+        ("m'", over_a),
+    ] {
+        let equation = format!("y[A,B] = VECTOR SORT ORDER({argument}, 1)");
+        check_with(head, &[(&equation, name, &[is])]);
+    }
     check_with(
         head,
         &[
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
-                "y[q,u]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
-                "y[p,v]",
-                &[0.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + a[A], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + m[A,B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[B] + m[A,B], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[*] + b[*], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[*] + a[*], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(a[A] + b[*], 1)",
-                "y[q,v]",
-                &[2.0],
-            ),
-            (
-                "y[A,B] = VECTOR SORT ORDER(b[*] + a[A], 1)",
-                "y[q,v]",
-                &[1.0],
-            ),
             // The rows are 5 3 and 7 5, and the columns 5 7 and 3 5.
             ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,q]", &[0.0]),
             ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[p,p]", &[1.0]),
             ("y[A,A] = VECTOR SORT ORDER(s[A,A], 1)", "y[q,p]", &[1.0]),
         ],
+    );
+    let says = "and only the order of writing says which it goes along";
+    for argument in [
+        "a[A] + b[B]",
+        "b[B] + a[A]",
+        "a[*] * b[*]",
+        "b * a",
+        "a[A] * B",
+        "IF a[A] > 1 THEN b[B] ELSE 0",
+        "m[A,B] + t[B,A]",
+        "t[B,A] + m[A,B]",
+    ] {
+        for function in [
+            "VECTOR SORT ORDER(#, 1)",
+            "RANK(#, 1)",
+            "ALLOCATE BY PRIORITY(#, #, 1, 1, 9)",
+        ] {
+            let equation = format!("y[A,B] = {}", function.replace('#', argument));
+            refuse_with(head, &[(&equation, FindingKind::Dimensions, says)]);
+        }
+    }
+    // In a sum the star is the sum's, and still another dimension than the equation's.
+    for line in ["b[*] * a[A]", "a[A] * b[*]"] {
+        let equation = format!("y[A] = SUM(RANK({line}, 1))");
+        refuse_with(head, &[(&equation, FindingKind::Dimensions, says)]);
+    }
+    check_with(
+        head,
+        &[("y[A] = SUM(RANK(b[*] * SUM(a[*]), 1))", "y[p]", &[6.0])],
     );
 }
 
