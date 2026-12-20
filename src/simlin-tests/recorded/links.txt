@@ -1073,7 +1073,7 @@ consumption ?> consumption_equiv_loss 0
 consumption -> consumption_growth_rate 0.9855072
 consumption +> consumption_per_cap 0.8733571
 consumption_per_cap +> equiv_consumption_index 0.9855072
-consumption_per_cap -> marginal_equiv_consumption 0.2823677
+consumption_per_cap -> marginal_equiv_consumption 0.2606533
 cost_of_capital -> perc_relative_return_to_capital 0.4699493
 cost_trend +> indicated_depletion_rent 0.1051936
 cumulative_energy_investment +> induced_energy_technology 0.9855072
@@ -1184,7 +1184,7 @@ energy_invest_req +> total_energy_cost 0.5083474
 energy_invest_req +> total_invest_req 0.02776928
 energy_learning_coeff +> induced_energy_technology 0
 energy_order_adj_coeff ?> indicated_energy_order_rate 0
-energy_order_rate -> availability 0.3993866
+energy_order_rate -> availability 0.4356431
 energy_order_rate ?> lr_expected_order_growth_rate 0.9492754
 energy_order_rate +> primary_energy_order_rate 0.9855072
 energy_order_rate +> production_pressure 0.4916666
@@ -1192,10 +1192,10 @@ energy_order_rate +> scheduled_production 0.9818841
 energy_price_discount +> operative_energy_price 0
 energy_price_perc_time ?> perceived_energy_price 0
 energy_price_trend +> lr_expected_energy_price 0.150259
-energy_producer_price ?> indicated_producer_price 9.983969e-14
+energy_producer_price ?> indicated_producer_price 9.106565e-14
 energy_producer_price +> primary_energy_price 0.9855072
 energy_producer_price -> producer_price_chg_rt 0.4880642
-energy_production +> availability 0.3977148
+energy_production +> availability 0.4339221
 energy_production ?> capital_cost 0
 energy_production +> cumulative_production_net_flow 0.9855072
 energy_production +> energy_carbon_emissions 0.9855072
@@ -1235,7 +1235,7 @@ energy_trend_time ?> chg_hist_energy_price 0
 energy_trend_time ?> energy_price_trend 0
 environmental_services_per_cap ?> equiv_consumption_index 0
 equil_co2_in_mixed_layer +> flux_atm_to_ocean 0.5138195
-equiv_consumption_index +> marginal_equiv_consumption 0.2828497
+equiv_consumption_index +> marginal_equiv_consumption 0.2610858
 equiv_consumption_index -> marginal_util_equiv_cons 0.9855072
 equiv_consumption_index +> utility 0.9855072
 exog_energy_price_switch -> depletion_rent_correction 0.004961746
@@ -1379,7 +1379,7 @@ marginal_aggr_energy_per_energy +> lr_marginal_prod_of_energy 0.3808013
 marginal_aggr_energy_per_energy +> sr_energy_value_share 0.2260334
 marginal_atmos_retention +> co2_net_emiss 0
 marginal_eff_energy_capital_ratio +> sr_marginal_cost 0.7197533
-marginal_equiv_consumption +> marginal_utility 2.42123e-14
+marginal_equiv_consumption +> marginal_utility 2.158251e-14
 marginal_resource_eff_energy_capital_ratio +> marginal_resource_eff_on_cost 0.9381108
 marginal_resource_eff_on_cost +> chg_depletion_rent 0.3441425
 marginal_resource_eff_on_cost ?> cost_trend 0.9855072
