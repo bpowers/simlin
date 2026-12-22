@@ -12,11 +12,16 @@
 //    preview into the raw editor (mirrors variableDetailsView, where only
 //    equation errors hide the chart).
 //  - Equation errors DO force the editor (so the highlight is visible).
+//  - A click on the preview leaves the field open with both carets in it before
+//    the event is over, since the next key can come right after. That the keys go
+//    there is src/app/e2e/typing.spec.ts.
 
-import { describe, it, expect } from '@rstest/core';
+import { describe, it, expect, beforeAll } from '@rstest/core';
 
 import * as React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, fireEvent } from '@testing-library/react';
+import type { Editor } from 'slate';
+import { ELEMENT_TO_NODE } from 'slate-dom';
 import { VariableDetails } from '../VariableDetails';
 import { Aux, AuxViewElement, EquationError, ErrorCode, UnitError } from '@simlin/core/datamodel';
 
@@ -68,6 +73,35 @@ function renderDetails(variable: Aux, getLatexEquation?: (ident: string) => Prom
 }
 
 describe('VariableDetails equation preview', () => {
+  beforeAll(() => {
+    // Which jsdom lacks, and the click is placed by.
+    if (!('getBoundingClientRect' in Range.prototype)) {
+      const rect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+      Object.assign(Range.prototype, { getBoundingClientRect: rect });
+    }
+  });
+
+  // Without a layout a click is at the start of the text or, to the right of
+  // that, at its end.
+  it.each([
+    { what: 'at the start', equation: 'a + b', clientX: 0, line: 0, column: 0, text: 'a + b' },
+    { what: 'at the end', equation: 'a + b', clientX: 50, line: 0, column: 5, text: 'a + b' },
+    { what: 'on the last line', equation: 'a +\nbcd', clientX: 50, line: 1, column: 3, text: 'bcd' },
+  ])('a click $what opens the field with the caret there at once', ({ equation, clientX, line, column, text }) => {
+    const { container } = renderDetails(makeAux('rev', equation), async () => undefined);
+
+    fireEvent.click(container.querySelector('.eqnPreview')!, { clientX });
+
+    // Nothing was waited for.
+    const field = container.querySelector('.eqnEditor')!;
+    expect(document.activeElement).toBe(field);
+    const caret = document.getSelection()!;
+    expect(caret.isCollapsed).toBe(true);
+    expect([caret.anchorNode!.textContent, caret.anchorOffset]).toEqual([text, column]);
+    const point = { path: [line, 0], offset: column };
+    expect((ELEMENT_TO_NODE.get(field as HTMLElement) as Editor).selection).toEqual({ anchor: point, focus: point });
+  });
+
   it('renders raw text as plain text (not KaTeX) while the engine LaTeX loads', async () => {
     // A pending promise keeps latexEquation undefined.
     const never = new Promise<string | undefined>(() => {});

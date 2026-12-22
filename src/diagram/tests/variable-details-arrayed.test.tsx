@@ -143,9 +143,6 @@ async function openEquationEditor(container: HTMLElement): Promise<void> {
   await act(async () => {
     fireEvent.click(container.querySelector('.eqnPreview')!);
   });
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-  });
 }
 
 function note(container: HTMLElement): string | undefined {
