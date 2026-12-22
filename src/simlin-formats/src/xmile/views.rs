@@ -39,6 +39,7 @@ pub mod view_element {
     use std::collections::HashMap;
 
     use super::super::datamodel;
+    use crate::written_names::reference;
     use crate::xmile::{
         ToXml, XmlWriter, write_tag, write_tag_end, write_tag_start, write_tag_start_with_attrs,
         write_tag_text, write_tag_with_attrs,
@@ -251,6 +252,16 @@ pub mod view_element {
         }
     }
 
+    /// Where the middle of a box is along one axis, which is how a project places
+    /// it. A file places a box that it gives a `width` and a `height` by its top left
+    /// corner, and any other by its middle (XMILE 1.0 section 5.1.2). A box may have
+    /// a `<shape>` as well, by which the specification places it by its middle;
+    /// Stella draws such a one by its corner (`Converter 2` in
+    /// `test/test-models/samples/display/1style.stmx`, and its picture beside it).
+    fn middle(at: f64, size: Option<f64>) -> f64 {
+        at + size.unwrap_or(0.0) / 2.0
+    }
+
     #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
     pub struct Aux {
         #[serde(rename = "@name")]
@@ -294,8 +305,8 @@ pub mod view_element {
             datamodel::view_element::Aux {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -376,19 +387,11 @@ pub mod view_element {
 
     impl From<Stock> for datamodel::view_element::Stock {
         fn from(v: Stock) -> Self {
-            let x = match v.width {
-                Some(w) => v.x + w / 2.0,
-                None => v.x,
-            };
-            let y = match v.height {
-                Some(h) => v.y + h / 2.0,
-                None => v.y,
-            };
             datamodel::view_element::Stock {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x,
-                y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 // isee's default label side is top
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Top),
@@ -537,8 +540,8 @@ pub mod view_element {
             datamodel::view_element::Flow {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -667,7 +670,7 @@ pub mod view_element {
             write_tag_start(writer, "from")?;
             match self.from {
                 LinkEnd::Named(ref name) => {
-                    write_tag_text(writer, name)?;
+                    write_tag_text(writer, &reference(name))?;
                 }
                 LinkEnd::Alias(ref uid) => {
                     let uid = format!("{}", uid.uid);
@@ -680,7 +683,7 @@ pub mod view_element {
             write_tag_start(writer, "to")?;
             match self.to {
                 LinkEnd::Named(ref name) => {
-                    write_tag_text(writer, name)?;
+                    write_tag_text(writer, &reference(name))?;
                 }
                 LinkEnd::Alias(ref uid) => {
                     let uid = format!("{}", uid.uid);
@@ -726,17 +729,17 @@ pub mod view_element {
         fn from(v: Link) -> Self {
             let shape = if v.is_straight.unwrap_or(false) {
                 datamodel::view_element::LinkShape::Straight
-            } else if v.points.is_some() {
+            } else if let Some(points) = v.points {
+                let points = points.points.into_iter();
                 datamodel::view_element::LinkShape::MultiPoint(
-                    v.points
-                        .unwrap()
-                        .points
-                        .into_iter()
+                    points
                         .map(datamodel::view_element::FlowPoint::from)
                         .collect(),
                 )
             } else {
-                // Normalize XMILE angle to [0, 360), then convert to canvas format for internal use
+                // Normalize XMILE angle to [0, 360), then convert to canvas format for
+                // internal use. An arrow without one, which XMILE requires, is read as
+                // if it said 0.
                 let xmile_angle = normalize_angle(v.angle.unwrap_or(0.0));
                 datamodel::view_element::LinkShape::Arc(convert_angle_from_xmile_to_canvas(
                     xmile_angle,
@@ -752,67 +755,41 @@ pub mod view_element {
         }
     }
 
-    /// Convert from an XMILE Link with access to a position map for lookup.
-    /// This detects straight lines by comparing the angle to the direct from->to angle.
-    pub(super) fn link_from_xmile_with_positions(
-        v: Link,
-        positions: &std::collections::HashMap<i32, (f64, f64)>,
-    ) -> datamodel::view_element::Link {
-        let from_uid = v.from_uid.unwrap_or(-1);
-        let to_uid = v.to_uid.unwrap_or(-1);
-
-        let shape = if v.is_straight.unwrap_or(false) {
-            // Explicit is_straight flag
-            datamodel::view_element::LinkShape::Straight
-        } else if v.points.is_some() {
-            datamodel::view_element::LinkShape::MultiPoint(
-                v.points
-                    .unwrap()
-                    .points
-                    .into_iter()
-                    .map(datamodel::view_element::FlowPoint::from)
-                    .collect(),
-            )
-        } else if let Some(angle) = v.angle {
-            // Normalize XMILE angle to [0, 360), then convert to canvas format
-            let xmile_angle = normalize_angle(angle);
-            let canvas_angle = convert_angle_from_xmile_to_canvas(xmile_angle);
-            // Check if this angle represents a straight line (comparison in canvas coords)
-            if let (Some(&(from_x, from_y)), Some(&(to_x, to_y))) =
-                (positions.get(&from_uid), positions.get(&to_uid))
-            {
-                if is_straight_line_angle(canvas_angle, from_x, from_y, to_x, to_y) {
-                    datamodel::view_element::LinkShape::Straight
-                } else {
-                    datamodel::view_element::LinkShape::Arc(canvas_angle)
-                }
-            } else {
-                // Can't look up positions, treat as arc
-                datamodel::view_element::LinkShape::Arc(canvas_angle)
+    /// Makes each arrow that leaves its first end toward its second a straight one.
+    /// XMILE gives an arrow the angle that it leaves at, and no word for one that is
+    /// straight; what the angle is measured against is where both ends are drawn,
+    /// once a box is where its middle is and a pipe is where it belongs.
+    pub(in crate::xmile) fn straighten(elements: &mut [datamodel::ViewElement]) {
+        let mut positions: HashMap<i32, (f64, f64)> = HashMap::new();
+        for element in elements.iter() {
+            if let Some(position) = element_position(element) {
+                positions.entry(element.get_uid()).or_insert(position);
             }
-        } else {
-            // No angle specified, default to arc at 0 (canvas format)
-            datamodel::view_element::LinkShape::Arc(0.0)
-        };
-
-        datamodel::view_element::Link {
-            uid: v.uid.unwrap_or(-1),
-            from_uid,
-            to_uid,
-            shape,
-            polarity: v.polarity.as_deref().and_then(parse_polarity),
+        }
+        for element in elements {
+            if let datamodel::ViewElement::Link(link) = element
+                && let LinkShape::Arc(angle) = link.shape
+                && let Some(&(from_x, from_y)) = positions.get(&link.from_uid)
+                && let Some(&(to_x, to_y)) = positions.get(&link.to_uid)
+                && is_straight_line_angle(angle, from_x, from_y, to_x, to_y)
+            {
+                link.shape = LinkShape::Straight;
+            }
         }
     }
 
-    /// Convert from an XMILE Link with access to the view for position lookup.
-    /// This is a convenience wrapper around link_from_xmile_with_positions for tests.
     #[cfg(test)]
     fn link_from_xmile_with_view(
         v: Link,
         view: &datamodel::StockFlow,
     ) -> datamodel::view_element::Link {
-        let positions = ViewIndex::of(view).positions;
-        link_from_xmile_with_positions(v, &positions)
+        let mut elements = view.elements.to_vec();
+        elements.push(datamodel::ViewElement::Link(v.into()));
+        straighten(&mut elements);
+        match elements.pop() {
+            Some(datamodel::ViewElement::Link(link)) => link,
+            _ => unreachable!(),
+        }
     }
 
     impl Link {
@@ -1233,6 +1210,10 @@ pub mod view_element {
         pub x: f64,
         #[serde(rename = "@y")]
         pub y: f64,
+        #[serde(rename = "@width")]
+        pub width: Option<f64>,
+        #[serde(rename = "@height")]
+        pub height: Option<f64>,
         #[serde(rename = "@label_side")]
         pub label_side: Option<LabelSide>,
     }
@@ -1260,8 +1241,8 @@ pub mod view_element {
             datamodel::view_element::Module {
                 name: v.name,
                 uid: v.uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -1276,6 +1257,8 @@ pub mod view_element {
                 uid: Some(v.uid),
                 x: v.x,
                 y: v.y,
+                width: None,
+                height: None,
                 label_side: Some(LabelSide::from(v.label_side)),
             }
         }
@@ -1308,6 +1291,10 @@ pub mod view_element {
         pub x: f64,
         #[serde(rename = "@y")]
         pub y: f64,
+        #[serde(rename = "@width")]
+        pub width: Option<f64>,
+        #[serde(rename = "@height")]
+        pub height: Option<f64>,
         #[serde(rename = "@label_side")]
         pub label_side: Option<LabelSide>,
     }
@@ -1328,7 +1315,7 @@ pub mod view_element {
             }
             write_tag_start_with_attrs(writer, "alias", &attrs)?;
 
-            write_tag(writer, "of", self.of.as_str())?;
+            write_tag(writer, "of", &reference(&self.of))?;
 
             write_tag_end(writer, "alias")
         }
@@ -1339,8 +1326,8 @@ pub mod view_element {
             datamodel::view_element::Alias {
                 uid: v.uid.unwrap_or(-1),
                 alias_of_uid: v.of_uid.unwrap_or(-1),
-                x: v.x,
-                y: v.y,
+                x: middle(v.x, v.width),
+                y: middle(v.y, v.height),
                 label_side: datamodel::view_element::LabelSide::from(
                     v.label_side.unwrap_or(LabelSide::Bottom),
                 ),
@@ -1361,6 +1348,8 @@ pub mod view_element {
                 of_uid: Some(v.alias_of_uid),
                 x: v.x,
                 y: v.y,
+                width: None,
+                height: None,
                 label_side: Some(LabelSide::from(v.label_side)),
             }
         }
@@ -1605,22 +1594,6 @@ impl ViewObject {
             ViewObject::Alias(_alias) => None,
             // Groups are organizational containers, not model variables
             ViewObject::Group(_group) => None,
-            ViewObject::Unhandled => None,
-        }
-    }
-
-    /// Get the position (x, y) of this ViewObject, if it has one.
-    /// Links don't have their own position, so they return None.
-    pub fn position(&self) -> Option<(f64, f64)> {
-        match self {
-            ViewObject::Aux(aux) => Some((aux.x, aux.y)),
-            ViewObject::Stock(stock) => Some((stock.x, stock.y)),
-            ViewObject::Flow(flow) => Some((flow.x, flow.y)),
-            ViewObject::Link(_) => None,
-            ViewObject::Module(module) => Some((module.x, module.y)),
-            ViewObject::Cloud(cloud) => Some((cloud.x, cloud.y)),
-            ViewObject::Alias(alias) => Some((alias.x, alias.y)),
-            ViewObject::Group(group) => Some((group.x, group.y)),
             ViewObject::Unhandled => None,
         }
     }
@@ -1950,7 +1923,7 @@ impl View {
     ///
     /// This is the view's topology only. Geometry is fixed after conversion
     /// to the datamodel (`diagram::flow_geometry::normalize_flow_geometry`):
-    /// a stock written with `width`/`height` carries its top-left corner here
+    /// a box written with `width`/`height` carries its top-left corner here
     /// and only becomes a center in that conversion, so no face can be judged
     /// on these objects.
     pub(crate) fn normalize(&mut self, model: &Model) {
@@ -1959,36 +1932,6 @@ impl View {
         }
         let uid_map = self.assign_uids();
         self.fixup_clouds(model, &uid_map);
-    }
-}
-
-/// Convert a ViewObject to a datamodel::ViewElement, using the position map for Links.
-fn view_object_to_element(
-    obj: ViewObject,
-    positions: &std::collections::HashMap<i32, (f64, f64)>,
-) -> datamodel::ViewElement {
-    match obj {
-        ViewObject::Aux(v) => datamodel::ViewElement::Aux(datamodel::view_element::Aux::from(v)),
-        ViewObject::Stock(v) => {
-            datamodel::ViewElement::Stock(datamodel::view_element::Stock::from(v))
-        }
-        ViewObject::Flow(v) => datamodel::ViewElement::Flow(datamodel::view_element::Flow::from(v)),
-        ViewObject::Link(v) => {
-            datamodel::ViewElement::Link(view_element::link_from_xmile_with_positions(v, positions))
-        }
-        ViewObject::Module(v) => {
-            datamodel::ViewElement::Module(datamodel::view_element::Module::from(v))
-        }
-        ViewObject::Cloud(v) => {
-            datamodel::ViewElement::Cloud(datamodel::view_element::Cloud::from(v))
-        }
-        ViewObject::Alias(v) => {
-            datamodel::ViewElement::Alias(datamodel::view_element::Alias::from(v))
-        }
-        ViewObject::Group(v) => {
-            datamodel::ViewElement::Group(datamodel::view_element::Group::from(v))
-        }
-        ViewObject::Unhandled => unreachable!("must filter out unhandled"),
     }
 }
 
@@ -2049,25 +1992,13 @@ impl From<View> for datamodel::View {
                 Default::default()
             };
 
-            // Build a position map from ViewObjects before conversion.
-            // This allows Link conversion to detect straight lines based on element positions.
-            let positions: std::collections::HashMap<i32, (f64, f64)> = v
-                .objects
-                .iter()
-                .filter_map(|obj| {
-                    let uid = obj.uid()?;
-                    let pos = obj.position()?;
-                    Some((uid, pos))
-                })
-                .collect();
-
             datamodel::View::StockFlow(datamodel::StockFlow {
                 name: v.name,
                 elements: v
                     .objects
                     .into_iter()
                     .filter(|v| !matches!(v, ViewObject::Unhandled))
-                    .map(|obj| view_object_to_element(obj, &positions))
+                    .map(ViewElement::from)
                     .collect(),
                 view_box,
                 zoom: zoom_factor_from_xmile_percent(v.zoom),
