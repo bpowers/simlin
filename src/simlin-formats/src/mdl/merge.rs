@@ -20,7 +20,8 @@ use super::source::{Defines, Key, Place, Source, Written, left_hand_side, reword
 use super::writer::ExportWarning;
 use crate::edits::Edit;
 
-/// What a sketch ends with, and the settings follow.
+/// What a sketch begins with, and what it ends with, where the settings follow.
+const SKETCH_START: &str = "\\\\\\---///";
 const SKETCH_END: &str = "///---\\\\\\";
 
 /// What the writer makes of a project, and its entries.
@@ -37,27 +38,26 @@ impl Text {
 
     /// The sketch, and the settings after it.
     fn rest(&self) -> (&str, &str) {
-        let from = self.text.find("\\\\\\---///").unwrap_or(self.text.len());
+        let from = self.text.find(SKETCH_START).unwrap_or(self.text.len());
         let rest = &self.text[from..];
         rest.split_at(rest.find(SKETCH_END).unwrap_or(rest.len()))
     }
 
-    /// Whether the two say the same of a model, and draw the same where `is_drawn`. The
-    /// order of the dimensions is not compared, since the reader puts one that is another
-    /// name for a dimension elsewhere.
-    pub fn says(&self, other: &Text, is_drawn: bool) -> bool {
+    /// Whether the two say the same of a model, but for how they draw it. The order of the
+    /// dimensions is not compared, since the reader puts one that is another name for a
+    /// dimension elsewhere.
+    pub fn says(&self, other: &Text) -> bool {
         let sorted = |text: &Text| {
             let mut all: Vec<Written> = text.entries.clone();
             all.sort_by(|a, b| (&a.place, &a.defines).cmp(&(&b.place, &b.defines)));
             all
         };
-        (!is_drawn || self.draws_as(other))
-            && self.rest().1 == other.rest().1
-            && sorted(self) == sorted(other)
+        self.rest().1 == other.rest().1 && sorted(self) == sorted(other)
     }
 
-    pub fn draws_as(&self, other: &Text) -> bool {
-        sketch_into::draws_as(self.rest().0, other.rest().0)
+    /// Whether the two draw the same, and bend each arrow the same if `is_bent`.
+    pub fn draws_as(&self, other: &Text, is_bent: bool) -> bool {
+        sketch_into::draws_as(self.rest().0, other.rest().0, is_bent)
     }
 }
 
@@ -83,7 +83,6 @@ pub(super) fn edits(
 ) -> Option<(Vec<Edit>, Vec<ExportWarning>)> {
     let mut merge = Merge::new(file, is, wholly);
     merge.entries(&was.entries, &is.entries)?;
-    merge.settings(&was.text, &is.text)?;
     let ((sketch_was, _), (sketch, settings)) = (was.rest(), is.rest());
     let rest = &file.text[file.end..];
     if sketch != sketch_was && !has_unread_sketch(file) {
@@ -91,27 +90,17 @@ pub(super) fn edits(
             let edits = sketch_into::edits(rest, views, sketch_was, sketch)?;
             let of_file = |(at, new): Edit| (file.end + at.start..file.end + at.end, new);
             merge.edits.extend(edits.into_iter().map(of_file));
+        } else if let Some(end) = rest.find(SKETCH_END) {
+            let at = file.end..file.end + end;
+            merge.edits.push((at, sketch.to_string()));
         } else {
-            let (end, new) = match rest.find(SKETCH_END) {
-                Some(end) => (end, sketch.to_string()),
-                None => (rest.len(), ["\n", sketch, settings].concat()),
-            };
-            merge.edits.push((file.end..file.end + end, new));
+            let new = ["\n", sketch, settings].concat();
+            merge.edits.push((file.end..file.text.len(), new));
+            return Some((merge.edits, merge.said));
         }
     }
+    merge.settings(&was.text, &is.text)?;
     Some((merge.edits, merge.said))
-}
-
-/// The edits of the dimensions alone; None where they are as they were. What an equation of
-/// the file says is another thing once they are edited.
-pub(super) fn edits_of_dimensions(file: &Source<'_>, was: &Text, is: &Text) -> Option<Vec<Edit>> {
-    let of = |text: &Text| -> Vec<Written> {
-        let is_one = |e: &&Written| matches!(e.defines, Defines::Dimension(_));
-        text.entries.iter().filter(is_one).cloned().collect()
-    };
-    let mut merge = Merge::new(file, is, false);
-    merge.entries(&of(was), &of(is))?;
-    Some(merge.edits).filter(|edits| !edits.is_empty())
 }
 
 struct Merge<'a> {
@@ -164,16 +153,6 @@ impl<'a> Merge<'a> {
         // In the order the writer writes them, so that what is new in one place is too.
         let mut in_order: Vec<_> = all.iter().collect();
         in_order.sort_by_key(|(_, of)| of[2].first().copied().unwrap_or(usize::MAX));
-        // The rates that the reader made flows of, which the file has in their stocks: once
-        // one is another it is an entry of its own, and its stock names it.
-        let mut own_now: Vec<&str> = Vec::new();
-        for ((_, defines), [file, was_at, is_at]) in &all {
-            if let (Defines::Variable(name), [], [_, ..]) = (defines, &file[..], &was_at[..])
-                && texts(was, was_at) != texts(is, is_at)
-            {
-                own_now.push(name);
-            }
-        }
         // The dimensions that have other elements now: a list of numbers over one, say, is
         // another where the writer has an equation for each.
         let differs = |(_, [_, was_at, is_at]): &(&Key, &[Vec<usize>; 3])| {
@@ -188,15 +167,7 @@ impl<'a> Merge<'a> {
             })
             .collect();
         for (key, [file, was_at, is_at]) in in_order {
-            let (mut was, now) = (texts(was, was_at), texts(is, is_at));
-            let names_one = |e: &Written| {
-                let words = words(&e.definition).unwrap_or_default();
-                words.iter().any(|(_, says)| own_now.contains(&&**says))
-            };
-            if !own_now.is_empty() && !file.is_empty() {
-                let naming = was.iter_mut().filter(|e| names_one(e));
-                naming.for_each(|e| e.definition.clear());
-            }
+            let (was, now) = (texts(was, was_at), texts(is, is_at));
             // So is a dimension that is another name of one, or has it for a part.
             let is_over_one = file.iter().any(|&n| {
                 let e = &self.file.entries[n];
@@ -337,8 +308,7 @@ impl<'a> Merge<'a> {
             let same = was.iter().find(|w| w.subscripts == e.subscripts);
             let same = same.filter(|_| own(e).is_some());
             let same = same.or(was.first().filter(|_| single && was.len() == 1));
-            let text = same.map(|w| &*w.definition).filter(|_| !self.wholly);
-            text.filter(|text| !text.is_empty())
+            same.map(|w| &*w.definition).filter(|_| !self.wholly)
         };
         // Those that are as they were can be together in the file, as in `x[Rest] = 0`.
         let is_as_it_was = |e: &Written| {
@@ -464,6 +434,7 @@ impl<'a> Merge<'a> {
 
     /// Makes the edits between the settings of `was` and `is`: the integration method, and
     /// the times a graph shows, where they were those of the run. No host edits another.
+    /// A file that has no line for the method gets one, or all that it ends before.
     fn settings(&mut self, was: &str, is: &str) -> Option<()> {
         let lines =
             |text: &str, from: usize| PostEquationParser::new(&text[from..]).setting_lines(text);
@@ -473,7 +444,7 @@ impl<'a> Merge<'a> {
             return None;
         }
         for ((code, was_at), (_, is_at)) in lines_were.into_iter().zip(lines_are) {
-            let (was, is) = (&was[was_at], &is[is_at]);
+            let (all, was, is) = (is, &was[was_at], &is[is_at]);
             if was == is {
                 continue;
             }
@@ -483,7 +454,20 @@ impl<'a> Merge<'a> {
                 .map(|(_, at)| at.clone());
             match code {
                 15 => {
-                    let at = of_file.next_back()?;
+                    let Some(at) = of_file.next_back() else {
+                        let (at, new) = match file.last() {
+                            Some((_, at)) => (at.end, format!("\n15:{is}")),
+                            None => {
+                                let has_sketch = text[self.file.end..].contains(SKETCH_START);
+                                let from = if has_sketch { SKETCH_END } else { SKETCH_START };
+                                let is_ended = text.ends_with(['\n', '\r']);
+                                let line_end = if is_ended { "" } else { "\n" };
+                                (text.len(), [line_end, &all[all.find(from)?..]].concat())
+                            }
+                        };
+                        self.edits.push((at..at, new));
+                        continue;
+                    };
                     let mut fields: Vec<&str> = text[at.clone()].split(',').collect();
                     *fields.get_mut(3)? = is.split(',').nth(3)?;
                     self.edits.push((at, fields.join(",")));

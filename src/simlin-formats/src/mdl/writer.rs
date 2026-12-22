@@ -4552,7 +4552,11 @@ fn connector_control_point(
 ///
 /// For a straight connector the caller should use (0, 0) directly rather
 /// than calling this function.
-fn compute_control_point(from: (i32, i32), to: (i32, i32), canvas_angle: f64) -> (i32, i32) {
+pub(super) fn compute_control_point(
+    from: (i32, i32),
+    to: (i32, i32),
+    canvas_angle: f64,
+) -> (i32, i32) {
     use std::f64::consts::PI;
 
     let (fx, fy) = (from.0 as f64, from.1 as f64);

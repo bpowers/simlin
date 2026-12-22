@@ -13,9 +13,10 @@ use std::path::Path;
 
 use rayon::prelude::*;
 use simlin_base::canonicalize;
+use simlin_base::datamodel::view_element::{Link, LinkShape};
 use simlin_base::datamodel::{
-    Aux, Compat, DimensionElements, Equation, Project, SimMethod, StockFlow, Variable, View,
-    ViewElement,
+    Aux, Compat, DimensionElements, Equation, Flow, GraphicalFunction, GraphicalFunctionKind,
+    GraphicalFunctionScale, Project, SimMethod, Stock, StockFlow, Variable, View, ViewElement,
 };
 use simlin_base::{ModelOperation, ProjectOperation};
 use simlin_formats::mdl::save_compare::{first_difference, normalized};
@@ -24,7 +25,7 @@ use simlin_formats::{
 };
 
 use crate::corpus::corpus;
-use crate::saves_into_xmile::{KINDS, edit_view, edited, landed, lines_beyond, rename};
+use crate::saves_into_xmile::{KINDS, edit_view, edited, landed, lines_beyond, place, rename};
 use crate::test_helpers::{series_that_differ, try_simulated};
 
 struct File {
@@ -70,7 +71,7 @@ fn view_of(project: &Project) -> StockFlow {
 }
 
 /// What a project draws, by the reader's own account: each variable and its ghosts, each
-/// pipe and each arrow, and where on its view it is.
+/// pipe and each arrow, and where on its view it is, an arrow by the middle of its arc.
 fn drawn(project: &Project) -> BTreeMap<String, Vec<(i64, i64)>> {
     let mut drawn: BTreeMap<String, Vec<(i64, i64)>> = BTreeMap::new();
     let Some(View::StockFlow(view)) = project.default_model().and_then(|m| m.views.first()) else {
@@ -115,7 +116,9 @@ fn drawn(project: &Project) -> BTreeMap<String, Vec<(i64, i64)>> {
                     let polarity = link.polarity;
                     let ends = [link.from_uid, link.to_uid].map(of_ghost);
                     let key = format!("arrow from {} to {} {polarity:?}", ends[0], ends[1]);
-                    (key, dx, dy)
+                    let ends = [link.from_uid, link.to_uid].map(|end| place(view, end).unwrap());
+                    let (x, y) = middle(ends, &link.shape);
+                    (key, x, y)
                 }
                 _ => continue,
             };
@@ -125,6 +128,17 @@ fn drawn(project: &Project) -> BTreeMap<String, Vec<(i64, i64)>> {
     }
     drawn.values_mut().for_each(|all| all.sort_unstable());
     drawn
+}
+
+/// The middle of the arc that an arrow is, which leaves the first of its ends at an angle.
+fn middle([(ax, ay), (bx, by)]: [(f64, f64); 2], shape: &LinkShape) -> (f64, f64) {
+    let (dx, dy) = (bx - ax, by - ay);
+    let bend = match shape {
+        LinkShape::Arc(angle) => (angle.to_radians() - dy.atan2(dx)) / 2.0,
+        _ => 0.0,
+    };
+    let (x, y) = ((ax + bx) / 2.0, (ay + by) / 2.0);
+    (x - dy / 2.0 * bend.tan(), y + dx / 2.0 * bend.tan())
 }
 
 /// What two texts say otherwise: the names of the entries that are in one alone, and the
@@ -254,25 +268,28 @@ fn check_saved(
         return Err(format!("BEYOND it changes {more:?} beside {of_model:?}"));
     }
     let draws = [
-        "variable", "box", "arrow", "drawing", "times", "all", "element", "flows",
+        "variable", "box", "arrow", "drawing", "times", "all", "element", "flows", "renamed",
     ];
     let is_drawn = draws.iter().any(|word| kind.contains(word));
     if !is_drawn && names.is_subset(&of_model) && !lines.is_empty() {
         return Err(format!("DRAWN it changes {lines:?}"));
     }
+    // An arrow is as the file written alone has it, or as the edited project does. It has a
+    // whole point, by where the name of a flow is, which the writer puts elsewhere: where that
+    // is close to its other end, half a point is some more in its middle.
     let (are, should) = (drawn(&reopened), drawn(&file.open(&alone)));
-    let near = |a: &[(i64, i64)], b: &[(i64, i64)]| {
-        let near =
-            |(a, b): (&(i64, i64), &(i64, i64))| (a.0 - b.0).abs() <= 2 && (a.1 - b.1).abs() <= 2;
+    let asked = drawn(edited);
+    let near = |a: &[(i64, i64)], b: &[(i64, i64)], most: i64| {
+        let near = |(a, b): (&(i64, i64), &(i64, i64))| {
+            (a.0 - b.0).abs() <= most && (a.1 - b.1).abs() <= most
+        };
         a.len() == b.len() && a.iter().zip(b).all(near)
     };
     for key in are.keys().chain(should.keys()) {
         let none = Vec::new();
-        let (are, should) = (
-            are.get(key).unwrap_or(&none),
-            should.get(key).unwrap_or(&none),
-        );
-        if !near(are, should) {
+        let [are, should, asked] = [&are, &should, &asked].map(|of| of.get(key).unwrap_or(&none));
+        let is_arrow = key.starts_with("arrow");
+        if !near(are, should, 2) && !(is_arrow && near(are, asked, 6)) {
             return Err(format!("'{key}' is drawn at {are:?}, not at {should:?}"));
         }
     }
@@ -775,7 +792,7 @@ fn an_edit_is_where_the_file_has_what_it_is_of() {
                 ("1,19,18,9,0,0,0,0,0,64,0,-1--1--1,,1|(0,0)|\n", ""),
             ],
             &[
-                "the model has no 'birth_rate' any more, and 1 custom graph and 1 slider in the file still name it",
+                "the model has no 'birth_rate' any more, and 1 line of a custom graph and 1 slider in the file still name it",
             ],
         ),
         // The flows of a stock that is gone are flows of none, which the reader has as
@@ -801,7 +818,9 @@ fn an_edit_is_where_the_file_has_what_it_is_of() {
                     "",
                 ),
             ],
-            &["the model has no 'people' any more, and 1 custom graph in the file still names it"],
+            &[
+                "the model has no 'people' any more, and 1 line of a custom graph in the file still names it",
+            ],
         ),
         // One that is new has its place among the others and its arrow.
         (
@@ -1017,4 +1036,394 @@ fn a_file_that_is_no_model_any_more_is_written_anew() {
     assert_eq!(saved.text, to_mdl(&project).unwrap());
     let why = saved.written_anew.expect("it says why");
     assert!(why.contains("not a model that Simlin reads"), "{why}");
+}
+
+fn set(ident: &str, equation: &str) -> ModelOperation {
+    ModelOperation::SetEquation {
+        ident: ident.to_string(),
+        equation: equation.to_string(),
+    }
+}
+
+fn units(ident: &str, units: Option<&str>) -> ModelOperation {
+    ModelOperation::SetUnits {
+        ident: ident.to_string(),
+        units: units.map(str::to_string),
+    }
+}
+
+/// `text` after a drawing in it is changed, which must be done in its place.
+fn redrawn(text: &str, change: impl Fn(&ViewElement) -> Option<ViewElement>) -> String {
+    let mut project = open_vensim(text).expect("the text opens");
+    let mut view = view_of(&project);
+    view.elements.update(change);
+    project.models[0].views = vec![View::StockFlow(view)];
+    let saved = save_into_mdl(text, &project, None).expect("the project saves");
+    assert_eq!(saved.written_anew, None, "{text}");
+    assert_ne!(saved.text, text, "nothing is drawn otherwise");
+    let again = save_into_mdl(&saved.text, &project, None).expect("the project saves");
+    assert_eq!(again.text, saved.text, "saved again it is another file");
+    saved.text
+}
+
+fn moved(name: &'static str, by: (f64, f64)) -> impl Fn(&ViewElement) -> Option<ViewElement> {
+    move |e| match e {
+        ViewElement::Flow(flow) if flow.name == name => {
+            let mut flow = flow.clone();
+            for point in &mut flow.points {
+                (point.x, point.y) = (point.x + by.0, point.y + by.1);
+            }
+            (flow.x, flow.y) = (flow.x + by.0, flow.y + by.1);
+            Some(ViewElement::Flow(flow))
+        }
+        ViewElement::Aux(aux) if aux.name == name => {
+            let mut aux = aux.clone();
+            (aux.x, aux.y) = (aux.x + by.0, aux.y + by.1);
+            Some(ViewElement::Aux(aux))
+        }
+        _ => None,
+    }
+}
+
+/// The name of `births` where a person has put it, away from its valve.
+const ASIDE: (&str, &str) = ("10,6,births,210,219,", "10,6,births,236,240,");
+
+/// An arrow has the bend that it is given, by where the file has its ends.
+#[test]
+fn an_arrow_is_reshaped() {
+    let aside = with(FILE, &[ASIDE]);
+    for text in [FILE, &aside] {
+        let links = |project: &Project| -> Vec<Link> {
+            let is_link = |e: &ViewElement| match e {
+                ViewElement::Link(link) => Some(link.clone()),
+                _ => None,
+            };
+            view_of(project)
+                .elements
+                .iter()
+                .filter_map(is_link)
+                .collect()
+        };
+        let all = links(&open_vensim(text).unwrap());
+        assert_eq!(all.len(), 5);
+        for (n, link) in all.iter().enumerate() {
+            let saved = redrawn(text, |e| match e {
+                ViewElement::Link(own) if own.uid == link.uid => {
+                    let shape = LinkShape::Arc(10.0);
+                    Some(ViewElement::Link(Link {
+                        shape,
+                        ..own.clone()
+                    }))
+                }
+                _ => None,
+            });
+            let beyond = lines_beyond(&saved, text);
+            assert!(
+                matches!(&beyond[..], [one] if one.starts_with("1,")),
+                "{beyond:?}"
+            );
+            let LinkShape::Arc(angle) = links(&open_vensim(&saved).unwrap())[n].shape else {
+                panic!("it is straight");
+            };
+            // A bend is by one whole point, which is more degrees the shorter the arrow is.
+            assert!((angle - 10.0).abs() < 3.0, "{n}: {angle}");
+        }
+    }
+}
+
+/// The name of a flow that a person has put aside stays as far from its valve when the
+/// flow moves. A straight arrow stays so when an end of it moves.
+#[test]
+fn what_is_drawn_moves_by_as_much_as_it_was_moved() {
+    let saved = redrawn(&with(FILE, &[ASIDE]), moved("births", (0.0, 5.0)));
+    for line in ["\n11,5,48,210,205,", "\n10,6,births,236,245,"] {
+        assert!(saved.contains(line), "{line} in {saved}");
+    }
+    // The point is on the line between the two, which the reader has as no bend, and the
+    // writer, whose name of the flow is elsewhere, writes no point before or after.
+    let rate = "10,9,Birth  Rate,210,300,";
+    let text = with(FILE, &[ASIDE, ("|(190,260)|", "|(223,270)|")]);
+    let saved = redrawn(&text, moved("Birth_Rate", (40.0, 0.0)));
+    let expected = [
+        (rate, "10,9,Birth  Rate,250,300,"),
+        ("|(223,270)|", "|(0,0)|"),
+    ];
+    assert_eq!(saved, with(&text, &expected));
+}
+
+/// The name of a flow need not be numbered after its valve: the reader takes the one that
+/// is where the writer puts one.
+#[test]
+fn a_flow_is_edited_whatever_its_numbers_are() {
+    let text = with(
+        FILE,
+        &[
+            ("10,6,births,", "10,20,births,"),
+            ("1,10,9,6,", "1,10,9,20,"),
+        ],
+    );
+    let saved = redrawn(&text, moved("births", (0.0, 5.0)));
+    for line in ["\n11,5,48,210,205,", "\n10,20,births,210,224,"] {
+        assert!(saved.contains(line), "{line} in {saved}");
+    }
+    let births = ModelOperation::DeleteVariable {
+        ident: "births".to_string(),
+    };
+    let (saved, _) = save_edits(&text, vec![], vec![vec![births]]);
+    for line in [
+        "\n11,5,", "\n10,20,", "\n1,3,", "\n1,4,", "\n12,2,", "\n1,10,",
+    ] {
+        assert!(!saved.contains(line), "{line} in {saved}");
+    }
+}
+
+/// An arrow from a valve is no pipe, and is from the name of the flow once that has no
+/// valve.
+#[test]
+fn an_arrow_from_a_valve_is_no_pipe() {
+    let ghost = "10,18,Food,100,300,";
+    let seen = "10,20,Seen,480,300,40,20,8,3,0,0,0,0,0,0\n1,21,14,20,1,0,43,0,0,64,0,-1--1--1,,1|(440,240)|\n";
+    let text = with(
+        FILE,
+        &[
+            ("\nStock Of Food=", "\nSeen = deaths ~~|\nStock Of Food="),
+            (ghost, &format!("{seen}{ghost}")),
+        ],
+    );
+    let people = ModelOperation::DeleteVariable {
+        ident: "people".to_string(),
+    };
+    let (saved, _) = save_edits(&text, vec![], vec![vec![people]]);
+    assert!(saved.contains("\n1,21,15,20,1,0,43,"), "{saved}");
+}
+
+/// A variable that is made a flow has a valve, which is numbered before its name.
+#[test]
+fn a_variable_becomes_a_flow() {
+    let text = "a = 1 {one} ~ ton ~|\ns = INTEG(b, 5) ~ ton ~|\nb = 2 ~ ton ~|\n\\\\\\---///\nV300\n*V\n\
+                10,1,s,300,200,40,20,3,3,0,0,0,0,0,0\n12,2,48,150,200,10,8,0,3,0,0,-1,0,0,0\n\
+                1,3,5,1,4,0,0,22,0,0,0,-1--1--1,,1|(240,200)|\n1,4,5,2,100,0,0,22,0,0,0,-1--1--1,,1|(180,200)|\n\
+                11,5,48,210,200,6,8,34,3,0,0,1,0,0,0\n10,6,b,210,219,20,11,40,3,0,0,-1,0,0,0\n\
+                10,7,a,300,400,40,20,8,3,0,0,0,0,0,0\n///---\\\\\\\n";
+    let a = Flow {
+        ident: "a".to_string(),
+        equation: Equation::Scalar("1".to_string()),
+        documentation: String::new(),
+        units: Some("ton".to_string()),
+        gf: None,
+        ai_state: None,
+        uid: None,
+        compat: Compat::default(),
+    };
+    let ops = vec![
+        ModelOperation::UpsertFlow(a),
+        ModelOperation::UpdateStockFlows {
+            ident: "s".to_string(),
+            inflows: vec!["b".to_string(), "a".to_string()],
+            outflows: vec![],
+        },
+    ];
+    let (saved, _) = save_edits(text, vec![], vec![ops]);
+    assert!(saved.starts_with("a = 1 {one} ~ ton ~|\n"), "{saved}");
+    let number = |line: &str| line.split(',').nth(1).unwrap().parse::<i32>().unwrap();
+    let name = saved
+        .lines()
+        .find(|line| line.starts_with("10,") && line.contains(",a,"));
+    let name = number(name.expect("it is drawn"));
+    let valve = format!("\n11,{},", name - 1);
+    assert!(name != 7 && saved.contains(&valve), "{saved}");
+}
+
+/// A record that ends before the field that is to be edited is no record to edit.
+#[test]
+fn a_record_that_is_cut_short_is_not_edited() {
+    let sketch = |records: &str| {
+        format!("a = 1 ~~|\nb = a ~~|\n\\\\\\---///\nV300\n*V\n{records}\n///---\\\\\\\n")
+    };
+    let b = "10,2,b,300,100,40,20,8,3,0,0,0,0,0,0";
+    for a in ["10,1,a,100,100", "10,1,a,100,100,40,20,8,3"] {
+        let text = sketch(&[a, b].join("\n"));
+        let project = open_vensim(&text).unwrap();
+        let saved = redrawn(&text, moved("a", (0.0, 20.0)));
+        assert!(saved.contains("\n10,1,a,100,120"), "{saved}");
+        // What it is drawn as is after the last of them.
+        let stock = ModelOperation::UpsertStock(Stock {
+            ident: "a".to_string(),
+            equation: Equation::Scalar("1".to_string()),
+            documentation: String::new(),
+            units: None,
+            inflows: vec![],
+            outflows: vec![],
+            ai_state: None,
+            uid: None,
+            compat: Compat::default(),
+        });
+        let edited = landed(&project, vec![], vec![stock]).unwrap();
+        let saved = save_into_mdl(&text, &edited, None).unwrap();
+        assert_eq!(saved.text, to_mdl(&edited).unwrap());
+        assert!(saved.written_anew.is_some());
+    }
+    // Wherever one ends, it is saved.
+    let a = "10,1,a,100,100,40,20,8,3,0,0,0,0,0,0";
+    let arrow = "1,3,1,2,0,0,0,0,0,64,0,-1--1--1,,1|(200,60)|";
+    for (before, last) in [(a.to_string(), b), ([a, b].join("\n"), arrow)] {
+        for end in 0..last.len() {
+            let text = sketch(&[&before, &last[..end]].join("\n"));
+            let Ok(project) = open_vensim(&text) else {
+                continue;
+            };
+            for op in [rename("b", "c"), ModelOperation::UpsertAux(aux("b", "2"))] {
+                let edited = landed(&project, vec![], vec![op]).expect("the edit lands");
+                save_into_mdl(&text, &edited, None).expect("the project saves");
+            }
+        }
+    }
+}
+
+/// A range that a unit has stays where the unit goes, and one alone is no unit.
+#[test]
+fn a_range_stays_without_its_unit() {
+    let text = "a = 1 ~ ton [0,9] ~|\nb = 2 ~ [0,9,1] ~|\n\\\\\\---///\n";
+    let project = open_vensim(text).unwrap();
+    assert_eq!(
+        project.models[0].get_variable("b").unwrap().get_units(),
+        None
+    );
+    for (op, change) in [
+        (units("a", None), ("ton [0,9]", "[0,9]")),
+        (units("b", Some("ton")), ("[0,9,1]", "ton [0,9,1]")),
+    ] {
+        let (saved, said) = save_edits(text, vec![], vec![vec![op]]);
+        assert_eq!((saved, said), (with(text, &[change]), vec![]));
+    }
+}
+
+/// The unit of an array is that of each of its equations that says one.
+#[test]
+fn a_unit_is_edited_wherever_it_is_said() {
+    let text =
+        "D: A, B, C ~~|\nx[A] = 1 ~ ton ~|\nx[B] = 2 ~~|\nx[C] = 3 ~ ton ~ all|\n\\\\\\---///\n";
+    let (saved, _) = save_edits(text, vec![], vec![vec![units("x", Some("kg"))]]);
+    assert_eq!(saved, text.replace("ton", "kg"));
+}
+
+/// The method alone, also in a file that has no line for it: `15:` is put after the last
+/// of the settings, and a file that ends before them is given the writer's.
+#[test]
+fn the_method_is_edited() {
+    let equations = "a = 1 ~~|\n";
+    let sketch = "\\\\\\---///\nV300\n*V\n10,1,a,100,100,40,20,8,3,0,0,0,0,0,0\n";
+    let settings = "///---\\\\\\\n:L<%^E!@\n1:a.vdf\n9:a";
+    let no_line = [equations, sketch, settings, "\n"].concat();
+    let in_place = |text: &str| {
+        let mut specs = open_vensim(text).unwrap().sim_specs;
+        specs.sim_method = SimMethod::RungeKutta4;
+        let ops = vec![ProjectOperation::SetSimSpecs(specs)];
+        save_edits(text, ops, vec![]).0
+    };
+    assert_eq!(
+        in_place(FILE),
+        with(FILE, &[("15:0,0,0,0,0,0", "15:0,0,0,1,0,0")])
+    );
+    assert_eq!(
+        in_place(&no_line),
+        with(&no_line, &[("\n9:a", "\n9:a\n15:0,0,0,1,0,0")])
+    );
+    for (text, markers) in [
+        (equations.to_string(), 1),
+        ([equations, sketch].concat(), 1),
+    ] {
+        let saved = in_place(&text);
+        assert!(saved.starts_with(&text), "{saved}");
+        assert!(saved.contains("\n15:0,0,0,1,0,0"), "{saved}");
+        for marker in ["\\\\\\---///", "///---\\\\\\"] {
+            assert_eq!(saved.matches(marker).count(), markers, "{saved}");
+        }
+    }
+}
+
+/// An element and a dimension have their new names wherever the file says them.
+#[test]
+fn an_element_is_renamed_after_the_equations_too() {
+    let text = with(
+        FILE,
+        &[
+            (":X-AXIS Time", ":X-AXIS Food[North]|Most"),
+            (":VAR deaths", ":VAR Food[ North ]\n:VAR Eaten[Region]|all"),
+            ("\nBirth  Rate,0,1,0.1", "\nFood[South,North],0,1,0.1"),
+            ("5:Birth  Rate", "5:Food[North]\n6:North\n6:West"),
+        ],
+    );
+    let element = ProjectOperation::RenameElement {
+        dimension: "Region".to_string(),
+        from: "North".to_string(),
+        to: "Up".to_string(),
+    };
+    let dimension = ProjectOperation::RenameDimension {
+        from: "Region".to_string(),
+        to: "Place".to_string(),
+    };
+    let food = || vec![vec![rename("food", "Bread")]];
+    for (op, lines) in [
+        (
+            element,
+            [
+                ":X-AXIS Bread[Up]|Most",
+                ":VAR Bread[ Up ]",
+                ":VAR Eaten[Region]|all",
+                "Bread[South,Up],0,1,0.1",
+                "5:Bread[Up]",
+                "6:Up",
+                "6:West",
+            ],
+        ),
+        (
+            dimension,
+            [
+                ":X-AXIS Bread[North]|Most",
+                ":VAR Bread[ North ]",
+                ":VAR Eaten[Place]|all",
+                "Bread[South,North],0,1,0.1",
+                "5:Bread[North]",
+                "6:North",
+                "6:West",
+            ],
+        ),
+    ] {
+        let (saved, said) = save_edits(&text, vec![op], food());
+        for line in lines {
+            assert!(saved.contains(&format!("\n{line}\n")), "{line} in {saved}");
+        }
+        assert_eq!(said, Vec::<String>::new());
+    }
+}
+
+/// What the file says of a variable before its equation stays, but where the new equation
+/// does not read there.
+#[test]
+fn the_kind_of_a_variable_stays() {
+    let text = "h = 3 ~~|\nx :RAW: := h * 2 {c} ~~|\ny :INTERPOLATE: := x ~~|\n\\\\\\---///\n";
+    for (op, change) in [
+        (set("x", "7"), (":= h * 2 {c}", ":= 7 {c}")),
+        (set("y", "h + x"), (":= x ", ":= h + x ")),
+    ] {
+        let (saved, _) = save_edits(text, vec![], vec![vec![op]]);
+        assert_eq!(saved, with(text, &[change]));
+    }
+    let table = GraphicalFunction {
+        kind: GraphicalFunctionKind::Continuous,
+        x_points: Some(vec![0.0, 1.0]),
+        y_points: vec![2.0, 3.0],
+        x_scale: GraphicalFunctionScale { min: 0.0, max: 1.0 },
+        y_scale: GraphicalFunctionScale { min: 0.0, max: 3.0 },
+    };
+    let table = ModelOperation::SetLookup {
+        ident: "x".to_string(),
+        element: None,
+        lookup: Some(table),
+    };
+    let (saved, _) = save_edits(text, vec![], vec![vec![table]]);
+    assert!(saved.contains("WITH LOOKUP"), "{saved}");
+    assert!(!saved.contains(":RAW:"), "{saved}");
+    assert!(saved.starts_with("h = 3 ~~|\n"), "{saved}");
 }

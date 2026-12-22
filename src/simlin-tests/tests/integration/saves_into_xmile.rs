@@ -65,6 +65,7 @@ pub(crate) const KINDS: &[&str] = &[
     "a dimension renamed",
     "a moved box",
     "a new arrow",
+    "an arrow reshaped",
     "a drawing removed",
     "a loop's name",
     "the run's times",
@@ -200,6 +201,17 @@ pub(crate) fn edited(project: &Project, kind: &str, nth: usize) -> Option<Projec
             let View::StockFlow(view) = model.views.first()?;
             edit_view(vec![arrow(view, from, to)], vec![])
         }
+        "an arrow reshaped" => {
+            let arrow = drawn(|e| matches!(e, ViewElement::Link(_))).nth(nth)?;
+            let ViewElement::Link(mut link) = arrow.clone() else {
+                return None;
+            };
+            let View::StockFlow(view) = model.views.first()?;
+            let ((ax, ay), (bx, by)) = (place(view, link.from_uid)?, place(view, link.to_uid)?);
+            let straight = (by - ay).atan2(bx - ax).to_degrees();
+            link.shape = view_element::LinkShape::Arc((straight + 220.0).rem_euclid(360.0) - 180.0);
+            edit_view(vec![ViewElement::Link(link)], vec![])
+        }
         "a drawing removed" => {
             let mut removed = drawn(|e| matches!(e, ViewElement::Alias(_) | ViewElement::Link(_)));
             let removed = removed.nth(nth)?.get_uid();
@@ -293,6 +305,18 @@ pub(crate) fn edit_view(upsert: Vec<ViewElement>, remove: Vec<i32>) -> ModelOper
         index: 0,
         upsert,
         remove,
+    }
+}
+
+/// Where what an arrow can end at is drawn.
+pub(crate) fn place(view: &StockFlow, uid: i32) -> Option<(f64, f64)> {
+    match view.elements.iter().find(|e| e.get_uid() == uid)? {
+        ViewElement::Aux(e) => Some((e.x, e.y)),
+        ViewElement::Stock(e) => Some((e.x, e.y)),
+        ViewElement::Flow(e) => Some((e.x, e.y)),
+        ViewElement::Alias(e) => Some((e.x, e.y)),
+        ViewElement::Module(e) => Some((e.x, e.y)),
+        _ => None,
     }
 }
 

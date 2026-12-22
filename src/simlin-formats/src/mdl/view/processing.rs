@@ -323,8 +323,6 @@ pub fn compose_views(views: &mut [VensimView]) -> Vec<i32> {
 /// 2. Otherwise, pair remaining attached valves/flows by nearest attached layout
 ///    position (flow label anchored below the valve).
 pub fn build_attached_valve_flow_maps(view: &VensimView) -> (HashMap<i32, i32>, HashMap<i32, i32>) {
-    const ATTACHED_FLOW_LABEL_OFFSET_Y: i32 = 16;
-
     let mut attached_flows: Vec<(i32, i32, i32)> = Vec::new();
     let mut unmatched_valves: HashMap<i32, (i32, i32)> = HashMap::new();
 
@@ -340,7 +338,20 @@ pub fn build_attached_valve_flow_maps(view: &VensimView) -> (HashMap<i32, i32>, 
         }
     }
 
-    let mut valve_to_flow: HashMap<i32, i32> = HashMap::new();
+    let flow_to_valve = valves_of_flows(attached_flows, unmatched_valves);
+    let valve_to_flow = flow_to_valve.iter().map(|(&flow, &valve)| (valve, flow));
+    (valve_to_flow.collect(), flow_to_valve)
+}
+
+/// The number of the valve that each flow's name is with, by the names' numbers: of the
+/// flows' names and the valves that say they are drawn together, each with its number and
+/// its place ([`build_attached_valve_flow_maps`]).
+pub fn valves_of_flows(
+    attached_flows: Vec<(i32, i32, i32)>,
+    mut unmatched_valves: HashMap<i32, (i32, i32)>,
+) -> HashMap<i32, i32> {
+    const ATTACHED_FLOW_LABEL_OFFSET_Y: i32 = 16;
+
     let mut flow_to_valve: HashMap<i32, i32> = HashMap::new();
     let mut unmatched_flows: Vec<(i32, i32, i32)> = Vec::new();
 
@@ -348,7 +359,6 @@ pub fn build_attached_valve_flow_maps(view: &VensimView) -> (HashMap<i32, i32>, 
     for (flow_uid, flow_x, flow_y) in attached_flows {
         let legacy_valve_uid = flow_uid - 1;
         if unmatched_valves.remove(&legacy_valve_uid).is_some() {
-            valve_to_flow.insert(legacy_valve_uid, flow_uid);
             flow_to_valve.insert(flow_uid, legacy_valve_uid);
         } else {
             unmatched_flows.push((flow_uid, flow_x, flow_y));
@@ -377,12 +387,11 @@ pub fn build_attached_valve_flow_maps(view: &VensimView) -> (HashMap<i32, i32>, 
 
         if let Some((valve_uid, _)) = best {
             unmatched_valves.remove(&valve_uid);
-            valve_to_flow.insert(valve_uid, flow_uid);
             flow_to_valve.insert(flow_uid, valve_uid);
         }
     }
 
-    (valve_to_flow, flow_to_valve)
+    flow_to_valve
 }
 
 /// Resolve an attached flow UID from a valve UID.

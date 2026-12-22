@@ -7,13 +7,19 @@
 //! A name is changed wherever the file has it, before anything else is: in the
 //! equations, on the sketch, and in what this program does not keep, what a slider
 //! sets, what a graph on the sketch or one of the custom graphs after it shows, and
-//! the variable that Vensim has chosen. So an equation that is otherwise as it was
-//! keeps all its other words.
+//! two kinds of settings. So an equation that is otherwise as it was keeps all its
+//! other words.
+//!
+//! No page of Vensim's manual was found on the lines of a custom graph or on the settings,
+//! so what they are is what the corpus shows, and unverified: `:VAR` and `:X-AXIS` give a
+//! variable, with subscripts or without; `5:` is one line, a variable's name; and `6:` is a
+//! line for each of some elements.
 //!
 //! A variable that is deleted leaves its name where only Vensim reads it, and the save
 //! warns of it, since what a graph should show without it is for a person to say.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 use simlin_base::canonicalize;
 
@@ -106,8 +112,6 @@ impl Names {
         let kind = |one: &str, many: &str| Some((one.to_string(), many.to_string()));
         // What the line after a record of the sketch is of, where that is its text.
         let mut of_record: Option<Option<(String, String)>> = None;
-        let mut graph = "";
-        let mut in_graph: Vec<String> = Vec::new();
         for line in text[from..].split_inclusive('\n') {
             let start = line.as_ptr() as usize - text.as_ptr() as usize;
             let line = line.trim_end_matches(['\r', '\n']);
@@ -117,16 +121,22 @@ impl Names {
                 if kind.is_none() {
                     continue;
                 }
-                (split_field(line).0, kind)
+                // A comma in its subscripts does not end a name.
+                let name = split_field(line).0;
+                let end = line.find(']').filter(|_| name.contains('['));
+                (end.map_or(name, |end| &line[..=end]), kind)
             } else if let Some(name) = shows.iter().find_map(|k| line.strip_prefix(k)) {
                 let name = name.split('|').next().unwrap_or(name);
-                (name, kind("custom graph", "custom graphs"))
+                (
+                    name,
+                    kind("line of a custom graph", "lines of custom graphs"),
+                )
             } else if let Some(name) = line.strip_prefix("5:") {
                 (name, None)
+            } else if let Some(name) = line.strip_prefix("6:") {
+                edits.extend(self.of_subscripts(text, name));
+                continue;
             } else {
-                if line.starts_with(":GRAPH ") || line.starts_with(":TABLE ") {
-                    (graph, in_graph) = (line, Vec::new());
-                }
                 match parse_element_line(line) {
                     Ok(Some((VensimElement::Comment(comment), true))) => {
                         of_record = Some(match comment.io_object() {
@@ -138,16 +148,16 @@ impl Names {
                     }
                     // The third field of its record.
                     Ok(Some((VensimElement::Variable(_), _))) => {
-                        let name = line
-                            .splitn(3, ',')
-                            .nth(2)
-                            .map_or("", |rest| split_field(rest).0);
-                        (name, None)
+                        let Some(rest) = line.splitn(3, ',').nth(2) else {
+                            continue;
+                        };
+                        (split_field(rest).0, None)
                     }
                     _ => continue,
                 }
             };
-            let of = &named[..named.find('[').unwrap_or(named.len())];
+            let (of, subscripts) = named.split_at(named.find('[').unwrap_or(named.len()));
+            edits.extend(self.of_subscripts(text, subscripts));
             let name = canonicalize(of).into_owned();
             if let Some(new) = variables.and_then(|names| names.get(&name)) {
                 let start = start + (named.as_ptr() as usize - line.as_ptr() as usize);
@@ -156,15 +166,22 @@ impl Names {
             } else if let Some(kind) = kind
                 && self.deleted.contains(&name)
             {
-                // A graph that shows it twice is one graph.
-                if graph.is_empty() || kind.0 != "custom graph" || !in_graph.contains(&name) {
-                    left.add(name.clone(), kind);
-                }
-                in_graph.push(name);
+                left.add(name, kind);
             }
         }
         let said = left.told().into_iter().map(ExportWarning::new);
         (edits, said.collect())
+    }
+
+    /// The edits of the elements and dimensions in `part` of `text`.
+    fn of_subscripts(&self, text: &str, part: &str) -> Vec<Edit> {
+        let from = part.as_ptr() as usize - text.as_ptr() as usize;
+        let edit = |(at, says): (Range<usize>, String)| {
+            let new = self.subscripts.get(&says)?.clone();
+            Some((from + at.start..from + at.end, new))
+        };
+        let words = words(part).unwrap_or_default();
+        words.into_iter().filter_map(edit).collect()
     }
 }
 

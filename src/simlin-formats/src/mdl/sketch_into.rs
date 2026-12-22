@@ -17,13 +17,18 @@ use std::fmt::Debug;
 use std::ops::Range;
 
 use simlin_base::canonicalize;
+use simlin_base::datamodel::view_element::LinkShape;
 
 use super::view::elements::{parse_int_field, split_field};
+use super::view::processing::{connector_shape, valves_of_flows};
+use super::writer::compute_control_point;
 use crate::edits::{Edit, paired};
 
 const ARROW: i32 = 1;
 const VARIABLE: i32 = 10;
 const VALVE: i32 = 11;
+/// The field of an arrow that has its points.
+const POINTS: usize = 13;
 
 /// One record of a sketch.
 struct Record<'a> {
@@ -41,6 +46,10 @@ impl Record<'_> {
         self.fields
             .get(field)
             .map_or(0, |text| parse_int_field(text).0)
+    }
+
+    fn place(&self) -> (i32, i32) {
+        (self.int(3), self.int(4))
     }
 
     /// Whether an arrow is a pipe, by how thick it is: those of every file of the corpus
@@ -142,39 +151,51 @@ pub(super) fn views(text: &str) -> Vec<SketchView<'_>> {
 }
 
 /// The fields of a record: of an arrow all to its points, of anything else all to its
-/// look, which is one field more.
+/// look, which is one field more. A record that ends before has no more than it has.
 fn fields(line: &str) -> Vec<&str> {
-    let most = if line.starts_with("1,") { 14 } else { 10 };
+    let most = if line.starts_with("1,") {
+        POINTS + 1
+    } else {
+        10
+    };
     let mut fields = Vec::with_capacity(most);
-    let mut rest = line;
-    while fields.len() + 1 < most {
+    let mut rest = Some(line);
+    while let Some(text) = rest {
         let (field, after) = match fields.len() {
-            2 => split_field(rest),
-            _ => rest.split_once(',').unwrap_or((rest, "")),
+            2 => split_field(text),
+            n if n + 1 < most => text.split_once(',').unwrap_or((text, "")),
+            _ => (text, ""),
         };
         fields.push(field);
-        rest = after;
+        rest = (field.len() < text.len()).then_some(after);
     }
-    fields.push(rest);
     fields
 }
 
 impl SketchView<'_> {
     fn find_nodes(&mut self) {
+        // The name of a flow and its valve each say that they are drawn together, and the
+        // reader tells which are. A valve that does not say so is no variable's: 18 of the
+        // 385 in the corpus.
+        let says_so = |kind| {
+            let of_kind = self.records.iter().filter(move |r| r.kind == kind);
+            let own = of_kind.filter(|r| r.int(7) & 32 != 0);
+            own.map(|r| (r.number, r.int(3), r.int(4)))
+        };
+        let valves = says_so(VALVE).map(|(number, x, y)| (number, (x, y)));
+        let valves = valves_of_flows(says_so(VARIABLE).collect(), valves.collect());
         for (label, record) in self.records.iter().enumerate() {
             if record.kind != VARIABLE {
                 continue;
             }
-            // The name of a flow is numbered after its valve, and says that it has one.
-            let valve = self.at.get(&(record.number - 1)).copied();
-            let valve =
-                valve.filter(|&at| self.records[at].kind == VALVE && record.int(7) & 32 != 0);
+            let valve = valves.get(&record.number).and_then(|n| self.at.get(n));
+            let valve = valve.copied();
             for at in [Some(label), valve].into_iter().flatten() {
                 self.node.insert(self.records[at].number, self.nodes.len());
             }
             self.nodes.push(Node {
                 label,
-                name: canonicalize(record.fields[2]).into_owned(),
+                name: canonicalize(record.fields.get(2).unwrap_or(&"")).into_owned(),
                 valve,
             });
         }
@@ -198,7 +219,7 @@ impl SketchView<'_> {
     /// `name` for a stock that one ends at.
     fn look<N: Debug>(&self, node: &Node, name: impl Fn(usize) -> N) -> Vec<String> {
         let look = |pipe: Pipe| {
-            let cloud = pipe.cloud.map(|at| &self.records[at].fields[2..]);
+            let cloud = pipe.cloud.map(|at| self.records[at].fields.get(2..));
             let own = &self.records[pipe.at].fields[4..];
             format!("{:?} {cloud:?} {own:?}", pipe.node.map(&name))
         };
@@ -210,22 +231,22 @@ impl SketchView<'_> {
     /// Where a node is drawn, and its name: what tells it from all others.
     fn key(&self, node: usize) -> (&str, i32, i32) {
         let node = &self.nodes[node];
-        let label = &self.records[node.label];
-        (&node.name, label.int(3), label.int(4))
+        let (x, y) = self.records[node.label].place();
+        (&node.name, x, y)
     }
 
-    /// All that the view draws, whatever the numbers and the order of the records are.
-    fn drawn(&self) -> Vec<String> {
+    /// All that the view draws, whatever the numbers and the order of the records are, and
+    /// how its arrows are bent if `is_bent`.
+    fn drawn(&self, is_bent: bool) -> Vec<String> {
         let node = |node: &Node| {
             let at = [Some(node.label), node.valve].into_iter().flatten();
-            let own: Vec<_> = at.map(|at| &self.records[at].fields[2..]).collect();
+            let own: Vec<_> = at.map(|at| self.records[at].fields.get(2..)).collect();
             format!("{own:?} {:?}", self.look(node, |n| self.key(n)))
         };
         let arrow = |(at, ends): (usize, [usize; 2])| {
-            // Its points are read by where its ends are, and the name of a flow is where the
-            // writer puts one only in a file of its own.
             let ends = ends.map(|node| self.key(node));
-            format!("{ends:?} {:?}", &self.records[at].fields[4..13])
+            let to = POINTS + usize::from(is_bent);
+            format!("{ends:?} {:?}", self.records[at].fields.get(4..to))
         };
         let mut drawn: Vec<String> = self.nodes.iter().map(node).collect();
         drawn.extend(self.arrows(false).into_iter().map(arrow));
@@ -267,13 +288,12 @@ impl SketchView<'_> {
     }
 }
 
-/// Whether two sketches draw the same.
-pub(super) fn draws_as(a: &str, b: &str) -> bool {
+/// Whether two sketches draw the same, and bend each arrow the same if `is_bent`.
+pub(super) fn draws_as(a: &str, b: &str, is_bent: bool) -> bool {
     let drawn = |text| {
-        views(text)
-            .iter()
-            .map(SketchView::drawn)
-            .collect::<Vec<_>>()
+        let views = views(text);
+        let drawn = views.iter().map(|view| view.drawn(is_bent));
+        drawn.collect::<Vec<_>>()
     };
     a == b || drawn(a) == drawn(b)
 }
@@ -307,7 +327,7 @@ fn of_view(
         return None;
     }
     let in_file: Vec<usize> = file.fellows(was).into_iter().collect::<Option<_>>()?;
-    // What is a flow now and was none is another, since a valve is numbered before its name.
+    // What is a flow now and was none is another: its valve goes before its name.
     let mut before = was.fellows(is);
     for (node, before) in is.nodes.iter().zip(&mut before) {
         *before = before.filter(|&n| node.valve.is_none() || was.nodes[n].valve.is_some());
@@ -323,14 +343,22 @@ fn of_view(
     // The nodes of the file and of the new sketch as those of the old one.
     let of_was = |own: usize| in_file.iter().position(|&n| n == own).unwrap_or(usize::MAX);
     let known = |n: usize| before[n].unwrap_or(was.nodes.len() + n);
+    // Where the file is to have each node, where the writer has it, and whether it moves.
+    let mut places: Vec<([(i32, i32); 2], bool)> = Vec::new();
     for (n, node) in is.nodes.iter().enumerate() {
+        let place = is.records[node.label].place();
         let Some(at) = before[n] else {
+            places.push(([place, place], true));
             new.extend([Some(node.label), node.valve].into_iter().flatten());
             new.extend(is.pipes(node).iter().flat_map(Pipe::records));
             continue;
         };
         let (old, own) = (&was.nodes[at], &file.nodes[in_file[at]]);
         numbers.insert(number(is, node.label), number(file, own.label));
+        let [(x, y), (x_was, y_was)] =
+            [(file, own.label), (was, old.label)].map(|(view, at)| view.records[at].place());
+        let own_place = (x + place.0 - x_was, y + place.1 - y_was);
+        places.push(([own_place, place], place != (x_was, y_was)));
         amend(
             &mut edits,
             text,
@@ -393,20 +421,22 @@ fn of_view(
     for n in left(&before, were.len()) {
         gone.extend(own[n].map(|own| arrows[own].0));
     }
-    for ((at, _), before) in are.iter().zip(before) {
-        match before {
-            Some(n) => {
-                if let Some(own) = own[n] {
-                    amend(
-                        &mut edits,
-                        text,
-                        [(file, arrows[own].0), (was, were[n].0), (is, *at)],
-                    )?;
-                }
-            }
-            None => {
-                new.insert(*at);
-            }
+    let mut points = HashMap::new();
+    for ((at, ends), before) in are.iter().zip(before) {
+        let now = *is.records[*at].fields.get(POINTS)?;
+        let bent = bent(now, ends.map(|n| places[n].0));
+        let Some(n) = before else {
+            new.insert(*at);
+            points.insert(*at, bent);
+            continue;
+        };
+        let (own, old) = (arrows[own[n]?].0, were[n].0);
+        amend(&mut edits, text, [(file, own), (was, old), (is, *at)])?;
+        // One that is straight has the same point in both of the writer's, wherever it is.
+        let moves = ends.iter().any(|&n| places[n].1);
+        if moves || *was.records[old].fields.get(POINTS)? != now {
+            let field = file.records[own].fields.get(POINTS)?;
+            edits.push((place_in(text, field), bent));
         }
     }
     // An arrow that no model keeps, drawn from Time or to a comment, goes with its ends.
@@ -417,9 +447,9 @@ fn of_view(
         .enumerate()
         .filter(|(_, r)| r.kind == ARROW)
     {
-        for end in [2, 3] {
+        for (end, field) in record.fields.iter().enumerate().take(4).skip(2) {
             match names.get(&record.int(end)) {
-                Some(name) => edits.push((place_in(text, record.fields[end]), name.to_string())),
+                Some(name) => edits.push((place_in(text, field), name.to_string())),
                 None if went.contains(&record.int(end)) => {
                     gone.insert(at);
                 }
@@ -438,14 +468,17 @@ fn of_view(
     );
 
     let last = file.records.iter().map(|r| r.number).max().unwrap_or(0);
-    let new: Vec<_> = new.into_iter().map(|at| &is.records[at]).collect();
-    numbers.extend(new.iter().map(|record| record.number).zip(last + 1..));
+    numbers.extend(new.iter().map(|&at| number(is, at)).zip(last + 1..));
     let mut lines = String::new();
-    for record in new {
+    for at in new {
+        let record = &is.records[at];
         let ends = if record.kind == ARROW { 1..4 } else { 1..2 };
         let mut fields: Vec<String> = record.fields.iter().map(|f| f.to_string()).collect();
         for n in ends {
             fields[n] = numbers.get(&record.int(n))?.to_string();
+        }
+        if let Some(bent) = points.remove(&at) {
+            fields[POINTS] = bent;
         }
         lines.push_str(&(fields.join(",") + "\n"));
     }
@@ -455,6 +488,25 @@ fn of_view(
     Some(edits)
 }
 
+/// The points of an arrow as the file is to have them. The reader takes the bend of an
+/// arrow from where its ends are, and of a flow that is where its name is, which a person
+/// can have put elsewhere than the writer does. So `ends` are the places of each in the file
+/// and as the writer has them, and `points` are the writer's.
+fn bent(points: &str, ends: [[(i32, i32); 2]; 2]) -> String {
+    let [own, written] = [0, 1].map(|of| ends.map(|end| end[of]));
+    let point = points.strip_prefix("1|(").and_then(|p| p.split_once(','));
+    let Some((x, y)) = point.filter(|_| own != written) else {
+        return points.to_string();
+    };
+    let [from, to] = written.map(|(x, y)| (x.into(), y.into()));
+    let point = (parse_int_field(x).0, parse_int_field(y).0);
+    let (x, y) = match connector_shape(from, to, point) {
+        LinkShape::Arc(angle) => compute_control_point(own[0], own[1], angle),
+        _ => (0, 0),
+    };
+    format!("1|({x},{y})|")
+}
+
 /// Where a part of `text` is in it.
 fn place_in(text: &str, part: &str) -> Range<usize> {
     let start = part.as_ptr() as usize - text.as_ptr() as usize;
@@ -462,8 +514,9 @@ fn place_in(text: &str, part: &str) -> Range<usize> {
 }
 
 /// Makes the fields of a record of the file that the writer's two say otherwise be as the
-/// second says. A place moves by as much as it was moved: the name of a flow is where the
-/// file has it, and the writer puts it where one goes.
+/// second says, but for the points of an arrow ([`bent`]). A place moves by as much as it
+/// was moved: the name of a flow is where the file has it, and the writer puts it where one
+/// goes.
 fn amend(
     edits: &mut Vec<Edit>,
     text: &str,
@@ -473,13 +526,13 @@ fn amend(
     let is_arrow = own.kind == ARROW;
     let first = if is_arrow { 4 } else { 2 };
     for (n, &now) in is.fields.iter().enumerate().skip(first) {
-        let was = *was.fields.get(n)?;
-        if was == now {
+        let is_bend = is_arrow && n == POINTS && !is.is_pipe();
+        if is_bend || *was.fields.get(n)? == now {
             continue;
         }
         let field = *own.fields.get(n)?;
         let new = match !is_arrow && (n == 3 || n == 4) {
-            true => (own.int(n) + parse_int_field(now).0 - parse_int_field(was).0).to_string(),
+            true => (own.int(n) + is.int(n) - was.int(n)).to_string(),
             false => now.to_string(),
         };
         edits.push((place_in(text, field), new));

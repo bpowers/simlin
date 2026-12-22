@@ -10,7 +10,7 @@ use simlin_base::common::Result;
 use simlin_base::datamodel::Project;
 
 use super::convert::convert_mdl_reporting;
-use super::merge::{Text, edits, edits_of_dimensions, has_unread_sketch};
+use super::merge::{Text, edits, has_unread_sketch};
 use super::names::Names;
 use super::source::Source;
 use super::writer::ExportWarning;
@@ -86,31 +86,22 @@ pub fn save_into(
         };
         let (named, left) = names.in_file(&source);
         said.extend(left);
-        // The dimensions go with the names where the file can be read so, and what else is
-        // to be done is seen by what it says then. A name can be in one that is not written
-        // out, as `(A1-A3)` has `A2`.
-        let with_dimensions = |text: &str, was: &Read| {
-            let edits = edits_of_dimensions(&Source::read(text)?, &was.written, &goal.written)?;
-            let text = edited(text, edits);
-            let now = read(&text)?;
-            Some((text, now))
-        };
-        let of_names = read(&named);
-        let first = with_dimensions(&named, of_names.as_ref().unwrap_or(&file))
-            .or_else(|| Some((named, of_names?)))
-            .or_else(|| with_dimensions(original, &file));
-        if let Some(first) = first {
-            (text, now) = first;
+        // A name can be in one that is not written out, as `(A1-A3)` has `A1`.
+        if let Some(of_names) = read(&named) {
+            (text, now) = (named, of_names);
         }
     }
+    let mut is_edited = false;
     for pass in 0..=PASSES {
         let Some(source) = Source::read(&text) else {
             break;
         };
         let is_drawn = !has_unread_sketch(&source);
-        if now.is_as(&goal, is_drawn) {
+        // Once an arrow has the point it is to have, it is read by where the file has its
+        // ends, and a person can have put the name of a flow where the writer does not.
+        if now.is_as(&goal) && (!is_drawn || now.written.draws_as(&goal.written, !is_edited)) {
             said.extend(warnings.into_iter().filter(|new| !known.contains(new)));
-            if !is_drawn && !file.written.draws_as(&goal.written) {
+            if !is_drawn && !file.written.draws_as(&goal.written, true) {
                 said.push(ExportWarning::new(UNREAD_SKETCH.to_string()));
             }
             return Ok(Saved {
@@ -122,12 +113,13 @@ pub fn save_into(
         let Some((edits, more)) = edits(&source, &now.written, &goal.written, pass > 0) else {
             break;
         };
-        said.extend(more);
-        text = edited(&text, edits);
-        let Some(next) = read(&text) else {
-            break;
+        let new = edited(&text, edits);
+        // What does not read with the file's words around it can with the writer's.
+        let Some(next) = read(&new) else {
+            continue;
         };
-        now = next;
+        said.extend(more);
+        (text, now, is_edited) = (new, next, true);
     }
     anew("the edit could not be made in it as it stood")
 }
@@ -150,8 +142,8 @@ impl Read {
         })
     }
 
-    /// Whether the two are the same model, and drawn the same where `is_drawn`.
-    fn is_as(&self, other: &Read, is_drawn: bool) -> bool {
+    /// Whether the two are the same model, however they are drawn.
+    fn is_as(&self, other: &Read) -> bool {
         // Which of two dimensions with the same elements comes first can be all that says
         // whose numbers they have.
         let dimensions = |read: &Read| {
@@ -159,6 +151,6 @@ impl Read {
             all.sort_by(|a, b| a.name.cmp(&b.name));
             all
         };
-        self.written.says(&other.written, is_drawn) && dimensions(self) == dimensions(other)
+        self.written.says(&other.written) && dimensions(self) == dimensions(other)
     }
 }

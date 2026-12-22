@@ -270,7 +270,33 @@ fn canonical(name: &str) -> String {
 /// changed in it: those from the first that is another to the last. The rest is as `text`
 /// has it, its spaces and lines too. `was` is what the writer makes of `text`; where that
 /// has the place in other words, or is not given, `text` itself is held to `is`.
+///
+/// What is defined is as `text` has it, up to its `=`, where `is` defines the same: the
+/// writer has no words for a `:RAW:` there, or for a `:=`. Vensim uses "an empty equation to
+/// denote raw data or a := equation to indicate the way in which they are derived"
+/// (vensim.com/documentation/ref_variable_types.html); whether a number alone can follow a
+/// `:=`, and what Vensim makes of an equation after `:RAW:`, is unverified. Without `was`,
+/// they go.
 pub(super) fn reworded(text: &str, was: Option<&str>, is: &str) -> String {
+    let all = [Some(text), was, Some(is)].map(|of| of.and_then(sides));
+    match all {
+        [Some((left, ours)), Some((_, was)), Some((defines, now))]
+            if left_hand_side(left) == left_hand_side(defines) =>
+        {
+            [left, &reworded_words(ours, Some(was), now)].concat()
+        }
+        _ => reworded_words(text, was, is),
+    }
+}
+
+/// An equation parted after its `=` or `:=`; None for what has none, a dimension or a table.
+fn sides(text: &str) -> Option<(&str, &str)> {
+    let mut words = each_word(text).map_while(|word| word);
+    let (at, _) = words.find(|(_, says)| says == "Eq" || says == "DataEquals")?;
+    Some(text.split_at(at.end))
+}
+
+fn reworded_words(text: &str, was: Option<&str>, is: &str) -> String {
     let (Some(ours), Some(now)) = (words(text), words(is)) else {
         return is.to_string();
     };
@@ -363,6 +389,15 @@ mod tests {
                 "x = INTEG(b[D], 0)",
                 "x=INTEG(b[D],0)",
             ),
+            // What the writer has no word for on the left.
+            (
+                "X :RAW: := a*2 {c}",
+                "X = a * 2",
+                "X = 7",
+                "X :RAW: := 7 {c}",
+            ),
+            ("x[A]:=a", "x[A] = a", "x[a] = b", "x[A]:=b"),
+            ("X =", "X = ", "X = 7", "X = 7"),
             // On both sides of it.
             (
                 "x= a+:NA: + b",
