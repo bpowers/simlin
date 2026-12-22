@@ -11,7 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-sha2 = "0.10"
+sha2 = "0.11"
 simlin-base = { version = "0.1", path = "../simlin-base" }
 simlin-diagram = { version = "0.1", path = "../simlin-diagram" }
 simlin-formats = { version = "0.1", path = "../simlin-formats", features = ["file_io"] }

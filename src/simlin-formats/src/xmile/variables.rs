@@ -230,11 +230,10 @@ pub(crate) fn name_other_options(project: &mut datamodel::Project, xml: &[u8]) {
         use quick_xml::events::Event;
         let conveyor = match &event {
             Event::Eof => break,
-            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == b"conveyor" => e,
+            Event::Start(e) | Event::Empty(e) if e.local_name().as_ref() == "conveyor" => e,
             _ => continue,
         };
-        let names = conveyor.attributes().flatten();
-        let names = names.filter_map(|a| String::from_utf8(a.key.as_ref().to_vec()).ok());
+        let names = conveyor.attributes().flatten().map(|a| a.key.into_inner());
         prefixed.extend(names.filter_map(|n| n.strip_prefix(ISEE).map(str::to_string)));
     }
     for model in &mut project.models {

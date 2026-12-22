@@ -1438,7 +1438,7 @@ fn trend() -> Model {
                     x: 196.083_f64,
                     y: 244.333_f64,
                     label_side: LabelSide::Bottom,
-                    points: vec![FlowPoint { x: 134.333_f64, y: 244.333_f64, attached_to_uid: Some(13) }, FlowPoint { x: 245.83299999999997_f64, y: 244.333_f64, attached_to_uid: Some(3) }],
+                    points: vec![FlowPoint { x: 134.333_f64, y: 244.333_f64, attached_to_uid: Some(13) }, FlowPoint { x: 245.833_f64, y: 244.333_f64, attached_to_uid: Some(3) }],
                     compat: None,
                     label_compat: None,
                 }),

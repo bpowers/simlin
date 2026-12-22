@@ -25,7 +25,7 @@ pub(super) fn edit(host: &mut Host, session: &mut Session, input: Value) -> Valu
     let validator = jsonschema::validator_for(&schema).unwrap();
     let errors: Vec<String> = validator
         .iter_errors(&output)
-        .map(|e| format!("{e} at {}", e.instance_path))
+        .map(|e| format!("{e} at {}", e.instance_path()))
         .collect();
     assert!(errors.is_empty(), "{errors:?}\n{output}");
     output
@@ -49,7 +49,7 @@ pub(super) fn refused(host: &mut Host, session: &mut Session, input: Value) -> V
     let validator = jsonschema::validator_for(&catalog["refusalSchema"]).unwrap();
     let errors: Vec<String> = validator
         .iter_errors(&refusal)
-        .map(|e| format!("{e} at {}", e.instance_path))
+        .map(|e| format!("{e} at {}", e.instance_path()))
         .collect();
     assert!(errors.is_empty(), "{errors:?}\n{refusal}");
     assert!(

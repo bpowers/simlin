@@ -12,10 +12,11 @@
 //! See `docs/dev/benchmarks.md` for instructions on using valgrind/callgrind,
 //! perf, and gperftools/heaptrack to analyze allocations and CPU time.
 
+use std::hint::black_box;
 use std::path::Path;
 use std::time::Duration;
 
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use simlin_base::datamodel;
 use simlin_engine::{Compilation, Simulation, loops};
 use simlin_formats::open_vensim;

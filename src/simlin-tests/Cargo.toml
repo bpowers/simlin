@@ -48,11 +48,11 @@ serde = { version = "1", features = ["derive"] }
 # default features pull in the plotters HTML-report stack (plotters,
 # criterion-plot, tinytemplate, cast, oorandom, ...); we only ever read the
 # terminal summary, so trim to the bench-runner harness alone.
-criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
 csv = "1"
 proptest = "1.5"
 # To decode the PNGs the diagram tests render.
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
 tempfile = "3"
 
 [[example]]

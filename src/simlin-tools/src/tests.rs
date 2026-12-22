@@ -89,7 +89,7 @@ fn every_tools_input_and_output_agree_with_the_schemas_the_catalog_publishes() {
             jsonschema::validator_for(&catalog_schema(tool, "outputSchema")).unwrap();
         let errors: Vec<String> = output_schema
             .iter_errors(&output)
-            .map(|e| format!("{e} at {}", e.instance_path))
+            .map(|e| format!("{e} at {}", e.instance_path()))
             .collect();
         assert!(
             errors.is_empty(),

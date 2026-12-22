@@ -116,6 +116,13 @@ Documentation = "https://github.com/bpowers/simlin/tree/main/src/pysimlin"
 Repository = "https://github.com/bpowers/simlin"
 Issues = "https://github.com/bpowers/simlin/issues"
 
+[tool.uv]
+# What uv.lock is resolved for: the environments that develop and test pysimlin,
+# which is not who can install it (`requires-python`, above). The first five
+# releases of Python 3.11 are left out because soupsieve, which nbconvert
+# brings, has the fixes for its known holes only in versions that need 3.11.5.
+environments = ["python_full_version >= '3.11.5'"]
+
 [tool.setuptools]
 packages = ["simlin"]
 package-dir = {"" = "."}
@@ -174,6 +181,8 @@ ignore = [
 
 [tool.ruff.format]
 docstring-code-format = true
+# The examples in the README line up their comments by hand.
+exclude = ["*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

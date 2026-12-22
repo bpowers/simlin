@@ -13,6 +13,9 @@ be a pysimlin whose ``Model.widget()`` raises on every install.
 Only ``bdist_wheel`` and ``sdist`` are guarded. ``build_ext --inplace`` (the
 test suite's path) must keep working in a checkout that has never built the
 widget.
+
+``build_ext`` refuses to run without the Rust library that the extension
+links. Reading the package's metadata needs neither.
 """
 
 from __future__ import annotations
@@ -20,10 +23,16 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from setuptools import setup
 from setuptools.command.bdist_wheel import bdist_wheel as _bdist_wheel
+from setuptools.command.build_ext import build_ext as _build_ext
 from setuptools.command.sdist import sdist as _sdist
+
+if TYPE_CHECKING:
+    from cffi import FFI
+    from setuptools import Extension
 
 HERE = Path(__file__).resolve().parent
 ASSET_DIR = HERE / "simlin" / "_widget"
@@ -60,8 +69,19 @@ class sdist(_sdist):  # type: ignore[misc]
         super().run()
 
 
+class build_ext(_build_ext):  # type: ignore[misc]
+    def pre_run(self, ext: Extension, ffi: FFI) -> None:
+        """cffi calls this just before it compiles ``ext``."""
+        for library in ext.extra_objects:
+            if not Path(library).exists():
+                raise SystemExit(
+                    f"{library} does not exist. "
+                    f"Build it with: cd {HERE.parent / 'libsimlin'} && cargo build --release"
+                )
+
+
 setup(
     name="simlin",
     cffi_modules=["simlin/_ffi_build.py:ffibuilder"],
-    cmdclass={"bdist_wheel": bdist_wheel, "sdist": sdist},
+    cmdclass={"bdist_wheel": bdist_wheel, "sdist": sdist, "build_ext": build_ext},
 )

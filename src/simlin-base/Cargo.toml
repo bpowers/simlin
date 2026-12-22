@@ -19,4 +19,4 @@ unicode-xid = "0.2"
 
 [dev-dependencies]
 proptest = "1.5"
-sha2 = "0.10"
+sha2 = "0.11"

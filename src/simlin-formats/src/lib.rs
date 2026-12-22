@@ -94,7 +94,11 @@ mod protobuf_freshness_tests {
         let proto_content = fs::read(PROTO_FILE).expect("failed to read project_io.proto");
         let mut hasher = Sha256::new();
         hasher.update(&proto_content);
-        let current_hash = format!("{:x}", hasher.finalize());
+        let current_hash: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
 
         assert_eq!(
             recorded_hash, current_hash,

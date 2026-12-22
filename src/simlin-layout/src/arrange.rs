@@ -18,7 +18,7 @@ use std::collections::BinaryHeap;
 
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
-use rand::{Rng, SeedableRng};
+use rand::{RngExt, SeedableRng};
 use simlin_diagram::common::Point;
 
 use super::scene::{Kind, Scene};

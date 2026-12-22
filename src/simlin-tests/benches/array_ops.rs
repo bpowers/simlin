@@ -5,7 +5,9 @@
 //! What a run of array equations costs: a sum, an addition element by element, one
 //! array read several times, and two arrays that fill a matrix.
 
-use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
+use std::hint::black_box;
+
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use simlin_engine::Simulation;
 use simlin_engine::test_common::TestProject;
 

@@ -155,7 +155,7 @@ class FileWatcher:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         # No signature yet: the first tick reads whatever is there.
-        self._last_signature: tuple[int, int, int] | None | _Unknown = _UNKNOWN
+        self._last_signature: tuple[int, int, int] | _Unknown | None = _UNKNOWN
         self._warned: set[str] = set()
         self._stopped = False
         # Owner-managed: the Project stores the weakref.finalize that stops

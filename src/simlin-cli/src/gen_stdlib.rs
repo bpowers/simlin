@@ -726,7 +726,11 @@ pub fn generate(stdlib_dir: &str, output_path: &str) -> Result<(), Box<dyn std::
         hasher.update(file_stem.as_bytes());
         hasher.update(fs::read(&path)?);
     }
-    let hash = format!("{:x}", hasher.finalize());
+    let hash: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
 
     // Parse all models
     let mut models: Vec<(String, Model)> = Vec::new();

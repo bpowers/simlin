@@ -1,13 +1,19 @@
-"""Tests for the _ffi_build header-to-cdef transformation."""
+"""Tests for _ffi_build: the header-to-cdef transformation, and when the build
+needs the static library."""
 
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+import simlin
 from simlin._ffi_build import _header_to_cdef
+
+PROJECT = Path(__file__).resolve().parent.parent
 
 SAMPLE_HEADER = """\
 #ifndef SIMLIN_ENGINE2_H
@@ -104,3 +110,48 @@ class TestHeaderToCdef:
         cdef = _header_to_cdef(header_text)
         assert "simlin_project_open_xmile" in cdef
         assert "simlin_sim_run_to_end" in cdef
+
+
+class TestWithoutTheStaticLibrary:
+    """What can be done in a checkout whose libsimlin.a is not built. Pinned to a
+    path that is not there, as SIMLIN_STATIC_LIB, so the one this checkout has
+    does not stand in for it."""
+
+    @pytest.fixture
+    def library(self, tmp_path: Path) -> Path:
+        # An installed wheel is tested without the checkout's build environment.
+        if Path(simlin.__file__).resolve().parent != PROJECT / "simlin":
+            pytest.skip("setup.py is loadable only from a source checkout")
+        return tmp_path / "libsimlin.a"
+
+    def run(self, library: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, *args],
+            cwd=PROJECT,
+            env={**os.environ, "SIMLIN_STATIC_LIB": str(library)},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_the_metadata_can_be_read(self, library: Path, tmp_path: Path) -> None:
+        """The calls `uv lock` makes. GitHub's security updates of uv.lock run it
+        on a machine without Rust."""
+        script = (
+            "import sys; from setuptools import build_meta as b; "
+            "out = sys.argv[1]; "  # the hooks put their own arguments in its place
+            "b.get_requires_for_build_editable(); "
+            "b.prepare_metadata_for_build_editable(out)"
+        )
+        result = self.run(library, "-c", script, str(tmp_path))
+        assert result.returncode == 0, result.stderr
+        (metadata,) = tmp_path.glob("*.dist-info/METADATA")
+        assert "Requires-Dist: pandas" in metadata.read_text()
+
+    def test_building_the_extension_says_what_is_missing(
+        self, library: Path, tmp_path: Path
+    ) -> None:
+        build = ["build_ext", "--build-lib", str(tmp_path), "--build-temp", str(tmp_path)]
+        result = self.run(library, "setup.py", *build)
+        assert result.returncode != 0
+        assert f"{library} does not exist" in result.stderr
+        assert "cargo build --release" in result.stderr
