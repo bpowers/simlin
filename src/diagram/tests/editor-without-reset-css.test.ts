@@ -15,8 +15,8 @@
 // The test compiles the package's CSS modules into the jsdom document. rstest
 // keeps class names equal to their local names ([local]), so the raw
 // stylesheet text applies to the rendered markup; jsdom's getComputedStyle
-// resolves the cascade for declared values (not layout, not var()), which is
-// exactly what these assertions read. reset.css is deliberately NOT injected.
+// resolves the cascade and var(), though not layout, which is exactly what
+// these assertions read. reset.css is deliberately NOT injected.
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, rs } from '@rstest/core';
 
@@ -89,15 +89,8 @@ function makeProps(): EditorProps {
   } as EditorProps;
 }
 
-// jsdom does not resolve var() in computed values, so typography is checked in
-// two steps: the surface references the theme token, and the token (read from
-// theme.css) names Roboto.
-const FONT_TOKEN = /var\(--font-family-base\)/;
-
-function fontTokenNamesRoboto(): boolean {
-  const theme = fs.readFileSync(path.join(diagramDir, 'theme.css'), 'utf-8');
-  return /--font-family-base:\s*['"]Roboto['"]/.test(theme);
-}
+/** What theme.css's --font-family-base comes to, and not what a browser starts with. */
+const FONT_OF_THE_THEME = /^['"]?Roboto['"]?, ['"]?Helvetica/;
 
 describe('Editor mounted without reset.css', () => {
   beforeAll(() => {
@@ -148,10 +141,9 @@ describe('Editor mounted without reset.css', () => {
     const cs = window.getComputedStyle(mount());
     expect(cs.position).toBe('relative');
     expect(cs.boxSizing).toBe('border-box');
-    expect(cs.fontFamily).toMatch(FONT_TOKEN);
-    expect(fontTokenNamesRoboto()).toBe(true);
-    expect(cs.lineHeight).toBe('1.5');
-    expect(cs.fontSize).toBe('1rem');
+    expect(cs.fontFamily).toMatch(FONT_OF_THE_THEME);
+    expect(cs.lineHeight).toBe('24px');
+    expect(cs.fontSize).toBe('16px');
   });
 
   it('the search bar (explicit width + padding) is border-box and absolute', () => {
@@ -227,8 +219,8 @@ describe('Editor mounted without reset.css', () => {
     const panel = document.querySelector('.panel');
     expect(panel).not.toBeNull();
     const cs = window.getComputedStyle(panel!);
-    expect(cs.fontFamily).toMatch(FONT_TOKEN);
-    expect(cs.lineHeight).toBe('1.5');
+    expect(cs.fontFamily).toMatch(FONT_OF_THE_THEME);
+    expect(cs.lineHeight).toBe('24px');
     const heading = panel!.querySelector('h2');
     expect(heading).not.toBeNull();
     expect(window.getComputedStyle(heading!).margin).toBe('0px');

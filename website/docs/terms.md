@@ -1,5 +1,6 @@
 ---
 title: Terms and Conditions
+sidebar: placeholder
 ---
 
 # Terms and Conditions

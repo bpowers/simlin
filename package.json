@@ -11,13 +11,14 @@
   "main": "src/server/lib",
   "packageManager": "pnpm@10.6.0",
   "devDependencies": {
-    "@playwright/test": "^1.58.1",
-    "@types/node": "^25.2.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^24.19.5",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "prettier": "^3.8.1",
+    "prettier": "^3.10.3",
     "ts-protoc-gen": "^0.15.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "yaml": "^2.4.2"
+    "yaml": "^2.9.1"
   },
   "scripts": {
     "js-needs-format": "find src -name '*.ts' -o -name '*.tsx' | grep -E -v '/(lib(\\.(browser|module))?)/' | xargs prettier -l --cache --cache-strategy content",
@@ -46,5 +47,12 @@
     "test": "pnpm test:scripts && pnpm --filter @simlin/core --filter @simlin/diagram --filter @simlin/engine --filter @simlin/app --filter @simlin/server --filter @simlin/notebook-widget --parallel run test",
     "test:ui": "playwright test",
     "test:ui:ui": "playwright test --ui"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "allowedVersions": {
+        "eslint-plugin-react>eslint": "10"
+      }
+    }
   }
 }

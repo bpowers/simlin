@@ -121,7 +121,7 @@ function pathOf(shape: SceneShape): Path2D {
       path.arc(shape.cx, shape.cy, shape.r, 0, 2 * Math.PI);
     } else {
       const { d } = shape;
-      for (let i = 0; i < d.length; ) {
+      for (let i = 0; i < d.length;) {
         switch (d[i++]) {
           case 0:
             path.moveTo(d[i++], d[i++]);

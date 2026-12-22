@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-import { defineConfig } from 'rspress/config';
+import { defineConfig } from '@rspress/core';
 import path from 'path';
 
 const GithubBase = 'https://github.com/bpowers/simlin';
@@ -21,9 +21,6 @@ export default defineConfig({
   themeConfig: {
     // The production site is light-only; hide the appearance toggle.
     darkMode: false,
-    // Match the deployed site's navbar: no search box (GitHub lives in the
-    // footer's More column instead of a nav icon).
-    search: false,
     enableContentAnimation: true,
     nav: [
       {
@@ -32,11 +29,11 @@ export default defineConfig({
       },
       {
         text: 'Docs',
-        link: '/docs',
+        link: '/docs/',
       },
       {
         text: 'Blog',
-        link: '/blog',
+        link: '/blog/',
       },
     ],
     sidebar: {
@@ -46,7 +43,7 @@ export default defineConfig({
           items: [
             {
               text: 'The Simlin App',
-              link: '/docs',
+              link: '/docs/',
             },
             {
               text: 'Your First Model',
@@ -61,8 +58,7 @@ export default defineConfig({
       ],
     },
     editLink: {
-      docRepoBaseUrl: `${GithubBase}/edit/main/website`,
-      text: 'Edit this page on GitHub',
+      docRepoBaseUrl: `${GithubBase}/edit/main/website/docs`,
     },
   },
   builderConfig: {
@@ -113,8 +109,12 @@ export default defineConfig({
       },
     },
   },
-  // Plugins
-  plugins: [],
+  // Where the pages are served, for the sitemap that robots.txt names.
+  siteOrigin: 'https://simlin.com',
+  // The site publishes its pages, and no copy of them as Markdown.
+  llms: false,
+  // Nor an index to search them: the navbar has no search box (theme/index.tsx).
+  search: false,
   // Extensionless links, matching the URLs the site has always served
   // (GitHub Pages resolves /terms to terms.html).
   route: {
@@ -122,6 +122,6 @@ export default defineConfig({
   },
   // Output configuration
   outDir: 'build',
-  // Generate sitemap
+  // Write each page out as HTML, not only as a script that draws it.
   ssg: true,
 });

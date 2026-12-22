@@ -1,5 +1,6 @@
 ---
 title: Privacy Policy
+sidebar: placeholder
 ---
 
 # Privacy Policy

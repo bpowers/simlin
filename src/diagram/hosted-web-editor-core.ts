@@ -88,8 +88,7 @@ export type SaveErrorReason = 'conflict' | 'unauthorized' | 'too-large' | 'lost'
 // response.json() throw out of the non-2xx branch, and a malformed 2xx body
 // threw out of the success branch.
 export type SaveResult =
-  | { kind: 'saved'; version: number }
-  | { kind: 'error'; reason: SaveErrorReason; message: string };
+  { kind: 'saved'; version: number } | { kind: 'error'; reason: SaveErrorReason; message: string };
 
 function classifySaveStatus(status: number): SaveErrorReason {
   if (status === 409) {

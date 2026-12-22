@@ -14,7 +14,7 @@ Read this before your first deploy after a long gap: the deploy is one local com
 - A Rust toolchain with the `wasm32-unknown-unknown` target (the toolchain file pins it; `rustup show` to check) and `wasm-opt` on `PATH`.
   Without `wasm-opt` the deploy still works but ships an unoptimized ~11 MB WASM blob.
   `./scripts/dev-init.sh` sets most of this up.
-- Node 24 locally, matching the GAE runtime.
+- Node 24 locally, matching the GAE runtime; 24.15 or newer, which the test tools ask for and `.npmrc` (`engine-strict`) insists on.
 - A clean working tree.
   The deploy scripts copy build output into the tracked `public/` directory and `git checkout` it back afterward; starting dirty makes that unreliable.
 - `.app.prod.yaml` in the repo root.

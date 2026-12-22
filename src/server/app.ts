@@ -4,11 +4,11 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { IncomingMessage, ServerResponse } from 'http';
 
-import * as admin from 'firebase-admin';
 import cors from 'cors';
 import express from 'express';
+import { initializeApp } from 'firebase-admin/app';
+import { getAuth, type Auth } from 'firebase-admin/auth';
 import helmet from 'helmet';
 import { isReady } from '@simlin/engine';
 import { seshcookie } from './seshcookie/seshcookie';
@@ -28,19 +28,7 @@ import { requestLogger } from './request-logger';
 import { createProjectRouteHandler } from './route-handlers';
 import { initializeServerDependencies } from './server-init';
 import { getStaticDirectory, validateStaticDirectory } from './static-config';
-
-// redefinition from Helmet, as they don't export it
-interface ContentSecurityPolicyDirectiveValueFunction {
-  (req: IncomingMessage, res: ServerResponse): string;
-}
-
-// redefinition from Helmet, as they don't export it
-type ContentSecurityPolicyDirectiveValue = string | ContentSecurityPolicyDirectiveValueFunction;
-
-// redefinition from Helmet, as they don't export it
-interface ContentSecurityPolicyDirectives {
-  [directiveName: string]: Iterable<ContentSecurityPolicyDirectiveValue>;
-}
+import { forgetUnparsedBody } from './unparsed-body';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -55,14 +43,14 @@ export async function createApp(): Promise<App> {
 
 class App {
   private readonly app: Application;
-  private readonly authn: admin.auth.Auth;
+  private readonly authn: Auth;
 
   constructor() {
     this.app = express() as unknown as Application;
 
     // initialize firebase
-    admin.initializeApp();
-    this.authn = admin.auth();
+    initializeApp();
+    this.authn = getAuth();
   }
 
   listen(): void {
@@ -169,7 +157,7 @@ class App {
     }
 
     // copy of the default from helmet, with font + style changed from 'https:' to specific google font hosts
-    const directives: ContentSecurityPolicyDirectives = {
+    const directives: Record<string, string[]> = {
       'default-src': ["'self'"],
       'frame-src': ["'self'", 'https://simlin.firebaseapp.com', 'https://auth.simlin.com'],
       'base-uri': ["'self'"],
@@ -224,6 +212,7 @@ class App {
         extended: false,
       }),
     );
+    this.app.use(forgetUnparsedBody);
 
     this.app.use(favicon(path.join(staticDir, 'favicon.ico')));
 

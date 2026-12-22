@@ -54,7 +54,7 @@ export async function updatePreview(db: Database, project: ProjectPb): Promise<P
   try {
     png = await renderToPNG(fileDoc);
   } catch (error) {
-    throw new Error(`renderToPNG: ${getErrorMessage(error)}`);
+    throw new Error(`renderToPNG: ${getErrorMessage(error)}`, { cause: error });
   }
 
   const created = new Timestamp();

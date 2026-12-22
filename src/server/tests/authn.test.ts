@@ -15,7 +15,7 @@ import type { Mock } from '@rstest/core';
 
 import express from 'express';
 import http from 'http';
-import type * as admin from 'firebase-admin';
+import type { Auth, DecodedIdToken, UserRecord } from 'firebase-admin/auth';
 
 import type { Application } from '../application';
 import { authn } from '../authn';
@@ -64,38 +64,34 @@ function fakeUserTable(overrides: Partial<Table<User>> = {}): Table<User> {
 }
 
 interface FirebaseAuthStub {
-  verifyIdToken?: (token: string) => Promise<admin.auth.DecodedIdToken>;
-  getUser?: (uid: string) => Promise<admin.auth.UserRecord>;
+  verifyIdToken?: (token: string) => Promise<DecodedIdToken>;
+  getUser?: (uid: string) => Promise<UserRecord>;
 }
 
-function decodedToken(uid: string): admin.auth.DecodedIdToken {
-  return { uid } as admin.auth.DecodedIdToken;
+function decodedToken(uid: string): DecodedIdToken {
+  return { uid } as DecodedIdToken;
 }
 
-function firebaseUserRecord(fields: {
-  disabled?: boolean;
-  email?: string;
-  displayName?: string;
-}): admin.auth.UserRecord {
+function firebaseUserRecord(fields: { disabled?: boolean; email?: string; displayName?: string }): UserRecord {
   return {
     uid: 'uid-1',
     disabled: fields.disabled ?? false,
     email: fields.email,
     displayName: fields.displayName,
-  } as admin.auth.UserRecord;
+  } as UserRecord;
 }
 
-function fakeFirebaseAuth(stub: FirebaseAuthStub = {}): admin.auth.Auth {
+function fakeFirebaseAuth(stub: FirebaseAuthStub = {}): Auth {
   return {
     verifyIdToken: stub.verifyIdToken ?? (() => Promise.resolve(decodedToken('uid-1'))),
     getUser: stub.getUser ?? (() => Promise.resolve(firebaseUserRecord({ email: 'alice@example.com' }))),
-  } as unknown as admin.auth.Auth;
+  } as unknown as Auth;
 }
 
 // Mirror the app.ts middleware /session depends on: the seshcookie
 // session (setSessionUser writes req.session on success) and the JSON
 // body parser.
-function createSessionApp(users: Table<User>, firebaseAuthn: admin.auth.Auth): express.Express {
+function createSessionApp(users: Table<User>, firebaseAuthn: Auth): express.Express {
   const app = express() as unknown as Application;
   app.use(
     seshcookie({

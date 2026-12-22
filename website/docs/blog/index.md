@@ -1,5 +1,7 @@
 ---
 title: Blog
+sidebar: placeholder
+outline: false
 ---
 
 # [Hi Hi](/blog/hihi)

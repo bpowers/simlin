@@ -1,5 +1,6 @@
 ---
 title: Your First Model
+outline: false
 ---
 
 # Your First Model

@@ -61,7 +61,8 @@ export function installBrowser(): RecordedContext {
   for (const [name, stand] of Object.entries(missing)) {
     (globalThis as Record<string, unknown>)[name] ??= stand;
   }
-  (Element.prototype as Partial<Element>).setPointerCapture ??= () => {};
+  // jsdom's own knows of no pointer but its mouse, and throws for a finger.
+  Element.prototype.setPointerCapture = () => {};
   const painted = recordedContext();
   rs.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(painted.ctx as never);
   return painted;

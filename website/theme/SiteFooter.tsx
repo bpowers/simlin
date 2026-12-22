@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 import React from 'react';
-import { Link } from 'rspress/theme';
+import { Link } from '@rspress/core/theme-original';
 
 interface FooterColumn {
   title: string;
@@ -21,12 +21,12 @@ const columns: FooterColumn[] = [
   },
   {
     title: 'Docs',
-    items: [{ label: 'Getting Started', href: '/docs' }],
+    items: [{ label: 'Getting Started', href: '/docs/' }],
   },
   {
     title: 'More',
     items: [
-      { label: 'Blog', href: '/blog' },
+      { label: 'Blog', href: '/blog/' },
       { label: 'GitHub', href: 'https://github.com/bpowers/simlin', external: true },
     ],
   },

@@ -77,11 +77,11 @@
   max-width: 100%;
 }
 
-/* KaTeX packs math into inline-block .base spans that carry
+/* KaTeX packs math into inline-block .katex-base spans that carry
    white-space: nowrap from katex.css -- atomic boxes that overflow-wrap on
    an ancestor cannot break inside. Allow line breaks within them so long
    equations wrap at the card edge. */
-.eqnPreview :global(.katex .base) {
+.eqnPreview :global(.katex .katex-base) {
   white-space: normal;
   width: auto;
 }

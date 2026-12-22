@@ -388,11 +388,9 @@ describe('ProjectController edit items', () => {
     }
     await controller.whenIdle();
     // Three edits on top of the open: three undos available, not four.
-    let undos = 0;
-    // Count by walking the predicate without landing an undo (which reopens).
+    // Counted without landing an undo, which reopens.
     const history = (controller as unknown as { projectHistory: unknown[] }).projectHistory;
-    undos = history.length - 1;
-    expect(undos).toBe(3);
+    expect(history).toHaveLength(3 + 1);
     for (let i = 0; i < MaxUndoSize + 2; i++) {
       await editView(controller, 'move', moved(view(controller), 1, 10));
     }

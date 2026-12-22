@@ -29,5 +29,8 @@ No precomputed series data is checked in; edit `theme/population.json` to change
 - The site consumes the built workspace packages (`@simlin/core`, `@simlin/diagram`, `@simlin/engine` via `workspace:*`), so those must be built (`pnpm build`) before `rspress build`/`dev`.
 - The SSG (node-target) bundle resolves `@simlin/diagram`'s Node build, whose `.css` files are CommonJS stubs; `rspress.config.ts` routes `diagram/lib/*.css` around the CSS pipeline (see the comments there).
   The web bundle resolves `lib.browser` and is unaffected.
-- Internal links must be written WITHOUT trailing slashes ("docs", not "docs/"): `route.cleanUrls` rewrites a trailing-slash link into an ugly explicit "index" URL.
+- The link to a section's first page is written WITH its trailing slash ("docs/", not "docs"), as that is the address Rspress gives the page: the theme finds the next page of the sidebar by comparing addresses, and with "docs" it offers the page one is on.
+  Other pages' links have neither a slash nor ".html" (`route.cleanUrls`).
   The sidebar key (no trailing slash) prefix-matches all docs routes.
+- A page without headings below its title says `outline: false`, and a page outside the docs says `sidebar: placeholder`; the default theme draws an empty column for either otherwise.
+- The default theme draws a search box even with `search: false`, so `theme/index.tsx` exports an empty `Search`.

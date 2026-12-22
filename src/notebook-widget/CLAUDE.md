@@ -165,12 +165,12 @@ The pre-commit hook builds with `DISABLE_WASM_OPT=1`, so a locally staged wasm i
 
 ## Size
 
-Measured with `gzip -9`, in KiB (bytes / 1024): the JS rows on 2026-08-18 (rsbuild 2.1.5 production build), the wasm-opt'd row on 2026-09-02 (the `wasm-release` cargo profile: `opt-level = 3` with LTO and `codegen-units = 1`, wasm-opt version 125 with build.sh's `-O3` flags), the gate row on 2026-09-05 (the `wasm-gate` profile: `opt-level = 3`, no LTO, parallel codegen).
+Measured with `gzip -9`, in KiB (bytes / 1024): the JS rows on 2026-12-20 (rsbuild 2.3.10 production build), the wasm-opt'd row on 2026-09-02 (the `wasm-release` cargo profile: `opt-level = 3` with LTO and `codegen-units = 1`, wasm-opt version 125 with build.sh's `-O3` flags), the gate row on 2026-09-05 (the `wasm-gate` profile: `opt-level = 3`, no LTO, parallel codegen).
 Regenerate with `ls -l` / `gzip -9 -c ... | wc -c` on `dist/widget.js`, `src/engine/core/libsimlin-browser.wasm.raw` and a `wasm-opt` run of it; the KaTeX font share is the total length of the woff2 `data:` URIs in the bundle.
 
 | Artifact                                                                                                                     | raw        | gzip      |
 | ---------------------------------------------------------------------------------------------------------------------------- | ---------- | --------- |
-| `dist/widget.js`                                                                                                             | 1,539 KiB  | 605 KiB   |
+| `dist/widget.js`                                                                                                             | 1,424 KiB  | 568 KiB   |
 | of which inlined KaTeX woff2 faces (20 files, base64 data URIs)                                                              | ~339 KiB   | ~262 KiB  |
 | `libsimlin-browser.wasm`, wasm-opt'd (mode stamp `opt`)                                                                      | 9,299 KiB  | 2,921 KiB |
 | `libsimlin-browser.wasm`, gate build (`DISABLE_WASM_OPT=1`: `wasm-gate` profile, no wasm-opt; what the pre-commit hook leaves in the engine's core directory) | 9,563 KiB | 2,401 KiB |

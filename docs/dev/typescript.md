@@ -31,6 +31,7 @@
   See `src/app/tests/new-project.test.tsx`.
 - Rstest has no `@jest-environment` docblock.
   A package that needs both environments declares them as `projects` in its config (see `src/diagram/rstest.config.mts`).
+- jsdom is held at 31.2: rstest 0.12 reads a file of jsdom's own code that 31.3 names differently, and no test starts with it.
 - jsdom + `@testing-library/react` packages need a setup file: RTL only self-registers its `afterEach(cleanup)` when `afterEach` is a global, and `waitFor` only drives fake timers when a global `jest` object exists.
   See `src/app/tests/setup-testing-library.ts`.
 - **Anything a module under test must observe while it is being imported belongs in a `setupFiles` entry, never at the top of the test file.** A module's imports are fully evaluated before its own top-level statements run, so a `globalThis.fetch = ...` or a `TextEncoder` polyfill written above the import lands *after* the imported module already ran.

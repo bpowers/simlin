@@ -32,6 +32,7 @@ const baseConfig = {
       setTimeout: 'readonly',
       clearTimeout: 'readonly',
       setImmediate: 'readonly',
+      queueMicrotask: 'readonly',
       requestAnimationFrame: 'readonly',
       JSX: 'readonly',
       customElements: 'readonly',
@@ -55,7 +56,6 @@ const baseConfig = {
         argsIgnorePattern: '^_',
       },
     ],
-    // Fix for ESLint 9 migration issues
     '@typescript-eslint/no-empty-object-type': ['error', { allowObjectTypes: 'always', allowInterfaces: 'always' }],
     '@typescript-eslint/no-require-imports': 'off',
     'no-empty': ['error', { allowEmptyCatch: true }],
@@ -81,7 +81,13 @@ const reactConfig = {
   },
   settings: {
     react: {
-      version: 'detect',
+      // eslint-plugin-react 7.37.5, its newest, says that it knows eslint up to
+      // 9. The rules we use do the same on 10 if it need not look for the version
+      // of React, for which it calls what eslint 10 no longer has. When it names
+      // 10 itself, this can be 'detect', and the exception for it in the root
+      // package.json (`pnpm.peerDependencyRules`) can go:
+      // https://github.com/jsx-eslint/eslint-plugin-react/issues/3977
+      version: '19.3',
     },
   },
 };
