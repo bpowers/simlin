@@ -1646,14 +1646,13 @@ x = 5
 ";
         let result = convert_mdl(mdl);
         let project = result.unwrap();
-        // Range-only units on control vars should produce "1" for time_units
-        assert_eq!(project.sim_specs.time_units.as_deref(), Some("1"));
+        // A range is no unit, so the time units are the default's.
+        assert_eq!(project.sim_specs.time_units.as_deref(), Some("Months"));
     }
 
     #[test]
     fn test_time_units_prefers_explicit_over_range_only() {
-        // FINAL TIME has range-only, but TIME STEP has explicit units
-        // Should prefer the explicit "Months" over dimensionless "1"
+        // FINAL TIME has a range alone, which is no unit, and TIME STEP has one.
         let mdl = "INITIAL TIME = 0
 ~ [0, 100]
 ~ |
@@ -1755,9 +1754,8 @@ x = 5
     }
 
     #[test]
-    fn test_time_units_range_only_time_step_wins() {
-        // TIME STEP has range-only "1", FINAL TIME has explicit "Years"
-        // TIME STEP still wins because it has higher priority (even with range-only)
+    fn test_time_units_pass_over_a_range_only_time_step() {
+        // TIME STEP goes before FINAL TIME, but a range is no unit.
         let mdl = "INITIAL TIME = 0
 ~ ~|
 FINAL TIME = 100
@@ -1775,7 +1773,7 @@ x = 5
 ";
         let result = convert_mdl(mdl);
         let project = result.unwrap();
-        assert_eq!(project.sim_specs.time_units.as_deref(), Some("1"));
+        assert_eq!(project.sim_specs.time_units.as_deref(), Some("Years"));
     }
 
     #[test]

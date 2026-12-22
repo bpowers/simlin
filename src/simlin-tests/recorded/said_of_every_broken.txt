@@ -5269,33 +5269,33 @@ something wrong after what is not ASCII: 1 1 1 #21e8b34f
 a circle and a name of nothing: 1 1 1 #573f21cc
 four at once: 3 1 3 #61285717
 == test/test-models/samples/Workforce/workforce.mdl
-a variable is gone: 6 8 7 #b717f16f
-two variables of one name: 8 8 8 #228a958e
-no equation: 8 8 8 #37bca4dc
-a name of nothing: 8 8 8 #2a103491
-a subscript of nothing: 8 7 8 #5e09f373
-no end: 8 8 8 #36979d7f
-no equation's letter: 8 7 8 #cdd3304d
-no such function: 8 7 7 #b6bfdb19
-too few arguments: 7 8 8 #441e79a1
-too many arguments: 8 8 8 #fccf2fe2
-a circle: 8 8 8 #4f299862
-a flow of nothing: 10 10 10 #e8e2ab09
-a table that falls: 8 8 8 #0874e3aa
+a variable is gone: 5 7 6 #9abcaa7f
+two variables of one name: 7 7 7 #e3076142
+no equation: 7 7 7 #c8a39f6e
+a name of nothing: 7 7 7 #bc0b8271
+a subscript of nothing: 7 6 7 #27e6fcd5
+no end: 7 7 7 #a89f222f
+no equation's letter: 7 7 7 #efff9db5
+no such function: 7 6 7 #064e78f9
+too few arguments: 6 7 7 #d3940a1d
+too many arguments: 7 7 7 #33990372
+a circle: 7 7 7 #e58d93ef
+a flow of nothing: 9 9 9 #c6b0de39
+a table that falls: 7 7 7 #18cff846
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 8 8 8 #d7efb579
-a clock that stands still: 7 7 7 #e4ef142c
-a clock that goes back: 7 7 7 #e4ef142c
-an equation cut short: 8 7 7 #a705c9d8
-a name misspelt: 8 #601ecc7a
-a letter less: 8 8 8 #02a1f022
-an element's name for another: 7 7 8 #4c829cbe
-a variable's name for another: 6 #e169a5fc
-two equations swapped: 9 7 7 #daef6886
-no tables: 9 9 9 #faa4c9b0
-something wrong after what is not ASCII: 8 8 8 #b490465d
-a circle and a name of nothing: 8 8 7 #fb655b4d
-four at once: 7 9 9 #563bf211
+two models of one name: 7 7 7 #54637629
+a clock that stands still: 6 6 6 #9e2af870
+a clock that goes back: 6 6 6 #9e2af870
+an equation cut short: 7 6 6 #76f46f1c
+a name misspelt: 7 #1d31fc6c
+a letter less: 7 7 7 #274b94ae
+an element's name for another: 6 6 7 #73b9bf5a
+a variable's name for another: 5 #e76b291e
+two equations swapped: 8 6 6 #1a4b6766
+no tables: 8 8 8 #0932f384
+something wrong after what is not ASCII: 7 7 7 #475599cb
+a circle and a name of nothing: 7 7 6 #3fa290cb
+four at once: 6 8 8 #5c5cf46b
 == test/test-models/samples/arrays/a2a/a2a.stmx
 a variable is gone: 0 0 0 #811c9dc5
 two variables of one name: 1 1 1 #c38a2b7f
@@ -5503,31 +5503,31 @@ a clock that stands still: 2 2 2 #256d715a
 a clock that goes back: 2 2 2 #256d715a
 a circle and a name of nothing: 2 2 2 #f14d2c7c
 == test/test-models/samples/pendulum/Single_Pendulum.mdl
-a variable is gone: 5 4 4 #ef831980
-two variables of one name: 6 6 6 #71734efa
-no equation: 6 6 6 #62d45922
-a name of nothing: 5 5 6 #218138dc
-a subscript of nothing: 5 5 5 #25882650
-no end: 5 5 5 #010610a7
-no equation's letter: 6 5 5 #e0edaa66
-no such function: 4 6 5 #6516482c
-too few arguments: 6 6 6 #41b18d64
-too many arguments: 6 6 6 #995309b0
-a circle: 6 6 6 #d153f1c1
-a flow of nothing: 7 7 7 #83f86820
+a variable is gone: 4 4 3 #e1f85c88
+two variables of one name: 5 5 5 #17004070
+no equation: 5 5 5 #f5cd8cf4
+a name of nothing: 4 4 5 #623d4bdd
+a subscript of nothing: 4 4 4 #6517ba55
+no end: 4 4 4 #126d440c
+no equation's letter: 5 4 4 #d3b32015
+no such function: 4 5 4 #9af1d4ab
+too few arguments: 5 5 5 #46280956
+too many arguments: 5 5 5 #2398fefe
+a circle: 5 5 5 #7bd05e73
+a flow of nothing: 6 6 6 #a434052a
 a module's model is gone: 2 2 2 #03f794ae
-two models of one name: 6 6 6 #45feccab
-a clock that stands still: 4 4 4 #02118936
-a clock that goes back: 5 5 5 #13e22100
-an equation cut short: 6 5 6 #d9da3e39
-a name misspelt: 5 #c862cccd
-a letter less: 5 6 6 #48561826
-an element's name for another: 5 5 #f74a6c6d
-a variable's name for another: 6 5 #642d127e
-two equations swapped: 6 5 5 #2f7987b3
-something wrong after what is not ASCII: 6 6 6 #4a789e9b
-a circle and a name of nothing: 6 6 6 #94e90dfc
-four at once: 5 5 6 #9ea0997f
+two models of one name: 5 5 5 #3100c82d
+a clock that stands still: 3 3 3 #2bf2e4d4
+a clock that goes back: 4 4 4 #ef552796
+an equation cut short: 5 4 5 #d0875d32
+a name misspelt: 4 #6b9d25b2
+a letter less: 4 5 5 #15e365c8
+an element's name for another: 4 4 #1a3418fd
+a variable's name for another: 5 4 #b00eb3fd
+two equations swapped: 5 4 4 #0432598b
+something wrong after what is not ASCII: 5 5 5 #f4ac9ac9
+a circle and a name of nothing: 5 5 5 #cb7e61c2
+four at once: 4 4 5 #265dc6aa
 == test/test-models/samples/simple_harmonic_oscillator/simple_harmonic_oscillator.mdl
 a variable is gone: 1 1 1 #efc550e8
 two variables of one name: 1 1 1 #0da8ff1a
@@ -8814,7 +8814,7 @@ no equation's letter: 1 1 1 #817730a4
 no such function: 1 1 1 #63ae61da
 too few arguments: 1 1 1 #0f07d24f
 too many arguments: 1 1 1 #4ea4c3e4
-a circle: 2 2 2 #58bc0fdf
+a circle: 1 1 1 #51969ef4
 a table that falls: 1 1 1 #48ecb5d6
 a module's model is gone: 1 1 1 #cbe3476c
 two models of one name: 1 1 1 #368d27a0
@@ -8825,7 +8825,7 @@ a name misspelt: 1 1 1 #10380a73
 a letter less: 1 0 0 #0836b274
 an element's name for another: 1 1 1 #294cfb6e
 a variable's name for another: 0 1 1 #8d9641c7
-no tables: 1 1 1 #0aa23624
+no tables: 0 0 0 #811c9dc5
 something wrong after what is not ASCII: 1 1 1 #5e06a06d
 a circle and a name of nothing: 1 1 1 #4a098a40
 four at once: 1 1 1 #0e203370
@@ -10189,30 +10189,30 @@ something wrong after what is not ASCII: 2 2 2 #b1459315
 a circle and a name of nothing: 2 2 2 #d8687ae5
 four at once: 4 4 3 #634a0ad1
 == test/test-models/tests/smooth_and_stock/test_smooth_and_stock.mdl
-a variable is gone: 2 2 2 #4875eb12
-two variables of one name: 3 3 3 #d91186c5
-no equation: 3 1 3 #d77d65c2
-a name of nothing: 3 2 3 #e20023c0
-a subscript of nothing: 3 2 3 #83061ed2
-no end: 3 3 3 #ffc15750
-no equation's letter: 3 3 3 #96f1fd59
-no such function: 3 3 3 #838d6d82
-too few arguments: 3 3 3 #141fbfb6
-too many arguments: 3 3 3 #f4997caa
-a circle: 3 3 3 #ed36e346
-a flow of nothing: 4 4 4 #fe7b77ed
+a variable is gone: 1 1 1 #9cc55e28
+two variables of one name: 2 2 2 #136cae29
+no equation: 2 1 2 #e5b42fa0
+a name of nothing: 2 2 2 #1343e83a
+a subscript of nothing: 2 2 2 #272fee1a
+no end: 2 2 2 #ed1e5d56
+no equation's letter: 2 2 2 #2b20ed53
+no such function: 2 2 2 #c89ecc44
+too few arguments: 2 2 2 #a70a1a32
+too many arguments: 2 2 2 #d4e61eb0
+a circle: 2 2 2 #f7391e8d
+a flow of nothing: 3 3 3 #93d96937
 a module's model is gone: 1 1 1 #cbe3476c
-two models of one name: 3 3 3 #bc43e43f
-a clock that stands still: 2 2 2 #4875eb12
-a clock that goes back: 2 2 2 #4875eb12
-an equation cut short: 3 3 3 #ce99ae3b
-a name misspelt: 3 #c21c238f
-a letter less: 3 3 2 #3ece7146
-an element's name for another: 3 3 #050b2d7a
-two equations swapped: 2 2 #d60c5ea9
-something wrong after what is not ASCII: 2 3 3 #a23ad5dc
-a circle and a name of nothing: 3 3 3 #daa7a88e
-four at once: 3 3 3 #7ec1870f
+two models of one name: 2 2 2 #b8bd4a35
+a clock that stands still: 1 1 1 #9cc55e28
+a clock that goes back: 1 1 1 #9cc55e28
+an equation cut short: 2 2 2 #ed53ed95
+a name misspelt: 2 #108ff575
+a letter less: 2 2 1 #3abb6e84
+an element's name for another: 2 2 #62e73904
+two equations swapped: 1 1 #f3d5ec23
+something wrong after what is not ASCII: 2 2 2 #d0c4204c
+a circle and a name of nothing: 2 2 2 #b124a520
+four at once: 2 2 2 #d91c3c35
 == test/test-models/tests/smooth_and_stock/test_smooth_and_stock.stmx
 a variable is gone: 1 2 1 #4559c2d9
 two variables of one name: 2 2 2 #af96e5f4

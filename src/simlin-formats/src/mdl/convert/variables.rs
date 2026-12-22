@@ -2350,7 +2350,7 @@ x[a2] = ACTIVE INITIAL(y * 2, 20)
     }
 
     #[test]
-    fn test_range_only_units_produces_dimensionless() {
+    fn test_range_only_units_are_no_units() {
         let mdl = "x = 5\n~ [0, 100]\n~ Variable with range-only units |\n\\\\\\---///\n";
         let result = convert_mdl(mdl);
         let project = result.unwrap();
@@ -2359,7 +2359,7 @@ x[a2] = ACTIVE INITIAL(y * 2, 20)
             .iter()
             .find(|v| v.get_ident() == "x");
         if let Some(Variable::Aux(a)) = x {
-            assert_eq!(a.units.as_deref(), Some("1"));
+            assert_eq!(a.units, None);
         } else {
             panic!("Expected Aux");
         }
@@ -2396,7 +2396,7 @@ x[DimA] = 5
             .iter()
             .find(|v| v.get_ident() == "x");
         if let Some(Variable::Aux(a)) = x {
-            assert_eq!(a.units.as_deref(), Some("1"));
+            assert_eq!(a.units, None);
         } else {
             panic!("Expected Aux");
         }
