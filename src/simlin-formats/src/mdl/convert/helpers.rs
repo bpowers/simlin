@@ -186,10 +186,12 @@ pub(super) fn expand_range(start: &str, end: &str) -> Result<Vec<String>, Conver
 }
 
 /// Extract units string from a FullEquation.
-/// A range alone (`[0,100]`) gives no unit, as an empty field gives none: read as "1", which
-/// xmutil's UnitsRange() makes of it, it is a unit that the file does not say, and one that
-/// disagrees with those it does (`Average Tenure` in `workforce.mdl`). What Vensim makes of
-/// one in its units check is unverified.
+/// A range alone (`[0,100]`) gives no unit, as an empty field gives none: a range goes "after
+/// the units" (vensim.com/documentation/ranges.html), and all but the equation "can be left
+/// empty" (vensim.com/documentation/22025.html). Six files of the corpus have one, such as
+/// `workforce.mdl`. xmutil's UnitsRange() makes "1" of it, a unit that the file does not say.
+/// Whether Vensim's units check takes an empty unit for "1" or for a missing one is
+/// unverified; a range alone is read as an empty field is, whichever it is.
 pub(super) fn extract_units(eq: &FullEquation<'_>) -> Option<String> {
     let units = eq.units.as_ref()?;
     units.expr.as_ref().map(format_unit_expr)

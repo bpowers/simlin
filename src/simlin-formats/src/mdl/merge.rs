@@ -364,7 +364,8 @@ impl<'a> Merge<'a> {
     }
 
     /// Gives an entry units and a note, each where it is another now. A range that the
-    /// file gives with the unit stays.
+    /// file gives with the unit stays, alone where the unit goes, as six files of the corpus
+    /// have one (`~ [30,300,1]` in `workforce.mdl`).
     fn set_fields(&mut self, n: usize, units: Option<&str>, note: Option<&str>) {
         if units.is_none() && note.is_none() {
             return;
