@@ -128,7 +128,7 @@ def _collect_error_details(err_ptr: Any) -> list[ErrorDetail]:
 # Patch operations that add, remove, or rename variables.  Only these make a
 # diagram stale (a new variable needs a view element; a deleted one must lose
 # its element), so only they trigger the incremental layout after an edit --
-# the same rule simlin-mcp-core's edit_model applies (``has_variable_ops``).
+# as the agent tools' edit_model lays out what it adds.
 # View ops are the caller placing elements explicitly; sim-spec and loop-name
 # ops do not touch structure.
 _VARIABLE_OP_TYPES = frozenset(
@@ -228,7 +228,7 @@ def _read_model_file(path: Path) -> bytes:
 
 def _pretty_json(compact: bytes) -> bytes:
     """Re-indent engine JSON for on-disk files: line-oriented output diffs
-    well in git, matching what simlin-mcp-core writes."""
+    well in git, matching what simlin-mcp writes."""
     return json.dumps(json.loads(compact), indent=2, ensure_ascii=False).encode("utf-8")
 
 
@@ -890,7 +890,7 @@ class Project:
         is kept only when there is one to keep -- a model that has a view
         (from its file, a display, or :meth:`auto_layout`), or any model of a
         file-backed project (files are opened by other tools, which expect a
-        diagram; the same rule as simlin-mcp-core's ``edit_model``, where a
+        diagram; the same rule as simlin-mcp's ``edit_model``, where a
         model with no diagram yet gets a full layout).  A diagram-less
         in-memory model stays diagram-less: scripted model-building would
         otherwise pay for a full layout on every edit for a picture nobody

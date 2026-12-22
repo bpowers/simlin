@@ -77,13 +77,9 @@ Runs the engine on the main thread from wasm bytes the kernel sends over the wid
 Express.js backend.
 Firebase Auth (`authn.ts`), Firestore persistence (`models/db-firestore.ts`) in protobuf form.
 
-### `src/simlin-mcp-core` (Rust)
-Transport-agnostic core library of the Simlin MCP server.
-Owns the `ProjectAccess` trait (the storage abstraction), the three tools (`read_model`, `edit_model`, `create_model`) as async free functions, the rmcp `ServerHandler` impl as `SimlinMcpServer<A: ProjectAccess>`, and the wire-format types (`ErrorOutput`, `LoopDominanceSummary`, `DominantPeriodOutput`).
-
 ### `src/simlin-mcp` (Rust)
 Stdio MCP server for AI assistants.
-Thin binary built on `simlin-mcp-core` plus a stateless `FileSystemAccess` impl that re-reads/writes the file on every call.
+It serves the agent tools of `simlin-tools` over models in files, plus `create_model`, and keeps a session per file and model for as long as it runs.
 Distributed as `@simlin/mcp` on npm via per-platform optional dependencies.
 
 ### `src/simlin-cli` (Rust)
@@ -116,8 +112,7 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 - `simlin-save-check` -> `simlin-engine`, `simlin-formats`, `simlin-base`
 - `simlin-tools` -> `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
 - `simlin` (libsimlin) -> `simlin-tools` (optional), `simlin-save-check`, `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-diagram`, `simlin-base`
-- `simlin-mcp-core` -> `simlin-layout`, `simlin-engine`, `simlin-edit`, `simlin-formats`, `simlin-base`
-- `simlin-mcp` -> `simlin-mcp-core`
+- `simlin-mcp` -> `simlin-tools`, `simlin-save-check`, `simlin-engine`, `simlin-formats`, `simlin-base`
 - `simlin-cli` -> `simlin-engine`, `simlin-formats`, `simlin-diagram`, `simlin-base`
 - `simlin-tests` -> (none; its dependencies are dev-dependencies, which the policy leaves out)
 

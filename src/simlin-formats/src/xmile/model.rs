@@ -2,10 +2,12 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
+use std::collections::HashMap;
+
 use quick_xml::Writer;
 use serde::{Deserialize, Serialize};
 
-use crate::written_names::path_in_a_file;
+use crate::written_names::{path_in_a_file, reference};
 use crate::xmile::variables::{Var, ai_state_from};
 use crate::xmile::views::{View, ViewType};
 use crate::xmile::{
@@ -30,9 +32,83 @@ pub struct XmileLoopMetadata {
         default
     )]
     pub description: Option<String>,
-    /// Comma-separated list of variable UIDs
+    /// The names of its variables with commas between, each as an equation
+    /// writes it. XMILE has no numbers for variables, which the datamodel has a
+    /// loop by.
     #[serde(rename = "$text", default)]
-    pub uids_text: Option<String>,
+    pub variables: Option<String>,
+}
+
+/// The loops of a file by the numbers of their variables, each of which is given one
+/// that nothing in the model has. One that names something else is no loop of the
+/// model.
+fn numbered_loops(
+    loops: Vec<XmileLoopMetadata>,
+    variables: &mut [datamodel::Variable],
+    views: &[datamodel::View],
+) -> Vec<datamodel::LoopMetadata> {
+    if loops.is_empty() {
+        return vec![];
+    }
+    let drawn = views.iter().flat_map(|datamodel::View::StockFlow(view)| {
+        view.elements.iter().map(|element| element.get_uid())
+    });
+    let mut last = drawn.max().unwrap_or(0).max(0);
+    let places: HashMap<String, usize> = variables
+        .iter()
+        .enumerate()
+        .map(|(at, v)| (canonicalize(v.get_ident()).into_owned(), at))
+        .collect();
+    let mut numbered = |l: XmileLoopMetadata| {
+        let mut in_quotes = false;
+        let written = l.variables.unwrap_or_default();
+        let names = written.split(|c| {
+            in_quotes ^= c == '"';
+            c == ',' && !in_quotes
+        });
+        let at: Option<Vec<usize>> = names
+            .map(|name| places.get(canonicalize(name).as_ref()).copied())
+            .collect();
+        let uids = at?.into_iter().map(|at| {
+            let uid = variables[at].uid_mut();
+            *uid.get_or_insert_with(|| {
+                last += 1;
+                last
+            })
+        });
+        Some(datamodel::LoopMetadata {
+            uids: uids.collect(),
+            deleted: l.deleted.unwrap_or(false),
+            name: l.name,
+            description: l
+                .description
+                .as_deref()
+                .map(super::decode_free_text_attribute)
+                .unwrap_or_default(),
+        })
+    };
+    loops.into_iter().filter_map(&mut numbered).collect()
+}
+
+/// The loops of a model as a file has them, without one that has a variable the model
+/// has not got.
+pub(crate) fn named_loops(model: &datamodel::Model) -> Option<Vec<XmileLoopMetadata>> {
+    let name = |uid: &i32| {
+        let mut all = model.variables.iter();
+        let variable = all.find(|v| v.get_uid() == Some(*uid))?;
+        Some(reference(variable.get_ident()))
+    };
+    let named = |l: &datamodel::LoopMetadata| {
+        let names: Option<Vec<String>> = l.uids.iter().map(name).collect();
+        Some(XmileLoopMetadata {
+            name: l.name.clone(),
+            deleted: l.deleted.then_some(true),
+            description: Some(l.description.clone()).filter(|d| !d.is_empty()),
+            variables: Some(names?.join(",")),
+        })
+    };
+    let named: Vec<_> = model.loop_metadata.iter().filter_map(named).collect();
+    Some(named).filter(|loops| !loops.is_empty())
 }
 
 /// One input-port wiring of a multi-output macro invocation:
@@ -494,8 +570,8 @@ impl ToXml<XmlWriter> for Model {
                 if let Some(ref desc) = description {
                     attrs.push(("description", desc));
                 }
-                let uids_text = lm.uids_text.as_deref().unwrap_or("");
-                write_tag_with_attrs(writer, "simlin:loop-metadata", uids_text, &attrs)?;
+                let variables = lm.variables.as_deref().unwrap_or("");
+                write_tag_with_attrs(writer, "simlin:loop-metadata", variables, &attrs)?;
             }
         }
 
@@ -515,7 +591,7 @@ impl From<Model> for datamodel::Model {
             view: None,
             groups: None,
         });
-        let views = xmile_views
+        let views: Vec<datamodel::View> = xmile_views
             .view
             .unwrap_or_default()
             .into_iter()
@@ -549,29 +625,7 @@ impl From<Model> for datamodel::Model {
                     .collect()
             })
             .unwrap_or_default();
-        let loop_metadata: Vec<datamodel::LoopMetadata> = model
-            .loop_metadata
-            .unwrap_or_default()
-            .into_iter()
-            .map(|lm| {
-                let uids: Vec<i32> = lm
-                    .uids_text
-                    .unwrap_or_default()
-                    .split(',')
-                    .filter_map(|s| s.trim().parse::<i32>().ok())
-                    .collect();
-                datamodel::LoopMetadata {
-                    uids,
-                    deleted: lm.deleted.unwrap_or(false),
-                    name: lm.name,
-                    description: lm
-                        .description
-                        .as_deref()
-                        .map(super::decode_free_text_attribute)
-                        .unwrap_or_default(),
-                }
-            })
-            .collect();
+        let loops = model.loop_metadata.unwrap_or_default();
 
         let mut variables: Vec<datamodel::Variable> = model
             .variables
@@ -602,6 +656,8 @@ impl From<Model> for datamodel::Model {
             simlin_base::canonicalize(a.get_ident()).cmp(&simlin_base::canonicalize(b.get_ident()))
         });
 
+        let loop_metadata = numbered_loops(loops, &mut variables, &views);
+
         datamodel::Model {
             name: model.name.as_deref().unwrap_or("main").to_string(),
             sim_specs: model.sim_specs.map(datamodel::SimSpecs::from),
@@ -616,12 +672,13 @@ impl From<Model> for datamodel::Model {
 
 impl From<datamodel::Model> for Model {
     fn from(model: datamodel::Model) -> Self {
+        let loop_metadata = named_loops(&model);
         let datamodel::Model {
             name,
             sim_specs,
             variables,
             views,
-            loop_metadata,
+            loop_metadata: _,
             groups,
             // XMILE has no macro concept; macro_spec is dropped on export.
             // Macro round-tripping through XMILE is a later phase's concern.
@@ -640,34 +697,6 @@ impl From<datamodel::Model> for Model {
                         owner: g.parent,
                         run: if g.run_enabled { Some(true) } else { None },
                         vars: g.members,
-                    })
-                    .collect(),
-            )
-        };
-
-        let xmile_loop_metadata: Option<Vec<XmileLoopMetadata>> = if loop_metadata.is_empty() {
-            None
-        } else {
-            Some(
-                loop_metadata
-                    .into_iter()
-                    .map(|lm| {
-                        let uids_text = lm
-                            .uids
-                            .iter()
-                            .map(|uid| uid.to_string())
-                            .collect::<Vec<_>>()
-                            .join(",");
-                        XmileLoopMetadata {
-                            name: lm.name,
-                            deleted: if lm.deleted { Some(true) } else { None },
-                            description: if lm.description.is_empty() {
-                                None
-                            } else {
-                                Some(lm.description)
-                            },
-                            uids_text: Some(uids_text),
-                        }
                     })
                     .collect(),
             )
@@ -700,7 +729,7 @@ impl From<datamodel::Model> for Model {
                     groups: semantic_groups,
                 })
             },
-            loop_metadata: xmile_loop_metadata,
+            loop_metadata,
             // Populated at the project level (it needs the set of macro
             // model names); this per-model bridge defaults it to None.
             macro_invocations: None,

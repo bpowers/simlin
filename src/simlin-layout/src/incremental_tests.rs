@@ -1421,7 +1421,7 @@ fn a_sync_draws_nothing_that_references_an_undrawn_variable() {
     // population grows by births at birth_rate and drains by emigration; quad
     // reads doubled, which reads birth_rate. The author's view leaves out
     // doubled and emigration. Every variable has a uid, as in a project MCP
-    // opened (`simlin-mcp-core`'s `ensure_variable_uids` mints the missing
+    // opened (`simlin-mcp`'s `ensure_variable_uids` mints the missing
     // ones), so the connector and cloud diffs can name the undrawn variables
     // by uid. An edit naming neither must not draw a connector into or out of
     // doubled, or a cloud of emigration: nothing is drawn at the other end,

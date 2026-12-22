@@ -4690,7 +4690,7 @@
                 ]
               },
               {
-                "description": "Change the run's start, stop, DT or integration method.",
+                "description": "Change the run's start, stop, DT, integration method or units of time\n(`month`; empty clears them).",
                 "type": "object",
                 "properties": {
                   "op": {
@@ -4729,6 +4729,13 @@
                       {
                         "type": "null"
                       }
+                    ],
+                    "default": null
+                  },
+                  "timeUnits": {
+                    "type": [
+                      "string",
+                      "null"
                     ],
                     "default": null
                   }
@@ -4878,7 +4885,7 @@
         "type": "object",
         "properties": {
           "summary": {
-            "description": "What the edit does and why, in a sentence: what the person whose\nmodel it is reads of it, beside its undo.",
+            "description": "What the edit does and why, in a sentence, for the person whose model\nit is.",
             "type": "string"
           },
           "operations": {

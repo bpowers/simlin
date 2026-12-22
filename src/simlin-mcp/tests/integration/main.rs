@@ -16,6 +16,7 @@
 //! Cargo sets it for any integration-test target of the crate.)
 
 mod build_npm_packages;
-mod file_system_access;
 mod mcp_release_workflow;
+mod server;
 mod stdio_smoke;
+mod tools;

@@ -1,41 +1,40 @@
 # simlin-mcp
 
-MCP (Model Context Protocol) server exposing the Simlin simulation engine as tools for AI assistants.
+MCP (Model Context Protocol) server: the agent tools of `simlin-tools` over models in files, on stdin and stdout.
 
 ## Architecture
 
-This crate is a thin binary wrapper around `simlin-mcp-core`, which owns the entire MCP tool surface (tool implementations, output types, the rmcp `ServerHandler` impl).
-The binary contributes:
+What a tool does with a model is `simlin-tools`'s, and is described and tested there.
+This crate owns the files: it opens the one a call names, keeps the agent's session on it, and writes what an edit makes of it.
 
-- **Build-time content embedding** -- `build.rs` substitutes `{PYSIMLIN_VERSION}` from `pysimlin.version` into `instructions.md` and `src/skills/pysimlin-basics.md`, writing processed files to `OUT_DIR`.
-  Skill files without version placeholders are included verbatim from source via `include_str!`.
-- **Choice of `ProjectAccess` impl** -- the `simlin-mcp-core` library is generic over `A: ProjectAccess`; this binary mounts the stateless `FileSystemAccess` that re-reads/writes the file on every call (preserving the pre-rmcp wire semantics).
-  The impl itself lives in `simlin-mcp-core` (`fs_access.rs`) so that crate's integration suites run against the shipping code rather than a copy of it.
-- **Stdio transport glue** -- `main.rs` constructs `SimlinMcpServer<FileSystemAccess>` with the embedded resources and hands it to rmcp's `ServiceExt::serve(stdio())`.
+- `src/main.rs` -- the binary: gives the server its instructions and the four skill resources, embedded at build time, and serves on stdio.
+- `src/server.rs` -- `SimlinMcpServer`, the rmcp `ServerHandler`: lists the tools and resources, and answers a call on a blocking thread, so the server hears a cancel while a run goes on.
+- `src/tools.rs` -- `TOOLS`, what a client is told of each tool: the catalog's entries with `projectPath` and `modelName` added to each input, and `create_model`.
+  Output schemas are not published: a client that checks an answer against one would fail every refusal, which has another shape.
+- `src/models.rs` -- `Models::call`, what a call does with its file.
+- `src/files.rs` -- the four formats: which one a file is in, reading, writing and making one.
+- `src/create_model.rs` -- the input of `create_model` and the empty project it makes.
+- `src/relationships.rs` -- the `relationships` of an SD-AI file, from the model's links and their polarities.
+- `src/instructions.md` -- what every client is told when it connects.
+  A test holds it to the tools there are, and another simulates every function of its table.
+- `src/skills/` -- four guides served as resources, for `pysimlin` (basics, scenarios, loop dominance) and for Vensim's equation syntax.
+- `build.rs` -- substitutes `{PYSIMLIN_VERSION}` from `pysimlin.version` into `instructions.md` and `pysimlin-basics.md`, writing them to `OUT_DIR`.
 
-### Files
+### Invariants
 
-- `build.rs` -- Build script reading `pysimlin.version` and templating `instructions.md` + `pysimlin-basics.md` into `OUT_DIR`.
-- `pysimlin.version` -- Single source of truth for the pysimlin version embedded in MCP content.
-  Updated by `scripts/release-pysimlin.sh`.
-- `src/main.rs` -- Binary entry point.
-  Loads OUT_DIR-substituted content via `include_str!`, builds the `Vec<ResourceContent>` for the four skill resources, constructs `SimlinMcpServer<FileSystemAccess>`, and runs `serve(stdio()).await?.waiting().await`.
-- `src/lib.rs` -- Library half.
-  `pub mod access` is a one-line re-export of `simlin_mcp_core::fs_access::FileSystemAccess`, keeping the `simlin_mcp::access::FileSystemAccess` path working for integration tests that exercise it without spawning the binary.
-  The impl lives in `simlin-mcp-core` (see that crate's `fs_access.rs`) so its integration suites run against the shipping code rather than a copy: `open` uses `tokio::fs::read_to_string` + `open_project`, `save` serialises per `SourceFormat` (including `.mdl`, rewritten in place as Vensim text with lossiness reported on `SaveOutcome::warnings`) and atomic-writes, `create` validates non-existence then atomic-writes, and `SourceFormat::SdaiJson` regenerates `relationships` from the model's links and their polarities (`generate_relationships`).
-- `src/instructions.md` -- Comprehensive instructions template embedded in the binary, covering tool usage, SD concepts, Vensim syntax, and workflow guidance.
-  Contains `{PYSIMLIN_VERSION}` placeholder resolved at build time.
-- `src/skills/` -- Four skill markdown files compiled into the binary as MCP resources:
-  - `pysimlin-basics.md` -- Loading models, simulation, DataFrame access.
-    Contains `{PYSIMLIN_VERSION}` placeholder resolved at build time.
-  - `scenario-analysis.md` -- Parameter sweeps and intervention analysis.
-  - `loop-dominance.md` -- Plotting behavior, annotating dominant periods.
-  - `vensim-equation-syntax.md` -- MDL-to-XMILE mapping table.
-
-### Tools
-
-The actual tool implementations (`ReadModel`, `EditModel`, `CreateModel`) live in `../simlin-mcp-core/src/tools/` and are dispatched via rmcp's `#[tool]`/`#[tool_router]`/`#[tool_handler]` macros on `simlin_mcp_core::server::SimlinMcpServer`.
-See `../simlin-mcp-core/` for the per-tool input/output shape and behaviour notes.
+- **The file is the model.**
+  Each call reads the file, and parses it again when its bytes differ from what was parsed last or the server wrote it since.
+  So an agent works on what a new server would find in the file, whatever its format could not hold.
+  The revision that a session is given counts how often the file was parsed.
+- **A file has one session per model**, by its canonical path and the model's own name, however a call names them.
+  Calls of one file wait for each other.
+- **An edit is in the file before it is answered, or not made.**
+  `files::save` refuses to write over contents that nobody read, and replaces the file atomically.
+  When it fails, the answer says so and asks for a `read_model`, since the session holds the edit as read.
+- **A lossy file is told of twice**: `fileWarnings` says what the file has that the model does not keep on each `read_model` before an edit, and on the edit that drops it, with what the format could not hold.
+  Of an SD-AI file, the second is what `simlin-save-check` finds.
+- **A path's extension names the format**, and JSON is told apart by its keys (`models`, or `variables` for SD-AI).
+- **Every variable has a uid once its file is opened** (`ensure_variable_uids`), since a loop's name is kept by the uids of its variables.
 
 ## npm Distribution
 
@@ -83,17 +82,13 @@ cargo test -p simlin-mcp
 cargo build -p simlin-mcp
 ```
 
-Tests in this crate cover transport, filesystem access, and the npm release workflow:
-- `tests/integration/file_system_access.rs` -- E2E coverage of `FileSystemAccess` (open/save/create, the in-place `.mdl` rewrite and its lossiness warnings, and the SD-AI `relationships` regeneration on save).
-  It lives in this crate even though the impl is in `simlin-mcp-core`: these are the tests of the binary's chosen backing store.
-- `tests/integration/stdio_smoke.rs` -- spawns the built binary, exchanges a JSON-RPC `initialize`, asserts the wire surface (server name, capabilities, instructions).
-  The single smoke test replaces the deleted JSON-RPC dispatcher unit tests; rmcp owns those wire mechanics now.
+- `src/files_tests.rs` -- each format read and written, and what is refused.
+- `tests/integration/tools.rs` -- every tool through an rmcp client over a stream in memory: what becomes of the file, and of the agent's work between calls.
+- `tests/integration/server.rs` -- what the server says of itself, and its resources.
+- `tests/integration/stdio_smoke.rs` -- the built binary, over real stdio.
 - `tests/integration/build_npm_packages.rs`, `tests/integration/mcp_release_workflow.rs` -- CI/release validators (independent of the runtime).
-
-Tool-level behaviour tests (success and validation-error paths for each tool) live in `../simlin-mcp-core/tests/`.
 
 ## Dependencies
 
-Depends on `simlin-mcp-core` for the tool surface and `ProjectAccess` trait.
-Depends on `rmcp` for the stdio transport.
-Does NOT depend on `libsimlin` (the C FFI crate).
+`simlin-tools` for the tools, `simlin-formats` for the files, `simlin-engine` for the links of an SD-AI file, `simlin-save-check` for what one cannot hold, and `rmcp` for the protocol.
+It does NOT depend on `libsimlin` (the C FFI crate).

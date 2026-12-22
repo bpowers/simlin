@@ -4,52 +4,12 @@
 
 // pattern: Imperative Shell
 //
-//! Tests for the rmcp `ServerHandler` impl owned by `simlin-mcp-core`.
-//!
-//! Server-info metadata (`get_info`) is exercised via a synchronous
-//! handler call.  Resource list and read operations are exercised through
-//! a real rmcp client/server duplex pair so the actual `ServerHandler`
-//! trait methods (including `ErrorCode::RESOURCE_NOT_FOUND = -32002`) are
-//! tested rather than internal helper methods.
-
-use std::path::Path;
+//! What the server says of itself and its resources, asked by a real client over a
+//! stream in memory.
 
 use rmcp::model::{ErrorCode, ProtocolVersion, ReadResourceRequestParams};
 use rmcp::{ClientLifecycleMode, ClientServiceExt, ServerHandler, ServiceError, ServiceExt};
-use simlin_base::datamodel;
-use simlin_mcp_core::access::{OpenedProject, ProjectAccess, SaveOutcome};
-use simlin_mcp_core::errors::AccessError;
-use simlin_mcp_core::server::{ResourceContent, SimlinMcpServer};
-use simlin_mcp_core::types::SourceFormat;
-
-/// Stub access impl for handler-surface tests; tools are never invoked
-/// from these tests so every method can be `unreachable!()`.
-struct MockAccess;
-
-impl ProjectAccess for MockAccess {
-    async fn open(&self, _abs_path: &Path) -> Result<OpenedProject, AccessError> {
-        unreachable!("server tests do not invoke tools")
-    }
-
-    async fn save(
-        &self,
-        _abs_path: &Path,
-        _project: &datamodel::Project,
-        _format: SourceFormat,
-        _expected_version: Option<u64>,
-    ) -> Result<SaveOutcome, AccessError> {
-        unreachable!("server tests do not invoke tools")
-    }
-
-    async fn create(
-        &self,
-        _abs_path: &Path,
-        _project: &datamodel::Project,
-        _format: SourceFormat,
-    ) -> Result<(), AccessError> {
-        unreachable!("server tests do not invoke tools")
-    }
-}
+use simlin_mcp::server::{ResourceContent, SimlinMcpServer};
 
 fn sample_resource() -> ResourceContent {
     ResourceContent {
@@ -65,15 +25,10 @@ async fn spawn_server_pair_with_resources(
     resources: Vec<ResourceContent>,
 ) -> (
     rmcp::service::RunningService<rmcp::RoleClient, ()>,
-    rmcp::service::RunningService<rmcp::RoleServer, SimlinMcpServer<MockAccess>>,
+    rmcp::service::RunningService<rmcp::RoleServer, SimlinMcpServer>,
 ) {
     let (server_io, client_io) = tokio::io::duplex(65536);
-    let server = SimlinMcpServer::new(
-        MockAccess,
-        "Test instructions".into(),
-        resources,
-        "0.0.0".into(),
-    );
+    let server = SimlinMcpServer::new("Test instructions".into(), resources, "0.0.0".into());
     let server_task = tokio::spawn(async move { server.serve(server_io).await });
     let client = ().serve(client_io).await.expect("client failed to initialize");
     let server = server_task
@@ -83,23 +38,11 @@ async fn spawn_server_pair_with_resources(
     (client, server)
 }
 
-/// `get_info` must report the version and instructions the MOUNTING binary
-/// passed to `SimlinMcpServer::new`, not the library's own -- a handler that
-/// reached for `env!("CARGO_PKG_VERSION")` would report this library's version
-/// to a client asking which `simlin-mcp` it is talking to.
-///
-/// The rest of the advertised surface (server name, protocol version, the
-/// two capability flags) is pinned against the real running binary by
-/// `simlin-mcp`'s `stdio_smoke`, which compares them to literals rather than
-/// to the same constants the code builds them from.
+/// The rest of what the server says of itself is held to literals of the running
+/// binary, in `stdio_smoke`.
 #[test]
-fn get_info_reports_the_mounting_binarys_version_and_instructions() {
-    let server = SimlinMcpServer::new(
-        MockAccess,
-        "Test instructions".to_string(),
-        vec![],
-        "1.2.3".into(),
-    );
+fn the_server_says_the_version_and_the_instructions_it_was_given() {
+    let server = SimlinMcpServer::new("Test instructions".to_string(), vec![], "1.2.3".into());
     let info = server.get_info();
     assert_eq!(info.server_info.version, "1.2.3");
     assert_eq!(info.instructions.as_deref(), Some("Test instructions"));
@@ -113,7 +56,6 @@ fn get_info_reports_the_mounting_binarys_version_and_instructions() {
 async fn a_client_that_opens_with_discover_is_served() {
     let (server_io, client_io) = tokio::io::duplex(65536);
     let server = SimlinMcpServer::new(
-        MockAccess,
         "Test instructions".into(),
         vec![sample_resource()],
         "0.0.0".into(),

@@ -12,13 +12,14 @@
 //! reshaped pipe) changes nothing an agent read, so it is no change here,
 //! though it advances the project's revision.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 
+use simlin_base::ast::CanonicalEqn;
 use simlin_base::datamodel::{self, Variable};
 
 /// The most names a change list carries; the rest are counted.
@@ -183,17 +184,55 @@ pub(crate) struct ReadSnapshot {
     /// Each variable's record by canonical name.
     variables: BTreeMap<String, Variable>,
     specs: datamodel::SimSpecs,
-    /// The model's loop names.
-    loops: Vec<datamodel::LoopMetadata>,
+    /// The names of the model's loops.
+    loops: BTreeMap<LoopVariables, LoopName>,
     dimensions: Vec<datamodel::Dimension>,
     units: Vec<datamodel::Unit>,
     /// The project's other models by name: what of each a simulation reads.
     other_models: BTreeMap<String, ModelContents>,
 }
 
+/// The variables that a loop goes through, by their canonical names. A file of a
+/// format that has no uids gives a variable another one each time it is read, so a
+/// session never goes by those.
+pub(crate) type LoopVariables = BTreeSet<String>;
+
+/// A loop's name, as a model's loop metadata gives it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LoopName {
+    pub(crate) name: String,
+    description: String,
+    deleted: bool,
+}
+
+impl From<&datamodel::LoopMetadata> for LoopName {
+    fn from(entry: &datamodel::LoopMetadata) -> LoopName {
+        LoopName {
+            name: entry.name.clone(),
+            description: entry.description.clone(),
+            deleted: entry.deleted,
+        }
+    }
+}
+
+/// The names of a model's loops, without a loop that has a variable the model has not
+/// got.
+pub(crate) fn loop_names(model: &datamodel::Model) -> BTreeMap<LoopVariables, LoopName> {
+    let name = |uid: &i32| {
+        let mut all = model.variables.iter();
+        let variable = all.find(|v| v.get_uid() == Some(*uid))?;
+        Some(simlin_base::canonicalize(variable.get_ident()).into_owned())
+    };
+    let named = |entry: &datamodel::LoopMetadata| {
+        let variables: Option<LoopVariables> = entry.uids.iter().map(name).collect();
+        Some((variables?, LoopName::from(entry)))
+    };
+    model.loop_metadata.iter().filter_map(named).collect()
+}
+
 /// What a simulation reads of a model: its variables and its own sim specs,
 /// and not its views, groups or loop names.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct ModelContents {
     /// Shared with the model's own, element by element.
     variables: datamodel::SharedVec<Variable>,
@@ -206,6 +245,13 @@ impl ModelContents {
             variables: model.variables.iter().map(without_provenance).collect(),
             sim_specs: model.sim_specs.clone(),
         }
+    }
+
+    fn are_as_read(&self, read: &ModelContents) -> bool {
+        let pairs = || read.variables.iter().zip(self.variables.iter());
+        self.sim_specs == read.sim_specs
+            && self.variables.len() == read.variables.len()
+            && pairs().all(|(read, now)| is_as_read(Some(read), Some(now)))
     }
 }
 
@@ -232,6 +278,36 @@ pub(crate) fn same_record(a: Option<&Variable>, b: Option<&Variable>) -> bool {
         (Some(a), Some(b)) => changed_fields(a, b).is_empty(),
         (None, None) => true,
         _ => false,
+    }
+}
+
+/// What an agent that read `before` finds changed in `after`: [`changed_fields`], but
+/// for an equation that reads the same though it is spelled otherwise, as
+/// `(Births - deaths)` and `births - deaths` are. A file that another tool saved, or
+/// that an edit was written to, has the equations nobody changed as its writer spells
+/// them.
+pub(crate) fn changed_since_read(before: &Variable, after: &Variable) -> Vec<ChangedField> {
+    let fields = changed_fields(before, after);
+    let of_equations = [ChangedField::Equation, ChangedField::Other];
+    if !fields.iter().any(|field| of_equations.contains(field)) {
+        return fields;
+    }
+    let plainly = |var: &Variable| {
+        let of_text = |_, text: &str| {
+            let equation = CanonicalEqn::parse(text, &|_| false).ok()??;
+            Some(equation.to_string())
+        };
+        let respelled = var.map_expression_texts(of_text);
+        respelled.unwrap_or_else(|| var.clone())
+    };
+    changed_fields(&plainly(before), &plainly(after))
+}
+
+/// Whether what an agent read of a variable (none: that there is none) is so of `now`.
+pub(crate) fn is_as_read(read: Option<&Variable>, now: Option<&Variable>) -> bool {
+    match (read, now) {
+        (Some(read), Some(now)) => changed_since_read(read, now).is_empty(),
+        (read, now) => read.is_none() && now.is_none(),
     }
 }
 
@@ -267,7 +343,7 @@ impl ReadSnapshot {
                 })
                 .collect(),
             specs: effective_specs(project, model).clone(),
-            loops: model.loop_metadata.clone(),
+            loops: loop_names(model),
             dimensions: project.dimensions.clone(),
             units: project.units.clone(),
             other_models: other_models(project, model),
@@ -287,14 +363,9 @@ impl ReadSnapshot {
         &self.specs
     }
 
-    /// The name the read gave the loop whose variables have the uids `uids`
-    /// (sorted), if it had one.
-    pub(crate) fn loop_named(&self, uids: &[i32]) -> Option<&datamodel::LoopMetadata> {
-        self.loops.iter().find(|entry| {
-            let mut entry_uids = entry.uids.clone();
-            entry_uids.sort_unstable();
-            entry_uids == uids
-        })
+    /// The name the read gave the loop through `variables`, if it had one.
+    pub(crate) fn loop_name(&self, variables: &LoopVariables) -> Option<&LoopName> {
+        self.loops.get(variables)
     }
 
     /// The record the read gave the variable named `name` (canonically) of
@@ -356,15 +427,11 @@ impl ReadSnapshot {
         self.dimensions = dimensions.to_vec();
     }
 
-    /// Hold `entry` (none: unnamed) as the name the read gave the loop whose
-    /// variables have the uids `uids` (sorted).
-    pub(crate) fn absorb_loop(&mut self, uids: &[i32], entry: Option<&datamodel::LoopMetadata>) {
-        self.loops.retain(|held| {
-            let mut held_uids = held.uids.clone();
-            held_uids.sort_unstable();
-            held_uids != uids
-        });
-        self.loops.extend(entry.cloned());
+    /// Hold `name` (none: unnamed) as what the read gave the loop through `variables`.
+    pub(crate) fn absorb_loop(&mut self, variables: &LoopVariables, name: Option<&LoopName>) {
+        self.loops.remove(variables);
+        self.loops
+            .extend(name.map(|name| (variables.clone(), name.clone())));
     }
 }
 
@@ -395,7 +462,7 @@ pub(crate) fn diff(
         match snapshot.variables.get(canonical) {
             None => added.push(var.get_ident().to_string()),
             Some(before) => {
-                let fields = changed_fields(before, var);
+                let fields = changed_since_read(before, var);
                 if !fields.is_empty() {
                     changed.push(ChangedVariable {
                         name: var.get_ident().to_string(),
@@ -418,7 +485,10 @@ pub(crate) fn diff(
     let others = other_models(project, model);
     let mut models_changed: Vec<String> = others
         .iter()
-        .filter(|(name, contents)| snapshot.other_models.get(*name) != Some(*contents))
+        .filter(|(name, contents)| {
+            let read = snapshot.other_models.get(*name);
+            read.is_none_or(|read| !contents.are_as_read(read))
+        })
         .map(|(name, _)| name.clone())
         .chain(
             snapshot

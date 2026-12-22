@@ -162,6 +162,60 @@ fn uids_and_provenance_are_not_changes() {
     assert!(changed_fields(&before, &after).is_empty());
 }
 
+/// An equation is as it was read however it is spelled, wherever a variable has one, and
+/// not where it reads otherwise. What an edit changes is the text itself: another
+/// spelling can be asked for.
+#[test]
+fn an_equation_spelled_otherwise_is_as_it_was_read() {
+    let with_initial = |equation: &str, initial: &str| {
+        let mut var = aux("x", equation);
+        let Variable::Aux(aux) = &mut var else {
+            panic!("an auxiliary");
+        };
+        aux.compat.active_initial = Some(initial.to_string());
+        var
+    };
+    let of_elements = |equation: &str| {
+        let mut var = aux("x", "1");
+        let element = ("one".to_string(), equation.to_string(), None, None);
+        let equation = Equation::Arrayed(vec!["dim".to_string()], vec![element], None, false);
+        let Variable::Aux(aux) = &mut var else {
+            panic!("an auxiliary");
+        };
+        aux.equation = equation;
+        var
+    };
+    let before = "(Births - \"the deaths\") / 2.0";
+    for (after, is_same) in [
+        ("births - the_deaths / 2", false),
+        ("(births - The_Deaths) / 2", true),
+        ("(births - other) / 2", false),
+        ("(births - ", false),
+    ] {
+        for (read, now, field) in [
+            (aux("x", before), aux("x", after), ChangedField::Equation),
+            (
+                of_elements(before),
+                of_elements(after),
+                ChangedField::Equation,
+            ),
+            (
+                with_initial("1", before),
+                with_initial("1", after),
+                ChangedField::Other,
+            ),
+        ] {
+            assert_eq!(changed_fields(&read, &now), [field], "{after}");
+            let fields = changed_since_read(&read, &now);
+            assert_eq!(fields.is_empty(), is_same, "{after}: {fields:?}");
+            assert_eq!(is_as_read(Some(&read), Some(&now)), is_same, "{after}");
+        }
+    }
+    let x = aux("x", "1");
+    assert!(is_as_read(None, None));
+    assert!(!is_as_read(None, Some(&x)) && !is_as_read(Some(&x), None));
+}
+
 #[test]
 fn the_diff_names_added_removed_and_changed_variables_as_the_model_spells_them() {
     let project = inventory().build_datamodel();
