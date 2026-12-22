@@ -18,7 +18,6 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::hash::Hash;
 use std::ops::Range;
 
 use quick_xml::escape::partial_escape;
@@ -29,6 +28,7 @@ use simlin_base::datamodel::{Project, canonical_model_name};
 use super::as_in_file::as_in_file;
 use super::source::{Source, local};
 use super::{XML_NS_ISEE, XML_NS_SIMLIN, mentions};
+use crate::edits::{Edit, paired, with_edits};
 use crate::renames::{Renames, names_that_differ};
 
 /// What a merge is made with.
@@ -67,29 +67,6 @@ pub(super) fn merged(
     merge.element(Source::ROOT, Some(Source::ROOT), Source::ROOT);
     merge.declare_prefixes();
     Some((with_edits(file.text, merge.edits), said))
-}
-
-/// A place in a text and what stands there instead.
-pub(super) type Edit = (Range<usize>, String);
-
-/// `text` with its edits made. One inside a place that another takes away goes
-/// with it.
-pub(super) fn with_edits(text: &str, mut edits: Vec<Edit>) -> String {
-    // What is put before a place comes before what the place itself becomes,
-    // and what is put in one place stays in the order it was put there.
-    edits.sort_by_key(|(at, _)| (at.start, at.end));
-    let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    for (at, new) in edits {
-        if at.start < done {
-            continue;
-        }
-        out.push_str(&text[done..at.start]);
-        out.push_str(&new);
-        done = at.end;
-    }
-    out.push_str(&text[done..]);
-    out
 }
 
 /// What tells an element from its siblings: its tag, and what it is called or
@@ -639,30 +616,6 @@ impl Merge<'_> {
             }
         }
     }
-}
-
-/// For each of `is` the place in `was` of the one with its key, and for each of
-/// `was` whether it is one's: by the first keys, then those left by the next. Of
-/// several with one key the first is the first's.
-pub(super) fn paired<K: Hash + Eq, const N: usize>(
-    was: [Vec<K>; N],
-    is: [Vec<K>; N],
-) -> (Vec<Option<usize>>, Vec<bool>) {
-    let mut fellows = vec![None; is[0].len()];
-    let mut taken = vec![false; was[0].len()];
-    for (was, is) in was.into_iter().zip(is) {
-        let mut free: HashMap<K, VecDeque<usize>> = HashMap::new();
-        for (at, key) in was.into_iter().enumerate().filter(|(at, _)| !taken[*at]) {
-            free.entry(key).or_default().push_back(at);
-        }
-        for (fellow, key) in fellows.iter_mut().zip(is).filter(|(f, _)| f.is_none()) {
-            *fellow = free.get_mut(&key).and_then(VecDeque::pop_front);
-            if let Some(at) = fellow {
-                taken[*at] = true;
-            }
-        }
-    }
-    (fellows, taken)
 }
 
 /// The equations in an element of the writer's.

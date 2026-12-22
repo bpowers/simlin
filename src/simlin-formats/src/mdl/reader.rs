@@ -10,6 +10,7 @@
 //! and assembles the final `FullEquation`.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use crate::mdl::ast::{
     Equation, Expr, FullEquation, Group, Loc, MacroDef, MdlItem, SectionEnd, Units,
@@ -82,6 +83,27 @@ enum CommentTerminator {
     Eof,
 }
 
+/// Where one thing of a file's equations is written.
+pub(crate) struct Piece {
+    /// From its first word to its bar, and that too.
+    pub(crate) at: Range<usize>,
+    /// Where each `~` is that the parser reads.
+    pub(crate) tildes: Vec<usize>,
+    pub(crate) kind: PieceKind,
+}
+
+pub(crate) enum PieceKind {
+    /// A variable's equation or a dimension.
+    Entry,
+    /// The banner of a group with this name.
+    Group(String),
+    /// The head of a macro with this name.
+    Macro(String),
+    EndOfMacro,
+    /// The marker that the sketch follows.
+    End,
+}
+
 /// EquationReader wraps the parser to handle comment capture and macro assembly.
 ///
 /// Comments in Vensim are raw text between the second `~` and `|`. The parser
@@ -98,6 +120,19 @@ pub(crate) struct EquationReader<'input> {
     /// Reusable token buffer -- cleared and reused across equations to avoid
     /// per-equation heap allocations.
     token_buffer: Vec<(usize, Token<'input>, usize)>,
+    /// Where everything read so far is, for who asks for it ([`pieces`]).
+    pieces: Option<Vec<Piece>>,
+}
+
+/// Where each thing of `source`'s equations is, in order; None for a file that does not
+/// read.
+pub(crate) fn pieces(source: &str) -> Option<Vec<Piece>> {
+    let mut reader = EquationReader::new(source);
+    reader.pieces = Some(Vec::new());
+    while let Some(item) = reader.next_item() {
+        item.ok()?;
+    }
+    reader.pieces
 }
 
 impl<'input> EquationReader<'input> {
@@ -109,6 +144,7 @@ impl<'input> EquationReader<'input> {
             macro_state: MacroState::Normal,
             finished: false,
             token_buffer: Vec::with_capacity(32),
+            pieces: None,
         }
     }
 
@@ -280,10 +316,29 @@ impl<'input> EquationReader<'input> {
         section_end: SectionEnd<'input>,
         last_pos: usize,
     ) -> Option<Result<MdlItem<'input>, ReaderError>> {
+        // A comment follows the second tilde, and is captured from the raw source.
+        let (comment, supplementary) = match section_end {
+            SectionEnd::Tilde => self.capture_comment(last_pos),
+            _ => (None, false),
+        };
+        if let Some(pieces) = &mut self.pieces {
+            let tilde = |(at, token, _): &(usize, Token<'_>, usize)| {
+                matches!(token, Token::Tilde).then_some(*at)
+            };
+            pieces.push(Piece {
+                at: self.token_buffer.first().map_or(last_pos, |t| t.0)..self.position,
+                tildes: self.token_buffer.iter().filter_map(tilde).collect(),
+                kind: match &section_end {
+                    SectionEnd::Tilde | SectionEnd::Pipe => PieceKind::Entry,
+                    SectionEnd::GroupStar(name, ..) => PieceKind::Group(name.to_string()),
+                    SectionEnd::MacroStart(name, ..) => PieceKind::Macro(name.to_string()),
+                    SectionEnd::MacroEnd(_) => PieceKind::EndOfMacro,
+                    SectionEnd::EqEnd(_) => PieceKind::End,
+                },
+            });
+        }
         match section_end {
             SectionEnd::Tilde => {
-                // Comment follows - capture it from raw source
-                let (comment, supplementary) = self.capture_comment(last_pos);
                 let full_eq = self.make_full_equation(eq, units, comment, supplementary);
                 self.handle_equation(full_eq)
             }

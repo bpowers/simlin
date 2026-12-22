@@ -10,6 +10,7 @@
 //! converting canonical (underscored, lowercase) identifiers back to
 //! MDL-style spaced names and using MDL operator syntax.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
@@ -21,6 +22,7 @@ use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
 use simlin_base::builtins::{ArgKind, BuiltinSig, UntypedBuiltinFn};
+use simlin_base::canonicalize;
 use simlin_base::common::{
     CanonicalDimensionName, CanonicalElementName, Error, ErrorCode, ErrorKind, Result,
 };
@@ -4913,11 +4915,14 @@ impl MdlWriter {
             .groups
             .iter()
             .position(|group| group.name.eq_ignore_ascii_case("Control"));
-        let grouped_idents: HashSet<&str> = model
+        // A group's members are compared as the engine compares names: a rename gives the
+        // variable the name as it was typed and the group the canonical one.
+        let grouped_idents: HashSet<Cow<'_, str>> = model
             .groups
             .iter()
-            .flat_map(|group| group.members.iter().map(String::as_str))
+            .flat_map(|group| group.members.iter().map(|name| canonicalize(name)))
             .collect();
+        let is_grouped = |ident: &str| grouped_idents.contains(&canonicalize(ident));
         let sim_specs = model.sim_specs.as_ref().unwrap_or(&project.sim_specs);
 
         // 2. Ungrouped variables (alphabetical by ident for deterministic
@@ -4929,24 +4934,27 @@ impl MdlWriter {
             .variables
             .iter()
             .filter(|v| {
-                !grouped_idents.contains(v.get_ident())
-                    && !reconstruction.suppressed.contains(v.get_ident())
+                !is_grouped(v.get_ident()) && !reconstruction.suppressed.contains(v.get_ident())
             })
             .map(UngroupedEntry::Variable)
             .collect();
         // A reconstructed call is written where its left-hand side is: in
         // its group, or here.
-        let reconstructed: HashMap<&str, &str> = reconstruction
+        let reconstructed: HashMap<Cow<'_, str>, &str> = reconstruction
             .entries
             .iter()
-            .map(|(lhs, text)| (lhs.as_str(), text.as_str()))
+            .map(|(lhs, text)| (canonicalize(lhs), text.as_str()))
             .collect();
         for (lhs_ident, text) in &reconstruction.entries {
-            if !grouped_idents.contains(lhs_ident.as_str()) {
+            if !is_grouped(lhs_ident) {
                 ungrouped.push(UngroupedEntry::Reconstructed(lhs_ident, text));
             }
         }
         ungrouped.sort_by(|a, b| a.sort_key().cmp(b.sort_key()));
+        let variables = model.variables.iter();
+        let by_name: HashMap<Cow<'_, str>, &datamodel::Variable> = variables
+            .map(|v| (canonicalize(v.get_ident()), v))
+            .collect();
 
         for entry in ungrouped {
             match entry {
@@ -4998,19 +5006,15 @@ impl MdlWriter {
             )
             .unwrap();
 
-            for member_ident in &group.members {
-                if let Some(text) = reconstructed.get(member_ident.as_str()) {
+            for member in &group.members {
+                let member = canonicalize(member);
+                if let Some(text) = reconstructed.get(&member) {
                     self.buf.push_str(text);
                     self.buf.push('\n');
                     continue;
                 }
-                if reconstruction.suppressed.contains(member_ident.as_str()) {
-                    continue;
-                }
-                if let Some(var) = model
-                    .variables
-                    .iter()
-                    .find(|v| v.get_ident() == member_ident)
+                if let Some(var) = by_name.get(&member)
+                    && !reconstruction.suppressed.contains(var.get_ident())
                 {
                     write_variable_entry_ctx_warn(
                         &mut self.buf,

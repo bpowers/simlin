@@ -42,6 +42,17 @@ pub fn save_into_xmile(original: &str, project: &Project) -> Result<crate::Saved
     xmile::save_into(original, project)
 }
 
+/// `project` written into `original`, the text of the Vensim file it was opened
+/// from, which changes only where the project was edited. `data` is what the file
+/// was opened with ([`open_vensim_with_data`]).
+pub fn save_into_mdl(
+    original: &str,
+    project: &Project,
+    data: Option<&dyn crate::data_provider::DataProvider>,
+) -> Result<crate::Saved> {
+    mdl::save_into(original, project, data)
+}
+
 pub fn to_mdl(project: &Project) -> Result<String> {
     mdl::project_to_mdl(project)
 }

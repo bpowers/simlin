@@ -18,6 +18,7 @@ pub use buffa;
 mod comma_name_tests;
 pub mod compat;
 pub mod data_provider;
+mod edits;
 pub mod element_equations;
 mod import_losses;
 pub mod io;
@@ -62,8 +63,8 @@ pub use self::saved::Saved;
 pub use self::compat::{load_csv, load_dat};
 pub use self::compat::{
     open_systems, open_vensim, open_vensim_with_data, open_vensim_with_data_and_warnings,
-    open_vensim_with_warnings, open_xmile, open_xmile_with_warnings, save_into_xmile, to_mdl,
-    to_mdl_with_warnings, to_systems, to_xmile,
+    open_vensim_with_warnings, open_xmile, open_xmile_with_warnings, save_into_mdl,
+    save_into_xmile, to_mdl, to_mdl_with_warnings, to_systems, to_xmile,
 };
 #[cfg(any(test, feature = "file_io"))]
 pub use self::data_provider::FilesystemDataProvider;

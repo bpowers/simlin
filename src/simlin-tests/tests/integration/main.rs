@@ -48,6 +48,7 @@ mod mdl_vensim_truth;
 mod recorded;
 mod roundtrip;
 mod save_meaning;
+mod saves_into_mdl;
 mod saves_into_xmile;
 mod simulate;
 mod simulate_systems;

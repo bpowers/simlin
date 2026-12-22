@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 use std::mem::discriminant;
 
+use crate::import_losses::{count, join_words};
 use simlin_base::canonicalize;
 use simlin_base::datamodel::{Model, Project, Variable, View, ViewElement, canonical_model_name};
 use simlin_base::lexer::{Lexer, Token};
@@ -43,6 +44,34 @@ impl Renames {
     pub fn follow(&self, name: &str) -> String {
         let renamed = self.renamed.get(name).map(|name| canonicalize(name));
         renamed.map_or_else(|| name.to_string(), |name| name.into_owned())
+    }
+}
+
+/// The names that only the file's own tool reads and no variable has any more: for
+/// each, how many things of each kind, one and many, still name it.
+#[derive(Default)]
+pub(crate) struct LeftBehind(BTreeMap<String, BTreeMap<(String, String), usize>>);
+
+impl LeftBehind {
+    pub fn add(&mut self, name: String, kind: (String, String)) {
+        *self.0.entry(name).or_default().entry(kind).or_default() += 1;
+    }
+
+    /// What a person should know of each name.
+    pub fn told(self) -> Vec<String> {
+        let said = self.0.into_iter().map(|(name, kinds)| {
+            let verb = match kinds.values().sum() {
+                1 => "names",
+                _ => "name",
+            };
+            let kinds = kinds.into_iter();
+            let kinds: Vec<String> = kinds
+                .map(|((one, many), n)| count(n, &one, &many))
+                .collect();
+            let kinds = join_words(&kinds);
+            format!("the model has no '{name}' any more, and {kinds} in the file still {verb} it")
+        });
+        said.collect()
     }
 }
 
@@ -155,7 +184,7 @@ impl Found<'_> {
 }
 
 /// What each key has, None where several do.
-fn only<K: Hash + Eq, V>(all: impl Iterator<Item = (K, V)>) -> HashMap<K, Option<V>> {
+pub(crate) fn only<K: Hash + Eq, V>(all: impl Iterator<Item = (K, V)>) -> HashMap<K, Option<V>> {
     let mut only = HashMap::new();
     for (key, value) in all {
         let place = only.entry(key);

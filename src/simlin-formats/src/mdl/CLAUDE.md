@@ -157,6 +157,37 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
   The control variables are written in the model's own Control group, under the name and documentation the model gives it, and with the ungrouped variables where it has none.
 - **A dimension sharing its elements with another** is kept where an equation can name it (a number list, a group of agreeing elements, an apply-to-all equation); otherwise the elements alone read back over the first declared such dimension, and `check_save` reports it.
 
+### Saving into the file a project was opened from
+
+`save_into.rs` edits the file until it reads as the project written alone does, and gives up after `PASSES`; a project that the file cannot be made to hold is written anew, and `Saved::written_anew` says so.
+There are three texts: the file, what the writer makes of the project the file holds, and what it makes of the edited one.
+Where the last two are alike the file keeps its bytes.
+
+- `source.rs` takes the equations apart where the reader does (`reader::pieces`), so there is no second scanner: each `Entry` has the places of its definition, its units and its note.
+  What it leaves out is what no model keeps, a comment, `:SUPPLEMENTARY`, the range of a unit, and so it stays.
+  `reworded` changes the words of an equation that are others and keeps the file's own words for the rest, `:NA:` and line breaks included.
+  Two entries are the same where their words are, a name in any case, since an edit can spell an element as the file does not.
+- `names.rs` goes first and gives every name the one the project has, wherever the file says it: in equations, on the sketch, in sliders, graphs and custom graphs.
+  So all else is compared under one name.
+  The names are told from the edited project and not from what it reads back as, whose drawing is in other places.
+- `merge.rs` compares the entries of each variable and edits the file's where the writer's differ.
+  The dimensions are edited before the rest, since what an equation says is another thing under other elements.
+  An element is edited in the entry that the file has for it, also where the writer has a list of numbers (`by_element`).
+  Where the file has no entry of its own for an element that is edited (`x[Rest] = 0`, or a list that is given an equation), the array is written again as the writer has it, with the range of its unit; its comments and `:SUPPLEMENTARY` are lost.
+  A flow that the reader makes up of a stock's rate (`x net flow`) stays in the stock's equation until its entry is another; then it is an entry of its own, which the stock names.
+  Settings are the file's but for the method and the graph's times where they were the run's.
+- `sketch_into.rs` compares the writer's two sketches record by record, and gives the file's records the fields that differ.
+  A place moves by as much as it was moved, so the name of a flow stays where the file has it.
+  What is new is numbered after the last of its view, since the numbers of a view rise.
+  A pipe is told from an arrow by its thickness, 22, which every pipe of the corpus has and no other arrow from a valve.
+  Two sketches draw the same (`draws_as`) whatever the order and the numbers of their records are.
+- The result is held to what the project written alone READS as, not to the project: the reader has a pipe end at the side of its stock, and a flow of no stock an auxiliary, and no file can say otherwise.
+  So the flows of a stock that is deleted keep the records of their names, and lose their valves, pipes and clouds.
+
+These write the project anew: a view added, removed, renamed or in another font; another unit with several names; what a macro takes; a dimension with its elements in another order where a second dimension is another name for it (`DimE <-> DimF`); and a file whose arrays are read from data that is not at hand.
+A file whose sketch the reader does not read (`V160`) keeps that sketch, and the save says so where the project is drawn otherwise.
+A field that the reader reads and the writer does not write would be an edit lost without a word, so the writer writes every field the reader reads.
+
 ### Tests
 
 - `writer_tests.rs` (unit), `writer_lossiness_tests.rs` (what a save loses, and its warnings), `writer_fixpoint_tests.rs` (each rule that makes a save a fixed point), `writer_sketch_tests.rs`, all mounted `#[cfg(test)] #[path]` to stay under the per-file line cap.

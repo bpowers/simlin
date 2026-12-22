@@ -18,6 +18,8 @@ mod import_determinism_tests;
 #[cfg(test)]
 mod import_loss_tests;
 mod lexer;
+mod merge;
+mod names;
 mod normalizer;
 mod parser;
 #[cfg(test)]
@@ -29,9 +31,12 @@ mod reader;
 mod refused_save_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod save_compare;
+mod save_into;
 #[cfg(test)]
 mod save_roundtrip_tests;
 mod settings;
+mod sketch_into;
+mod source;
 #[cfg(any(test, feature = "test-support"))]
 pub mod subscript_rule;
 pub mod view;
@@ -43,6 +48,7 @@ mod xmile_compat;
 // out-of-module consumer are re-exported here.
 #[cfg(any(test, feature = "test-support"))]
 pub use builtins::BUILTINS;
+pub(crate) use save_into::save_into;
 pub use writer::{ExportWarning, sketch_segments};
 
 use crate::import_losses::ImportWarning;

@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use simlin_base::canonicalize;
 use simlin_base::datamodel::canonical_model_name;
 
-use super::merge::{Edit, Edited, in_quotes, paired, with_edits};
+use super::merge::{Edited, in_quotes};
 use super::source::Source;
+use crate::edits::{Edit, paired, with_edits};
 
 /// `was` and `is`, what the writer makes of the project that `file` holds and of
 /// the one that is written into it, with the file's names. None when either is not

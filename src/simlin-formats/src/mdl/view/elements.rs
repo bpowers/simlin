@@ -70,7 +70,7 @@ fn parse_atoi(s: &str) -> i32 {
 /// A field that starts with `"` runs to the closing `"`, an escaped quote
 /// (`\"`) and a comma being part of it; any other runs to the comma. A quoted
 /// field that is never closed is the rest of the line.
-fn split_field(s: &str) -> (&str, &str) {
+pub fn split_field(s: &str) -> (&str, &str) {
     let mut end = s.find(',').unwrap_or(s.len());
     if let Some(inside) = s.strip_prefix('"') {
         let mut escaped = false;

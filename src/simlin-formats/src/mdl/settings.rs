@@ -17,6 +17,7 @@
 //! report that they are not kept.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use crate::import_losses::{ImportWarning, not_kept};
 use simlin_base::datamodel::{SimMethod, Unit};
@@ -126,6 +127,18 @@ impl<'input> PostEquationParser<'input> {
         }
 
         settings
+    }
+
+    /// Each line of the settings: its code, and where in `text`, which the source is
+    /// the end of, what follows the code is.
+    pub(crate) fn setting_lines(&self, text: &str) -> Vec<(i32, Range<usize>)> {
+        let lines = split_lines(self.find_settings_block().unwrap_or_default());
+        let line = |line: &str| {
+            let (code, rest) = line.split_once(':')?;
+            let start = rest.as_ptr() as usize - text.as_ptr() as usize;
+            Some((parse_int_like_atoi(code), start..start + rest.len()))
+        };
+        lines.filter_map(line).collect()
     }
 
     /// The custom outputs the file defines, in file order.

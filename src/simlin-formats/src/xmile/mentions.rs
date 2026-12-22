@@ -10,16 +10,16 @@
 //! none, since what a page should show without it is for a person to say. What
 //! Stella makes of such a name is unverified, so the save warns of it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use simlin_base::canonicalize;
 use simlin_base::datamodel::{DimensionElements, Model, Project, Variable, canonical_model_name};
 
-use super::merge::{Edit, Edited, in_quotes, lead};
+use super::merge::{Edited, in_quotes, lead};
 use super::source::Source;
 use super::unread::noun;
-use crate::import_losses::{count, join_words};
-use crate::renames::Renames;
+use crate::edits::Edit;
+use crate::renames::{LeftBehind, Renames};
 use crate::written_names::reference;
 
 /// The attributes that name a variable, by the element each is on: what a
@@ -42,8 +42,7 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
     let now = elements(after);
     let gone: HashSet<String> = elements(before).difference(&now).cloned().collect();
     let mut edits = Vec::new();
-    // For each variable that is gone, how many things of each kind name it.
-    let mut left: BTreeMap<String, BTreeMap<(String, String), usize>> = BTreeMap::new();
+    let mut left = LeftBehind::default();
     let instances = instances(before);
     let root = canonical_model_name(before.default_model_name()).into_owned();
     // The model that the walk is in, what holds things in it (a view, the
@@ -91,24 +90,12 @@ pub(super) fn follow(file: &Source<'_>, edited: &Edited<'_>) -> (Vec<Edit>, Vec<
                         "sim_specs" => ("run setting".to_string(), "run settings".to_string()),
                         tag => noun(tag, false),
                     };
-                    *left.entry(gone).or_default().entry(kind).or_default() += 1;
+                    left.add(gone, kind);
                 }
             }
         }
     }
-    let said = left.into_iter().map(|(name, kinds)| {
-        let verb = match kinds.values().sum() {
-            1 => "names",
-            _ => "name",
-        };
-        let kinds: Vec<String> = kinds
-            .into_iter()
-            .map(|((one, many), n)| count(n, &one, &many))
-            .collect();
-        let kinds = join_words(&kinds);
-        format!("the model has no '{name}' any more, and {kinds} in the file still {verb} it")
-    });
-    (edits, said.collect())
+    (edits, left.told())
 }
 
 /// The canonical name of every element of a dimension.

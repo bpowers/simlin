@@ -34,8 +34,12 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   `xmile/source.rs` says where each part of an XML text is, by the parser the reader reads with.
   `xmile/as_in_file.rs` gives the writer's texts what the reader does not keep of the file's names, a ghost's number and the letters of a dimension, and lists the features a file uses (XMILE section 2.2.1) where the file does, in an `<options>` or in Stella's `<smile>`.
   `renames.rs` tells a rename from a variable deleted and another made, by what equations read in the place of another or what is drawn in one place and computes the same; a variable that nothing reads and no view draws is not told.
-  `xmile/mentions.rs` follows a rename to where only the file's own tool reads the name, a graph on an interface page, and warns of a name that no variable has any more.
+  `xmile/mentions.rs` follows a rename to where only the file's own tool reads the name, a graph on an interface page, and warns of a name that no variable has any more (`LeftBehind`).
   `saves_into_xmile.rs` in simlin-tests edits every thing in every XMILE file of the corpus and holds each save to all of this.
+- A project is saved into a Vensim file by `save_into_mdl` (`mdl/save_into.rs`), with the same three texts and the same `Saved`; `edits.rs` holds what the two formats share.
+  It takes the data the file was opened with, since a file can read its arrays from other files; where those are gone the file does not read, and the project is written anew.
+  `mdl/CLAUDE.md` says how it is done.
+  `saves_into_mdl.rs` in simlin-tests holds every Vensim file of the corpus to it, and lists the few edits that write the file anew.
 - `mdl/` is the native Vensim parser and writer (`lexer` -> `normalizer` -> `parser` -> `reader`, `mdl/convert/`, `mdl/view/`, `writer.rs`); `mdl/xmile_compat.rs` formats expressions, and its restructuring arms for builtin-named calls run before macro resolution, so a like-named macro cannot shadow them.
   `vdf.rs` and `vdf/` read Vensim binary data files; the readers are total on arbitrary bytes.
 - `serde.rs` maps the datamodel to and from `project_io.proto`, the form the web app's database stores, so the schema only ever gains fields and an absent field reads as the project read without it.

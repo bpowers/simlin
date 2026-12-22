@@ -48,7 +48,7 @@ fn files() -> Vec<(String, String)> {
 }
 
 /// The kinds of edit a host can make.
-const KINDS: &[&str] = &[
+pub(crate) const KINDS: &[&str] = &[
     "an equation",
     "an element's equation",
     "units",
@@ -73,7 +73,7 @@ const KINDS: &[&str] = &[
 
 /// `project` with one edit of a kind made to it, to the `nth` of what it can be
 /// made to; None where there are not so many.
-fn edited(project: &Project, kind: &str, nth: usize) -> Option<Project> {
+pub(crate) fn edited(project: &Project, kind: &str, nth: usize) -> Option<Project> {
     if kind == "all of these at once" {
         let others = KINDS.iter().filter(|other| **other != kind);
         let all = others.fold(project.clone(), |project, kind| {
@@ -288,7 +288,7 @@ fn edited(project: &Project, kind: &str, nth: usize) -> Option<Project> {
     landed(project, vec![], vec![op])
 }
 
-fn edit_view(upsert: Vec<ViewElement>, remove: Vec<i32>) -> ModelOperation {
+pub(crate) fn edit_view(upsert: Vec<ViewElement>, remove: Vec<i32>) -> ModelOperation {
     ModelOperation::EditView {
         index: 0,
         upsert,
@@ -296,7 +296,7 @@ fn edit_view(upsert: Vec<ViewElement>, remove: Vec<i32>) -> ModelOperation {
     }
 }
 
-fn arrow(view: &StockFlow, from_uid: i32, to_uid: i32) -> ViewElement {
+pub(crate) fn arrow(view: &StockFlow, from_uid: i32, to_uid: i32) -> ViewElement {
     let last = view.elements.iter().map(ViewElement::get_uid).max();
     ViewElement::Link(view_element::Link {
         uid: last.unwrap_or(0) + 1,
@@ -310,7 +310,7 @@ fn arrow(view: &StockFlow, from_uid: i32, to_uid: i32) -> ViewElement {
 /// `project` with operations landed; None when they are refused. Where they say
 /// which variables there are, the model's diagram, if it has one, is brought in
 /// line as an agent's edit brings it (`edit_model`).
-fn landed(
+pub(crate) fn landed(
     project: &Project,
     project_ops: Vec<ProjectOperation>,
     ops: Vec<ModelOperation>,
@@ -347,7 +347,7 @@ fn landed(
 }
 
 /// The lines of `a` that `b` has not, less how far in they are.
-fn lines_beyond<'a>(a: &'a str, b: &str) -> Vec<&'a str> {
+pub(crate) fn lines_beyond<'a>(a: &'a str, b: &str) -> Vec<&'a str> {
     let mut left: HashMap<&str, usize> = HashMap::new();
     for line in b.lines() {
         *left.entry(line.trim()).or_default() += 1;
@@ -575,14 +575,14 @@ fn file(before: &str, variables: &str) -> String {
     )
 }
 
-fn set(ident: &str, equation: &str) -> ModelOperation {
+pub(crate) fn set(ident: &str, equation: &str) -> ModelOperation {
     ModelOperation::SetEquation {
         ident: ident.to_string(),
         equation: equation.to_string(),
     }
 }
 
-fn constant(name: &str, equation: &str) -> Aux {
+pub(crate) fn constant(name: &str, equation: &str) -> Aux {
     Aux {
         ident: name.to_string(),
         equation: Equation::Scalar(equation.to_string()),
@@ -595,7 +595,7 @@ fn constant(name: &str, equation: &str) -> Aux {
     }
 }
 
-fn flow(name: &str, equation: &str) -> Flow {
+pub(crate) fn flow(name: &str, equation: &str) -> Flow {
     Flow {
         ident: name.to_string(),
         equation: Equation::Scalar(equation.to_string()),
@@ -608,14 +608,14 @@ fn flow(name: &str, equation: &str) -> Flow {
     }
 }
 
-fn rename(from: &str, to: &str) -> ModelOperation {
+pub(crate) fn rename(from: &str, to: &str) -> ModelOperation {
     ModelOperation::RenameVariable {
         from: from.to_string(),
         to: to.to_string(),
     }
 }
 
-fn delete(ident: &str) -> ModelOperation {
+pub(crate) fn delete(ident: &str) -> ModelOperation {
     ModelOperation::DeleteVariable {
         ident: ident.to_string(),
     }
