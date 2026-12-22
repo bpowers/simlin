@@ -53,7 +53,8 @@ export default function Drawer(props: DrawerProps): React.ReactElement {
 
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && open) {
+      // A dialog over the drawer has taken an Escape that is already handled.
+      if (event.key === 'Escape' && open && !event.defaultPrevented) {
         onClose();
       }
 

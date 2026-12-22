@@ -31,6 +31,9 @@ export function Dialog(props: DialogProps): React.ReactElement {
   // viewport. Contained mode (a host box): absolute inside it, so the overlay
   // covers the box and the dialog centres in it -- see portal-container.ts.
   const { container, contained } = usePortalContainer();
+  // What had the focus when it opened, which gets it back. Radix gives it to a
+  // trigger of its own, and these dialogs are opened by their hosts.
+  const openedFrom = React.useRef<Element | null>(null);
 
   return (
     <RadixDialog.Root
@@ -47,6 +50,15 @@ export function Dialog(props: DialogProps): React.ReactElement {
           className={clsx(styles.content, contained && styles.contained, className)}
           style={style}
           aria-labelledby={ariaLabelledBy}
+          onOpenAutoFocus={() => {
+            openedFrom.current = document.activeElement;
+          }}
+          onCloseAutoFocus={(event) => {
+            if (openedFrom.current instanceof HTMLElement) {
+              event.preventDefault();
+              openedFrom.current.focus({ preventScroll: true });
+            }
+          }}
           onEscapeKeyDown={(event) => {
             if (disableEscapeKeyDown) {
               event.preventDefault();

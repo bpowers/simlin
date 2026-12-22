@@ -33,6 +33,9 @@ interface NewProjectProps {
   onProjectCreated: (project: Project) => void;
 }
 
+// What came of reading a model file: a project, or why there is none.
+type Read = { kind: 'read'; projectPB: Uint8Array } | { kind: 'not read'; problem: string };
+
 const readFile = (file: Blob): Promise<string> => {
   const reader = new FileReader();
 
@@ -65,30 +68,67 @@ const createFailure = async (response: Response): Promise<string> => {
     : `We couldn't create your project (HTTP ${response.status}). Please try again.`;
 };
 
+const readModel = async (file: File): Promise<Read> => {
+  let engineProject: EngineProject;
+  try {
+    const contents = await readFile(file);
+    if (/\.mdl$/i.test(file.name)) {
+      engineProject = await EngineProject.openVensim(contents);
+    } else {
+      engineProject = await EngineProject.open(contents);
+    }
+  } catch (e) {
+    // The engine never produced a handle, so there's nothing to dispose.
+    return { kind: 'not read', problem: `That model couldn't be imported: ${e}` };
+  }
+
+  // Wrap every code path that uses `engineProject` in try/finally so the
+  // underlying WASM project handle is released even if serialization or
+  // JSON conversion throws. Mirrors the discipline in src/server/render.ts
+  // and src/server/project-creation.ts.
+  try {
+    const projectPB = await engineProject.serializeProtobuf();
+    const json = JSON.parse(await engineProject.serializeJson()) as JsonProject;
+    const activeProject = projectFromJson(json);
+    const views = activeProject.models.get('main')?.views;
+    if (!views || views.length === 0) {
+      return {
+        kind: 'not read',
+        problem: `That model has no diagram to import yet. Open it in its original tool, add a view, and try again.`,
+      };
+    }
+    return { kind: 'read', projectPB };
+  } catch (e) {
+    return { kind: 'not read', problem: `That model couldn't be imported: ${e}` };
+  } finally {
+    await engineProject.dispose();
+  }
+};
+
 export function NewProject(props: NewProjectProps): React.JSX.Element {
   const [projectNameField, setProjectNameField] = React.useState('');
   const [descriptionField, setDescriptionField] = React.useState('');
   const [errorMsg, setErrorMsg] = React.useState<string | undefined>(undefined);
-  const [projectPB, setProjectPB] = React.useState<Uint8Array | undefined>(undefined);
   // Controlled from the start (false, not undefined) so the Radix checkbox never
   // flips from uncontrolled to controlled on first toggle.
   const [isPublic, setIsPublic] = React.useState<boolean>(false);
 
-  // The deferred setProjectName() (scheduled via setTimeout from handleClose)
-  // and the async uploadModel continuation read the freshest form values and
-  // the onProjectCreated callback through this ref, so they observe current
-  // values rather than those captured when they were kicked off.
+  // The file to import, from when it is chosen: a large one takes a while to
+  // read, in which Create can be pressed. One that cannot be read is let go of.
+  const chosen = React.useRef<Promise<Read>>(undefined);
+
+  // setProjectName(), which waits for the file and the server, reads the
+  // freshest form values and the onProjectCreated callback through this ref, so
+  // it observes current values rather than those captured when it was kicked off.
   const latest = React.useRef<{
     projectNameField: string;
     descriptionField: string;
-    projectPB: Uint8Array | undefined;
     isPublic: boolean;
     onProjectCreated: (project: Project) => void;
   }>(
     undefined as unknown as {
       projectNameField: string;
       descriptionField: string;
-      projectPB: Uint8Array | undefined;
       isPublic: boolean;
       onProjectCreated: (project: Project) => void;
     },
@@ -96,7 +136,6 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   latest.current = {
     projectNameField,
     descriptionField,
-    projectPB,
     isPublic,
     onProjectCreated: props.onProjectCreated,
   };
@@ -110,6 +149,11 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
   };
 
   const setProjectName = async (): Promise<void> => {
+    const read = await chosen.current;
+    if (read?.kind === 'not read') {
+      // Create was pressed before that was known; uploadModel says it.
+      return;
+    }
     const bodyContents: {
       projectName: string;
       description: string;
@@ -119,8 +163,8 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
       projectName: latest.current.projectNameField,
       description: latest.current.descriptionField,
     };
-    if (latest.current.projectPB) {
-      bodyContents.projectPB = fromUint8Array(latest.current.projectPB);
+    if (read) {
+      bodyContents.projectPB = fromUint8Array(read.projectPB);
     }
     if (latest.current.isPublic) {
       bodyContents.isPublic = true;
@@ -149,7 +193,7 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     if (latest.current.projectNameField === '') {
       setErrorMsg('Please give your project a non-empty name');
     } else {
-      setTimeout(setProjectName);
+      void setProjectName();
     }
   };
 
@@ -164,48 +208,18 @@ export function NewProject(props: NewProjectProps): React.JSX.Element {
     setIsPublic(checked);
   };
 
-  const uploadModel = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    if (!event.target || !event.target.files || event.target.files.length <= 0) {
-      console.log('expected non-empty list of files?');
+  const uploadModel = async (event: React.ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0];
+    if (!file) {
       return;
     }
-    const file = event.target.files[0];
-    const contents = await readFile(file);
-    let engineProject: EngineProject;
-    try {
-      if (file.name.endsWith('.mdl')) {
-        engineProject = await EngineProject.openVensim(contents);
-      } else {
-        engineProject = await EngineProject.open(contents);
-      }
-    } catch (e) {
-      // The engine never produced a handle, so there's nothing to dispose.
-      setErrorMsg(`That model couldn't be imported: ${e}`);
-      return;
-    }
-
-    // Wrap every code path that uses `engineProject` in try/finally so the
-    // underlying WASM project handle is released even if serialization or
-    // JSON conversion throws. Mirrors the discipline in src/server/render.ts
-    // and src/server/project-creation.ts.
-    try {
-      const projectPB = await engineProject.serializeProtobuf();
-      const json = JSON.parse(await engineProject.serializeJson()) as JsonProject;
-      const activeProject = projectFromJson(json);
-      const views = activeProject.models.get('main')?.views;
-      if (!views || views.length === 0) {
-        setErrorMsg(
-          `That model has no diagram to import yet. Open it in its original tool, add a view, and try again.`,
-        );
-        return;
-      }
-
-      setProjectPB(projectPB);
-      setErrorMsg(undefined);
-    } catch (e) {
-      setErrorMsg(`That model couldn't be imported: ${e}`);
-    } finally {
-      await engineProject.dispose();
+    const reading = readModel(file);
+    chosen.current = reading;
+    const read = await reading;
+    // Another may have been chosen since.
+    if (chosen.current === reading) {
+      setErrorMsg(read.kind === 'read' ? undefined : read.problem);
+      chosen.current = read.kind === 'read' ? reading : undefined;
     }
   };
 

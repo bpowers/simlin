@@ -16,12 +16,14 @@ For product design context (users, brand, design principles, tokens), see [docs/
 - `SigningOut.tsx` -- Signing out while a project that was left is not saved: says that it waits, and after `PatienceMs`, or when the save fails, asks whether to stay signed in or to go without the changes
 - `UnsavedNotice.tsx` -- Tells the signed-in user of a project that was left and could not be saved, on whatever page they are, and leads back to it with its changes.
   `e2e/leaving.spec.ts` leaves projects and closes tabs with a slow engine, a slow server and one that refuses.
-- `NewProject.tsx` -- New project creation flow
+- `NewProject.tsx` -- New project creation flow.
+  Create waits for the model file that was chosen, since a large one takes a while to read, and makes nothing when that turns out to be no model
 - `NewUser.tsx` -- New user onboarding
 - `index.tsx` -- Application entry point
 - `e2e/` -- Browser journeys through the built app (`pnpm test:e2e`, after `pnpm build`; CI runs them, the pre-commit hook does not).
   `site.ts` serves `build/`, answers the few API calls the app makes, keeps the projects, and can have the engine's worker answer edits slowly or refuse them, so nothing else has to run.
   `diagram-editor.spec.ts` is the diagram editor with a mouse and with fingers, what is seen when a diagram cannot be shown, and six real models painted and compared with the engine's own picture of them.
+  `import.spec.ts` makes a project from a Vensim file.
   `generated.spec.ts` opens C-LEARN, whose run the worker works out by generated code, or without where the browser refuses that.
   All run in Chromium, Firefox and WebKit (`--project=chromium` for one).
   A host without Playwright's own browsers points `PLAYWRIGHT_BROWSERS_PATH` at a matching tree

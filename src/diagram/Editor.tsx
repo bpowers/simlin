@@ -1371,10 +1371,10 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
         return { error };
       }
     });
-    if (result === undefined) {
-      return;
-    }
     try {
+      if (result === undefined) {
+        throw new Error('The model engine stopped working, so nothing was downloaded. Reload the page and try again.');
+      }
       if ('error' in result) {
         throw result.error;
       }
@@ -1402,6 +1402,8 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     } catch (err: unknown) {
       const details = getErrorDetails(err);
       if (details.message) {
+        // The menu that the download was asked for in covers the place of a toast.
+        handleDrawerToggle(false);
         appendModelError(details.message);
       }
     }
