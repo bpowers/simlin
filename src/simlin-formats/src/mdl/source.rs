@@ -166,7 +166,7 @@ impl Written {
 
     /// The first word, which is the name of what is defined.
     pub fn name(&self) -> Option<&str> {
-        let at = words(&self.definition)?.first()?.0.clone();
+        let (at, _) = each_word(&self.definition).next()??;
         Some(&self.definition[at])
     }
 
@@ -182,18 +182,21 @@ impl Written {
 
 /// What an entry defines, and the subscripts it does it for.
 pub(super) fn left_hand_side(definition: &str) -> Option<(Defines, String)> {
-    let words: Vec<String> = words(definition)?.into_iter().map(|word| word.1).collect();
-    let (name, after) = words.split_first()?;
-    if after
+    let mut words = Vec::new();
+    for word in each_word(definition) {
+        let (_, says) = word?;
+        if ["Eq", "DataEquals", "LParen"].contains(&&*says) {
+            break;
+        }
+        words.push(says);
+    }
+    let (name, before) = words.split_first()?;
+    if before
         .first()
         .is_some_and(|says| says == "Colon" || says == "Equiv")
     {
         return Some((Defines::Dimension(name.clone()), String::new()));
     }
-    let equation = after
-        .iter()
-        .position(|says| ["Eq", "DataEquals", "LParen"].contains(&&**says));
-    let before = &after[..equation.unwrap_or(after.len())];
     let end = before
         .iter()
         .rposition(|says| says == "RBracket")
@@ -227,11 +230,15 @@ type Word = (Range<usize>, String);
 
 /// The words of an equation. None for a text that is not one.
 pub(super) fn words(text: &str) -> Option<Vec<Word>> {
-    let mut words = Vec::new();
-    for token in RawLexer::new(text) {
-        let (start, token, end) = token.ok()?;
+    each_word(text).collect()
+}
+
+/// The words of an equation one by one, for who needs only the first: a table can have
+/// thousands of numbers after them.
+fn each_word(text: &str) -> impl Iterator<Item = Option<Word>> + '_ {
+    let word = |(start, token, end): (usize, RawToken<'_>, usize)| {
         let says = match &token {
-            RawToken::Newline => continue,
+            RawToken::Newline => return None,
             RawToken::Symbol(name) => canonical(name),
             RawToken::Number(number) => match number.parse::<f64>() {
                 Ok(number) => number.to_string(),
@@ -239,9 +246,12 @@ pub(super) fn words(text: &str) -> Option<Vec<Word>> {
             },
             token => format!("{token:?}"),
         };
-        words.push((start..end, says));
-    }
-    Some(words)
+        Some((start..end, says))
+    };
+    RawLexer::new(text).filter_map(move |token| match token {
+        Ok(token) => word(token).map(Some),
+        Err(_) => Some(None),
+    })
 }
 
 /// A name as the engine compares it. The reader keeps no space at the ends of one that

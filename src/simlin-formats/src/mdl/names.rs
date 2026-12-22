@@ -77,6 +77,9 @@ impl Names {
         let none = Spelled::new();
         for e in file.entries.iter().filter(|e| e.defines != Defines::Group) {
             let variables = self.variables.get(&e.place.0).unwrap_or(&none);
+            if variables.is_empty() && self.subscripts.is_empty() {
+                continue;
+            }
             let start = e.definition.start;
             let mut depth = i32::from(matches!(e.defines, Defines::Dimension(_)));
             for (at, says) in words(&file.text[e.definition.clone()]).unwrap_or_default() {

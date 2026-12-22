@@ -189,16 +189,13 @@ impl<'a> Merge<'a> {
             .collect();
         for (key, [file, was_at, is_at]) in in_order {
             let (mut was, now) = (texts(was, was_at), texts(is, is_at));
-            let names_one = |e: &&mut Written| {
+            let names_one = |e: &Written| {
                 let words = words(&e.definition).unwrap_or_default();
                 words.iter().any(|(_, says)| own_now.contains(&&**says))
             };
-            for e in was
-                .iter_mut()
-                .filter(names_one)
-                .filter(|_| !file.is_empty())
-            {
-                e.definition.clear();
+            if !own_now.is_empty() && !file.is_empty() {
+                let naming = was.iter_mut().filter(|e| names_one(e));
+                naming.for_each(|e| e.definition.clear());
             }
             // So is a dimension that is another name of one, or has it for a part.
             let is_over_one = file.iter().any(|&n| {

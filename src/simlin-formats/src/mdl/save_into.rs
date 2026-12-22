@@ -4,6 +4,8 @@
 
 //! A project saved into the Vensim file it was opened from ([`save_into`]).
 
+use std::rc::Rc;
+
 use simlin_base::common::Result;
 use simlin_base::datamodel::Project;
 
@@ -12,7 +14,7 @@ use super::merge::{Text, edits, edits_of_dimensions, has_unread_sketch};
 use super::names::Names;
 use super::source::Source;
 use super::writer::ExportWarning;
-use super::{parse_mdl_with_data, project_to_mdl_with_warnings};
+use super::{parse_mdl_with_data, refuse_what_does_not_open, written_mdl};
 use crate::data_provider::DataProvider;
 use crate::edits::{Edit, with_edits};
 use crate::renames::renames;
@@ -40,19 +42,26 @@ pub fn save_into(
     data: Option<&dyn DataProvider>,
 ) -> Result<Saved> {
     // What no Vensim file can hold is refused, whatever this one holds.
-    let (alone, warnings) = project_to_mdl_with_warnings(project)?;
-    let read = |text: &str| Read::of(text, data);
+    let (alone, warnings) = written_mdl(project)?;
     let anew = |why: &str| {
         let losses = convert_mdl_reporting(original, data).map_or(Vec::new(), |read| read.1);
         Ok(Saved::anew(alone.clone(), warnings.clone(), why, &losses))
     };
-    let Some(file) = read(original) else {
-        return anew("what it held is not a model that Simlin reads");
-    };
     // The edited model as a file holds it: a pipe ends at the side of a stock, and a flow
     // of no stock is an auxiliary.
-    let Some(goal) = read(&alone) else {
+    let goal = Read::of(&alone, data);
+    if goal.is_none() {
+        refuse_what_does_not_open(&alone)?;
+    }
+    let Some(file) = Read::of(original, data).map(Rc::new) else {
+        return anew("what it held is not a model that Simlin reads");
+    };
+    let Some(goal) = goal else {
         return anew("the model it now holds does not read back");
+    };
+    let read = |text: &str| match text == original {
+        true => Some(file.clone()),
+        false => Read::of(text, data).map(Rc::new),
     };
     // What the writer says of the file as it was is known since it was opened.
     let known = &file.warnings;
@@ -68,7 +77,7 @@ pub fn save_into(
         }
         with_edits(text, edits)
     };
-    let mut text = original.to_string();
+    let (mut text, mut now) = (original.to_string(), file.clone());
     if file.written.text != goal.written.text {
         let renames = renames(&file.project, project);
         let names = Names::between(&file.written.entries, &goal.written.entries, &renames);
@@ -80,21 +89,22 @@ pub fn save_into(
         // The dimensions go with the names where the file can be read so, and what else is
         // to be done is seen by what it says then. A name can be in one that is not written
         // out, as `(A1-A3)` has `A2`.
-        let with_dimensions = |text: &str| {
-            let (source, now) = (Source::read(text)?, read(text));
-            let was = now.as_ref().unwrap_or(&file);
-            let edits = edits_of_dimensions(&source, &was.written, &goal.written)?;
-            Some(edited(text, edits))
+        let with_dimensions = |text: &str, was: &Read| {
+            let edits = edits_of_dimensions(&Source::read(text)?, &was.written, &goal.written)?;
+            let text = edited(text, edits);
+            let now = read(&text)?;
+            Some((text, now))
         };
-        let of_both = with_dimensions(&named);
-        let tries = [of_both, Some(named), with_dimensions(original)];
-        let mut tries = tries.into_iter().flatten();
-        if let Some(first) = tries.find(|text| read(text).is_some()) {
-            text = first;
+        let of_names = read(&named);
+        let first = with_dimensions(&named, of_names.as_ref().unwrap_or(&file))
+            .or_else(|| Some((named, of_names?)))
+            .or_else(|| with_dimensions(original, &file));
+        if let Some(first) = first {
+            (text, now) = first;
         }
     }
     for pass in 0..=PASSES {
-        let (Some(now), Some(source)) = (read(&text), Source::read(&text)) else {
+        let Some(source) = Source::read(&text) else {
             break;
         };
         let is_drawn = !has_unread_sketch(&source);
@@ -114,6 +124,10 @@ pub fn save_into(
         };
         said.extend(more);
         text = edited(&text, edits);
+        let Some(next) = read(&text) else {
+            break;
+        };
+        now = next;
     }
     anew("the edit could not be made in it as it stood")
 }
@@ -128,7 +142,7 @@ struct Read {
 impl Read {
     fn of(text: &str, data: Option<&dyn DataProvider>) -> Option<Read> {
         let project = parse_mdl_with_data(text, data).ok()?;
-        let (written, warnings) = project_to_mdl_with_warnings(&project).ok()?;
+        let (written, warnings) = written_mdl(&project).ok()?;
         Some(Read {
             project,
             written: Text::of(written)?,

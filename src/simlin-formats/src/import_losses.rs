@@ -12,7 +12,7 @@ use simlin_base::common::join_quoted_names;
 /// Something a file holds that its reader does not bring into the project: a
 /// sketch's comment, an interface page's slider, a custom graph. A file written
 /// from the project alone is without it, and one the project is saved into
-/// ([`crate::save_into_xmile`]) keeps it. A reader reports it so a host can say
+/// ([`crate::save_into_xmile`], [`crate::save_into_mdl`]) keeps it. A reader reports it so a host can say
 /// what a file it writes leaves out. It is reported once per kind and place (a
 /// view, a page, the model), with a count and examples, never once per element.
 #[derive(Debug, Clone, PartialEq, Eq)]

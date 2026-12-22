@@ -118,6 +118,14 @@ pub fn project_to_mdl(project: &Project) -> Result<String> {
 /// Warnings are a side channel: they never change the emitted text, so they do
 /// not affect the corpus round-trip ratchets.
 pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<ExportWarning>)> {
+    let written = written_mdl(project)?;
+    refuse_what_does_not_open(&written.0)?;
+    Ok(written)
+}
+
+/// [`project_to_mdl_with_warnings`] for who reads the text itself, or only compares it: it
+/// is not read back.
+fn written_mdl(project: &Project) -> Result<(String, Vec<ExportWarning>)> {
     // MDL has no general multi-model representation, but a macro-marked model
     // is emitted as a `:MACRO:` block (not a separate model), so only the
     // *non-macro* models are subject to the single-model rule. An ordinary
@@ -165,9 +173,7 @@ pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<Ex
     }
 
     let writer = MdlWriter::new();
-    let written = writer.write_project(&crate::written_names::named_as_in_equations(project))?;
-    refuse_what_does_not_open(&written.0)?;
-    Ok(written)
+    writer.write_project(&crate::written_names::named_as_in_equations(project))
 }
 
 /// Refuses a save that would not open again, naming the equation that stops it.
