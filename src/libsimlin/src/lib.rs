@@ -703,7 +703,7 @@ pub(crate) fn build_simlin_error(
 /// A warning (an `ExportWarning`, an `ImportWarning`) carries only a reason,
 /// and no engine `ErrorCode` names a loss, so each rides the wire `Generic`
 /// code with `Warning` severity -- the severity is what tells a caller the
-/// call succeeded -- and the kind it is given with. `message` is `"<source>: <reason>"` and `details` the bare
+/// call succeeded. `message` is `"<source>: <reason>"` and `details` the bare
 /// reason. The aggregate's own message is `summary` when there is one, and
 /// otherwise the first detail's message.
 ///
@@ -712,7 +712,7 @@ pub(crate) fn build_simlin_error(
 pub(crate) unsafe fn store_warnings(
     out_collected_errors: *mut *mut SimlinError,
     source: &str,
-    reasons: impl IntoIterator<Item = (SimlinErrorKind, String)>,
+    reasons: impl IntoIterator<Item = String>,
     summary: Option<String>,
 ) {
     if out_collected_errors.is_null() {
@@ -720,9 +720,9 @@ pub(crate) unsafe fn store_warnings(
     }
     let details: Vec<ErrorDetailData> = reasons
         .into_iter()
-        .map(|(kind, reason)| ErrorDetailData {
+        .map(|reason| ErrorDetailData {
             message: Some(format!("{source}: {reason}")),
-            kind,
+            kind: SimlinErrorKind::Model,
             severity: SimlinErrorSeverity::Warning,
             details: Some(reason),
             ..ErrorDetailData::new(SimlinErrorCode::Generic)

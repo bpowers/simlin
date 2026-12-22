@@ -322,26 +322,6 @@ impl From<datamodel::GraphicalFunctionKind> for GraphicalFunctionKind {
     }
 }
 
-/// The points of a table, with commas between them whatever the `sep` attribute
-/// says the file has there (XMILE 1.0 section 3.1.4).
-fn points<'de, D>(deserializer: D) -> std::result::Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    struct Points {
-        #[serde(rename = "@sep")]
-        sep: Option<String>,
-        #[serde(rename = "$text", default)]
-        points: String,
-    }
-    let Points { sep, points } = Points::deserialize(deserializer)?;
-    Ok(Some(match sep.as_deref() {
-        None | Some("" | ",") => points,
-        Some(sep) => points.trim().replace(sep, ","),
-    }))
-}
-
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Gf {
     // `name` and `type` are attributes (XMILE 1.0 section 4.1.3: `name="..."`,
@@ -355,9 +335,9 @@ pub struct Gf {
     pub x_scale: Option<GraphicalFunctionScale>,
     #[serde(rename = "yscale")]
     pub y_scale: Option<GraphicalFunctionScale>,
-    #[serde(rename = "xpts", default, deserialize_with = "points")]
+    #[serde(rename = "xpts")]
     pub x_pts: Option<String>, // comma separated list of points
-    #[serde(rename = "ypts", default, deserialize_with = "points")]
+    #[serde(rename = "ypts")]
     pub y_pts: Option<String>, // comma separated list of points
 }
 

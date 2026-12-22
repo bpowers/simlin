@@ -674,7 +674,7 @@ pub struct ExportWarning {
 }
 
 impl ExportWarning {
-    pub(crate) fn new(message: impl Into<String>) -> Self {
+    fn new(message: impl Into<String>) -> Self {
         ExportWarning {
             message: message.into(),
         }

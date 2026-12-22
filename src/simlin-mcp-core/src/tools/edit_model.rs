@@ -29,7 +29,7 @@ use simlin_formats::json as ejson;
 use crate::access::ProjectAccess;
 use crate::errors::AccessError;
 use crate::open::resolve_model_name;
-use crate::types::{ErrorOutput, LoopsOutput, SimSpecsChange, model_snapshot};
+use crate::types::{ErrorOutput, LoopsOutput, SimSpecsChange, model_snapshot, preflight_export};
 
 // ── Curated input types ───────────────────────────────────────────────
 //
@@ -217,20 +217,17 @@ pub struct EditModelOutput {
     pub model: ejson::Model,
     #[serde(flatten)]
     pub loops: LoopsOutput,
-    /// Non-fatal diagnostics scoped to the edited model, plus what became of the
-    /// file (an MDL project holding a construct Vensim cannot express is saved
-    /// in its closest representable form, with an `MDL export:` prefix; a graph
-    /// or a slider of an XMILE file that still names a deleted variable, or that
-    /// was left out because the file had to be written anew, has an `XMILE
-    /// export:` prefix), and a
+    /// Non-fatal diagnostics scoped to the edited model, plus the on-disk writer's lossiness warnings (an MDL project holding
+    /// a construct Vensim cannot express is saved in its closest
+    /// representable form; the message carries an `MDL export:` prefix), and a
     /// diagram sync that failed (the edit landed but the diagram still shows
     /// the model as it was; the message carries a `diagram sync:` prefix), and
     /// an upsert that could not keep what the tool has no field for (the
-    /// message carries an `upsert:` prefix), and what the file holds that the
-    /// model runs otherwise than, or that this edit's rewrite of it leaves out
-    /// (an `import:` prefix).
-    /// A `dryRun` says what would become of the file without writing it.  Empty
-    /// (and elided from JSON) when there are none.
+    /// message carries an `upsert:` prefix), and what the file held that this
+    /// edit's rewrite of it leaves out (an `import:` prefix).
+    /// A `dryRun` computes the writer warnings without writing, so an agent
+    /// can preview what a real save would degrade.  Empty (and elided from
+    /// JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<ErrorOutput>,
     pub dry_run: bool,
@@ -255,6 +252,8 @@ pub async fn edit_model<A: ProjectAccess>(
 
     let opened = access.open(path).await?;
     let mut project = opened.project;
+    let source_format = opened.source_format;
+    let expected_version = opened.version;
 
     let requested_name = input.model_name.as_deref().unwrap_or("main");
     let model_name = resolve_model_name(&project, requested_name).to_string();
@@ -327,8 +326,8 @@ pub async fn edit_model<A: ProjectAccess>(
         .filter(|e| e.model_name.as_ref().is_none_or(|name| name == &model_name))
         .collect();
 
-    // Model-scoped non-fatal warnings to include in the success response, after
-    // what the file says that the model does not run by, or is written without.
+    // Model-scoped non-fatal warnings to include in the success response.
+    // What the edit's rewrite of the file leaves out of it comes first.
     let mut warnings = opened.warnings;
     warnings.extend(
         simlin_engine::errors::collect_formatted_errors(
@@ -361,18 +360,25 @@ pub async fn edit_model<A: ProjectAccess>(
 
     let model = model_snapshot(&project, &model_name)?;
 
-    // What becomes of the file rides the same field as the model's diagnostics:
-    // the write succeeded, but the agent has to know what was degraded or left
-    // in it to decide what to do next, and on a dry run what would be. A project
-    // the format structurally cannot hold is an error either way, and nothing is
-    // written.
-    let format = opened.source_format;
-    warnings.extend(if dry_run {
-        access.preview(path, &project, format).await?
+    // Pre-flight the on-disk writer before touching the backing store: a
+    // project the format structurally cannot hold is rejected here as a
+    // Validation error naming the violated invariant (the edit never lands),
+    // and the lossiness warnings a save would report are known even on a dry
+    // run.
+    let export_warnings = preflight_export(&project, source_format)?;
+
+    if dry_run {
+        warnings.extend(export_warnings);
     } else {
-        let version = Some(opened.version);
-        access.save(path, &project, format, version).await?.warnings
-    });
+        let saved = access
+            .save(path, &project, source_format, Some(expected_version))
+            .await?;
+        // The writer's lossiness warnings (MDL today) ride the same field
+        // as the model diagnostics: the write succeeded, but the agent has
+        // to know a construct was degraded on disk to decide what to do
+        // next. The store's own report is authoritative for what landed.
+        warnings.extend(saved.warnings);
+    }
 
     Ok(EditModelOutput {
         project_path: path.display().to_string(),

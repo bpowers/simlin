@@ -9,7 +9,6 @@
 use std::io::BufReader;
 
 use crate::xmile::project_from_reader;
-use simlin_base::canonicalize;
 use simlin_base::datamodel::{self, ViewElement, view_element};
 use simlin_diagram::flow_geometry::flow_invariant_violations;
 
@@ -275,94 +274,5 @@ fn xmutil_corpus_clouds_sit_on_their_endpoints() {
             .filter(|v| v.contains("cloud"))
             .collect();
         assert_eq!(problems, Vec::<String>::new(), "{label}");
-    }
-}
-
-/// An arrow is straight when it leaves toward where its other end is drawn, which
-/// for a stock with a size is its middle and not the corner the file gives.
-#[test]
-fn an_arrow_is_straight_from_where_its_ends_are_drawn() {
-    let view = |stock: &str| {
-        let text = format!(
-            r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-              <model>
-                <variables><stock name="s"><eqn>1</eqn></stock><aux name="a"><eqn>s</eqn></aux></variables>
-                <views><view>
-                  <stock name="s" {stock}/><aux name="a" x="300" y="100"/>
-                  <connector angle="0"><from>s</from><to>a</to></connector>
-                </view></views>
-              </model>
-            </xmile>"#
-        );
-        let project = crate::open_xmile(&mut text.as_bytes()).unwrap();
-        let datamodel::View::StockFlow(view) = project.models[0].views[0].clone();
-        let datamodel::ViewElement::Link(link) = view.elements.last().unwrap().clone() else {
-            panic!("the arrow comes last");
-        };
-        link.shape
-    };
-    let straight = datamodel::view_element::LinkShape::Straight;
-    assert_eq!(view(r#"x="100" y="100""#), straight);
-    assert_eq!(
-        view(r#"x="77.5" y="82.5" width="45" height="35""#),
-        straight
-    );
-    assert_ne!(view(r#"x="100" y="100" width="45" height="35""#), straight);
-}
-
-/// A box that has a size is placed by its corner, whatever it is, as Stella's own
-/// files show: a straight arrow leaves at the angle of the line between two
-/// middles, a valve is on its pipe, and what was put in line is in line.
-#[test]
-fn a_box_with_a_size_is_drawn_about_its_middle() {
-    let read = |path: &str| {
-        let text = std::fs::read_to_string(format!("../../test/{path}")).unwrap();
-        import(&text)
-    };
-    let at = |view: &datamodel::StockFlow, name: &str| {
-        let boxes = view.elements.iter().find_map(|e| match e {
-            ViewElement::Aux(e) if e.name == name => Some((e.x, e.y)),
-            ViewElement::Module(e) if e.name == name => Some((e.x, e.y)),
-            _ => None,
-        });
-        boxes.unwrap_or_else(|| panic!("{name:?} is not drawn"))
-    };
-
-    // An auxiliary with a `<shape>` too, as in Stella's picture of it.
-    let project = read("test-models/samples/display/1style.stmx");
-    let view = main_view(&project);
-    assert_eq!(at(view, "Converter 1"), (297.0, 128.0));
-    assert_eq!(at(view, "Converter 2"), (297.0, 288.0));
-
-    let project = read("modules2/modules2.xmile");
-    let view = main_view(&project);
-    assert_eq!(at(view, "Module 1").0, at(view, "ghost module").0);
-
-    let project = read("conveyors/covid19_severity.stmx");
-    let view = main_view(&project);
-    let valve = flow(view, "Flow 1");
-    assert_eq!(valve.y, valve.points[0].y);
-    assert_eq!(valve.x, 698.318);
-    // The straight arrows between an auxiliary, a ghost and what they are read by.
-    let named = |uid: i32| {
-        let mut all = view.elements.iter();
-        match all.find(|e| e.get_uid() == uid).expect("an end") {
-            ViewElement::Alias(ghost) => format!("ghost at {:.3}", ghost.x),
-            found => canonicalize(found.get_name().unwrap_or_default()).into_owned(),
-        }
-    };
-    let straight = |e: &ViewElement| match e {
-        ViewElement::Link(link) if link.shape == view_element::LinkShape::Straight => {
-            Some([link.from_uid, link.to_uid].map(named))
-        }
-        _ => None,
-    };
-    let straight: Vec<[String; 2]> = view.elements.iter().filter_map(straight).collect();
-    for ends in [
-        ["testing_capacity", "asymptomatic_testing"],
-        ["ghost at 158.571", "active_by_condition"],
-    ] {
-        let ends = ends.map(str::to_string);
-        assert!(straight.contains(&ends), "{ends:?}: {straight:#?}");
     }
 }

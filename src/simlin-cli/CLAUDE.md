@@ -48,8 +48,6 @@ This is not cosmetic -- a parse error's whole reason IS the text under its span 
 Severity also gates behavior, not just wording: `FormattedErrors::push` raises `has_model_errors`/`has_variable_errors` for `Error`-severity diagnostics only, and `simulation_error_is_redundant` suppresses the generic `NotSimulatable` build failure only when a real model error was already printed.
 Before that gating, a model whose sole diagnostic was an advisory warning had its build failure silently swallowed -- the user saw "failed to create simulation" with no reason.
 
-What a file says that the model does not run by (an integration method Simlin lacks) is told by every command that opens one, and what it holds besides that a project does not keep (comments, graphs) by `convert` alone, which writes a file without it: `convert` writes from the project whatever the formats, so XMILE to XMILE gives the file as Simlin writes one.
-
 ## External data resolution (Vensim `GET DIRECT *`)
 
 A Vensim model opened from a **named path** resolves its `GET DIRECT *` (DATA, CONSTANTS, LOOKUPS, SUBSCRIPT) references against a `FilesystemDataProvider` rooted at the *model file's parent directory* (a bare filename roots at `.`), matching Vensim's relative-to-model resolution (`open_vensim_model` in `main.rs`).

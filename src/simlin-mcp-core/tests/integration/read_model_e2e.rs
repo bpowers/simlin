@@ -407,11 +407,12 @@ async fn read_model_says_which_loops_of_a_conveyor_have_no_score() {
     );
 }
 
-/// What the file says that the model does not run by reaches the agent in the
-/// answer, and is still in the file after an edit. A text box is in it too, which
-/// an edit leaves alone, so there is nothing to say of it.
+/// What the file holds that the model does not keep reaches the agent in the
+/// answer: first what changes the run, whole, then what an edit's rewrite of
+/// the file would leave out. An edit says it as it rewrites the file, and the
+/// file as rewritten has nothing left to say.
 #[tokio::test]
-async fn what_the_model_does_not_run_by_is_in_the_answer() {
+async fn what_the_model_does_not_keep_of_the_file_is_in_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("model.stmx");
     std::fs::write(
@@ -425,7 +426,7 @@ async fn what_the_model_does_not_run_by_is_in_the_answer() {
     .unwrap();
     let told = [
         "import: 1 integration method in the file is not one Simlin has, so the model runs by \
-         Euler's method: 'gear'",
+         Euler's method: 'gear'. 1 text box in this file is not kept",
     ];
     let path = path.to_str().unwrap();
     let read = || async {
@@ -448,7 +449,5 @@ async fn what_the_model_does_not_run_by_is_in_the_answer() {
     .unwrap();
     let said: Vec<&str> = answer.warnings.iter().map(|w| w.message.as_str()).collect();
     assert_eq!(said, told);
-    assert_eq!(read().await, told);
-    let text = std::fs::read_to_string(path).unwrap();
-    assert!(text.contains("<eqn>2</eqn>") && text.contains("<text_box>note</text_box>"));
+    assert_eq!(read().await, Vec::<String>::new());
 }

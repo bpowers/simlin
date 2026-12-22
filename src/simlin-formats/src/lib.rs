@@ -37,8 +37,6 @@ pub mod mdl;
 )]
 #[path = "project_io.gen.rs"]
 pub mod project_io;
-mod renames;
-mod saved;
 pub mod serde;
 #[cfg(test)]
 mod serde_proptest;
@@ -55,15 +53,14 @@ mod written_names;
 pub mod xmile;
 
 pub use self::import_losses::ImportWarning;
-pub use self::saved::Saved;
 
 // Re-export compat functions at the crate root for convenience
 #[cfg(any(test, feature = "file_io"))]
 pub use self::compat::{load_csv, load_dat};
 pub use self::compat::{
     open_systems, open_vensim, open_vensim_with_data, open_vensim_with_data_and_warnings,
-    open_vensim_with_warnings, open_xmile, open_xmile_with_warnings, save_into_xmile, to_mdl,
-    to_mdl_with_warnings, to_systems, to_xmile,
+    open_vensim_with_warnings, open_xmile, open_xmile_with_warnings, to_mdl, to_mdl_with_warnings,
+    to_systems, to_xmile,
 };
 #[cfg(any(test, feature = "file_io"))]
 pub use self::data_provider::FilesystemDataProvider;
