@@ -4796,8 +4796,7 @@ impl MdlWriter {
         // The time unit is a units field like a variable's, so it goes through
         // the same choke point. A model that names no time unit is written
         // with the name the engine checks it under: the reader gives an empty field
-        // its own default and reads a bare range as dimensionless, and either
-        // would be a different unit on the way back.
+        // its own default, which would be a different unit on the way back.
         let units = sim_specs
             .time_units
             .as_deref()

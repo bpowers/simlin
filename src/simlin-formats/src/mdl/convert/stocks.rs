@@ -1652,8 +1652,7 @@ x = 5
 
     #[test]
     fn test_time_units_prefers_explicit_over_range_only() {
-        // FINAL TIME has range-only, but TIME STEP has explicit units
-        // Should prefer the explicit "Months" over dimensionless "1"
+        // FINAL TIME has a range alone, which is no unit, and TIME STEP has one.
         let mdl = "INITIAL TIME = 0
 ~ [0, 100]
 ~ |
