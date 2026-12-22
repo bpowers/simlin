@@ -25,6 +25,7 @@ For product design context (users, brand, design principles, tokens), see [docs/
   `diagram-editor.spec.ts` is the diagram editor with a mouse and with fingers, what is seen when a diagram cannot be shown, and six real models painted and compared with the engine's own picture of them.
   `import.spec.ts` makes a project from a Vensim file.
   `generated.spec.ts` opens C-LEARN, whose run the worker works out by generated code, or without where the browser refuses that.
+  `typing.spec.ts` clicks into a field and types at once, on a page that draws slowly.
   All run in Chromium, Firefox and WebKit (`--project=chromium` for one).
   A host without Playwright's own browsers points `PLAYWRIGHT_BROWSERS_PATH` at a matching tree
 - `index-component.tsx` -- The `sd-model` custom element: `HostedDiagram`, a still picture, in a closed shadow root (`e2e/embed.spec.ts`).

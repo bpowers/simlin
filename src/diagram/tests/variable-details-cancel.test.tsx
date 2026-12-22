@@ -156,9 +156,6 @@ async function openEquationEditorViaPreview(container: HTMLElement): Promise<voi
   await act(async () => {
     fireEvent.click(preview as Element);
   });
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
-  });
 }
 
 describe('VariableDetails discard (Cancel / Escape)', () => {

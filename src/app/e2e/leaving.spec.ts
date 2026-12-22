@@ -228,10 +228,6 @@ for (const [field, y, text] of [
     await go(page, '/me/text');
     await expect(editor(page)).toBeVisible();
     await page.mouse.click(400, 300);
-    // At a person's pace: in WebKit a field that is drawn again within 0.1 s of
-    // the click that put the caret in it loses that, and the equation's preview
-    // comes in a moment after the panel.
-    await page.waitForTimeout(400);
     await page.mouse.click(1000, y);
     await page.keyboard.type(text);
     const shown = await page.evaluate(() => document.activeElement!.textContent!.replace('\uFEFF', ''));

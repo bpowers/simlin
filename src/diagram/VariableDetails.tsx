@@ -3,6 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 
 import { LineChart, ChartSeries } from './LineChart';
 import { createEditor, Descendant, Editor, NodeEntry, Range, Text, Transforms } from 'slate';
@@ -1015,27 +1016,30 @@ export function VariableDetails(props: VariableDetailsProps): React.ReactElement
     const target = e.currentTarget as HTMLElement;
     const offset = caretOffsetForPreviewClick(target, e.clientX, e.clientY, equationStr);
 
-    // Enter editing mode, then focus and place the caret once the editable
-    // equation editor has rendered. The class used a setState callback to defer
-    // until after commit; requestAnimationFrame always fires after React has
-    // committed the synchronous setEditingEquation(true) above, so the editor is
-    // mounted by the time we focus it.
-    setEditingEquation(true);
-    requestAnimationFrame(() => {
-      try {
-        ReactEditor.focus(equationEditor);
-        // The Slate document is one element per line; convert the flat
-        // offset to a (line, column) point so multi-line equations place
-        // the caret on the right line.
-        const point = slatePointForOffset(equationStr, offset);
-        Transforms.select(equationEditor, {
-          anchor: { path: [...point.path], offset: point.offset },
-          focus: { path: [...point.path], offset: point.offset },
-        });
-      } catch {
-        // ignore if selection fails; the user can click to place the caret
-      }
-    });
+    // The field, the focus and the caret are there before this returns, so before
+    // the next key can be pressed. A caret placed any later lands in a text that
+    // the first keys have changed: what follows goes to the wrong place, or
+    // nowhere when that text is too short for it.
+    //
+    // There are two carets to place. Slate's own is set before its field is drawn
+    // and not by a transform, which would have Slate move the browser's once more
+    // when it draws next, over what was selected meanwhile. The browser's goes to
+    // the start of a field that is focused, and from there to where Slate's is.
+    //
+    // The Slate document is one element per line; convert the flat offset to a
+    // (line, column) point so multi-line equations place the caret on the right
+    // line.
+    const { path, offset: column } = slatePointForOffset(equationStr, offset);
+    const caret = { path: [...path], offset: column };
+    equationEditor.selection = { anchor: caret, focus: caret };
+    flushSync(() => setEditingEquation(true));
+    try {
+      ReactEditor.focus(equationEditor);
+      const { startContainer, startOffset } = ReactEditor.toDOMRange(equationEditor, equationEditor.selection);
+      document.getSelection()?.collapse(startContainer, startOffset);
+    } catch {
+      // ignore if selection fails; the user can click to place the caret
+    }
   };
 
   const handleLookupChange = (lookupIdent: string, newTable: GraphicalFunction | null): void => {
