@@ -894,6 +894,166 @@ fn test_serialize_mdl_null_safety() {
     }
 }
 
+// ── simlin_project_save_into ───────────────────────────────────────────
+
+/// Saves `proj` into `original`, and returns the bytes and the reasons that are
+/// given, or the error's code.
+unsafe fn save_into(
+    proj: *mut SimlinProject,
+    format: u32,
+    original: &[u8],
+) -> Result<(String, Vec<String>), SimlinErrorCode> {
+    let (mut buffer, mut len) = (ptr::null_mut(), 0);
+    let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
+    simlin_project_save_into(
+        proj,
+        format,
+        original.as_ptr(),
+        original.len(),
+        &mut buffer,
+        &mut len,
+        &mut collected,
+        &mut err,
+    );
+    if !err.is_null() {
+        assert!(buffer.is_null() && collected.is_null());
+        let code = simlin_error_get_code(err);
+        simlin_error_free(err);
+        return Err(code);
+    }
+    let text = std::str::from_utf8(std::slice::from_raw_parts(buffer, len)).unwrap();
+    let text = text.to_string();
+    simlin_free(buffer);
+    let mut said = Vec::new();
+    if !collected.is_null() {
+        for i in 0..simlin_error_get_detail_count(collected) {
+            let detail = &*simlin_error_get_detail(collected, i);
+            assert_eq!(detail.severity, SimlinErrorSeverity::Warning);
+            let message = CStr::from_ptr(detail.message).to_str().unwrap();
+            let reason = message.strip_prefix("XMILE export: ").expect(message);
+            // What the file lost is told by its kind from what it still says.
+            let anew = reason.starts_with("the file was written anew");
+            assert_eq!(detail.kind == SimlinErrorKind::Project, anew, "{reason}");
+            said.push(reason.to_string());
+        }
+        simlin_error_free(collected);
+    }
+    Ok((text, said))
+}
+
+/// A file with a text box and a page that shows `b`: unedited it is the same bytes,
+/// an edit changes its one line, a deleted variable is told of, and bytes that no
+/// project opens from are replaced, which is told too.
+#[test]
+fn test_save_into_changes_only_what_was_edited() {
+    let text = r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+<model><variables>
+<aux name="a"><eqn>1</eqn></aux>
+<aux name="b"><eqn>2</eqn></aux>
+</variables>
+<views><view type="interface"><graph><plot><entity name="b"/></plot></graph></view></views>
+</model></xmile>"#;
+    let xmile = SimlinSaveFormat::Xmile as u32;
+    unsafe {
+        let mut err = ptr::null_mut();
+        let proj = simlin_project_open_xmile(text.as_ptr(), text.len(), &mut err);
+        expect_no_error(err, "open");
+        let none = Vec::<String>::new;
+        let saved = save_into(proj, xmile, text.as_bytes());
+        assert_eq!(saved, Ok((text.to_string(), none())));
+
+        let patch = |op: &str| {
+            let patch = format!(r#"{{"models": [{{"name": "main", "ops": [{op}]}}]}}"#);
+            let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
+            let allow_errors = true;
+            simlin_project_apply_patch(
+                proj,
+                patch.as_ptr(),
+                patch.len(),
+                false,
+                allow_errors,
+                &mut collected,
+                &mut err,
+            );
+            expect_no_error(err, &patch);
+            if !collected.is_null() {
+                simlin_error_free(collected);
+            }
+        };
+        patch(r#"{"type": "setEquation", "payload": {"ident": "a", "equation": "3"}}"#);
+        let edited = text.replace("<eqn>1</eqn>", "<eqn>3</eqn>");
+        let saved = save_into(proj, xmile, text.as_bytes());
+        assert_eq!(saved, Ok((edited.clone(), none())));
+
+        patch(r#"{"type": "deleteVariable", "payload": {"ident": "b"}}"#);
+        let (saved, said) = save_into(proj, xmile, edited.as_bytes()).unwrap();
+        let without = edited.replace("<aux name=\"b\"><eqn>2</eqn></aux>\n", "");
+        assert_eq!(saved, without);
+        let left = "the model has no 'b' any more, and 1 graph in the file still names it";
+        assert_eq!(said, [left]);
+
+        let (saved, said) = save_into(proj, xmile, b"\xff\xfe").unwrap();
+        assert!(saved.contains("<vendor>Simlin</vendor>"));
+        assert!(
+            said[0].starts_with("the file was written anew, because"),
+            "{said:?}"
+        );
+
+        // It is a file's own format that a project is saved into.
+        for format in [
+            SimlinSaveFormat::Mdl as u32,
+            SimlinSaveFormat::Json as u32,
+            99,
+        ] {
+            let refused = save_into(proj, format, text.as_bytes());
+            assert_eq!(refused, Err(SimlinErrorCode::Generic));
+        }
+        let refused = save_into(ptr::null_mut(), xmile, text.as_bytes());
+        assert_eq!(refused, Err(SimlinErrorCode::Generic));
+        simlin_project_unref(proj);
+    }
+}
+
+/// Every pointer that must not be NULL is refused when it is; the warnings may be.
+#[test]
+fn test_save_into_null_safety() {
+    let proj = open_project_from_datamodel(&TestProject::new("null").build_datamodel());
+    let text = b"<xmile/>";
+    let xmile = SimlinSaveFormat::Xmile as u32;
+    unsafe {
+        let (mut buffer, mut len, mut err) = (ptr::null_mut(), 0, ptr::null_mut());
+        let none = ptr::null_mut();
+        for missing in 0..4 {
+            let original = if missing == 0 {
+                ptr::null()
+            } else {
+                text.as_ptr()
+            };
+            let out_buffer: *mut *mut u8 = if missing == 1 {
+                ptr::null_mut()
+            } else {
+                &mut buffer
+            };
+            let out_len: *mut usize = if missing == 2 {
+                ptr::null_mut()
+            } else {
+                &mut len
+            };
+            simlin_project_save_into(
+                proj, xmile, original, 8, out_buffer, out_len, none, &mut err,
+            );
+            if missing < 3 {
+                expect_error_code(err, SimlinErrorCode::Generic, "a NULL pointer");
+                err = ptr::null_mut();
+            }
+        }
+        expect_no_error(err, "save_into with no place for warnings");
+        simlin_free(buffer);
+        simlin_project_unref(proj);
+    }
+}
+
 // ── simlin_project_check_save ──────────────────────────────────────────
 
 /// A variable over `dim` that defines only two of its three elements, the two

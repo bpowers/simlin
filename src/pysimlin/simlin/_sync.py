@@ -52,10 +52,13 @@ snapshot, an external change picked up from disk, or an explicit
 class ChangeEvent:
     """Delivered to :meth:`Project.on_change` subscribers after every
     accepted change.  ``revision`` is the project's revision after the
-    change."""
+    change.  ``written_anew`` is set when autosaving the change could not
+    be done in the project's file as it stood: why the file was written from
+    the model alone, and what of it that lost."""
 
     source: ChangeSource
     revision: int
+    written_anew: str | None = None
 
 
 @dataclass(frozen=True)

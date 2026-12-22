@@ -9,13 +9,12 @@ use std::collections::HashMap;
 
 use simlin_base::common::join_quoted_names;
 
-/// Something a file holds that its reader does not bring into the project,
-/// so a save of the project, in that file's format or any other, does not
-/// write it back: a sketch's comment, an interface page's slider, a custom
-/// graph. A reader reports its losses so a host can say, when the file
-/// opens, what saving it would lose. Losses are reported once per kind and
-/// place (a view, a page, the model), with a count and examples, never once
-/// per element.
+/// Something a file holds that its reader does not bring into the project: a
+/// sketch's comment, an interface page's slider, a custom graph. A file written
+/// from the project alone is without it, and one the project is saved into
+/// ([`crate::save_into_xmile`]) keeps it. A reader reports it so a host can say
+/// what a file it writes leaves out. It is reported once per kind and place (a
+/// view, a page, the model), with a count and examples, never once per element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportWarning {
     /// What is not kept and where, as a sentence a person reads: `29
@@ -38,14 +37,21 @@ impl ImportWarning {
     /// each that changes how the model runs, whole, then the rest by kind over
     /// the whole file, in the order each kind first appears: `746 comments, 245
     /// graphs, and 3 images in this file are not kept`. None when there are
-    /// none. A host shows this where a row per place would be too many to read.
+    /// none. A host shows this where a row per place would be too many to read,
+    /// for a project that will not be saved into the file.
     pub fn summary(warnings: &[ImportWarning]) -> Option<String> {
-        let (run, left_out): (Vec<_>, Vec<_>) = warnings.iter().partition(|w| w.changes_the_run);
-        let sentences: Vec<String> = run
-            .into_iter()
-            .map(|warning| warning.message.clone())
-            .chain(ImportWarning::counted_by_kind(&left_out))
-            .collect();
+        let left_out: Vec<_> = warnings.iter().filter(|w| !w.changes_the_run).collect();
+        let left_out = ImportWarning::counted_by_kind(&left_out);
+        let run = ImportWarning::of_the_run(warnings).into_iter();
+        let sentences: Vec<String> = run.chain(left_out).collect();
+        (!sentences.is_empty()).then(|| sentences.join(". "))
+    }
+
+    /// What `warnings` say of how the model runs, whole. It is all there is to
+    /// say of a file the project will be saved into, which keeps the rest.
+    pub fn of_the_run(warnings: &[ImportWarning]) -> Option<String> {
+        let run = warnings.iter().filter(|w| w.changes_the_run);
+        let sentences: Vec<&str> = run.map(|warning| &warning.message[..]).collect();
         (!sentences.is_empty()).then(|| sentences.join(". "))
     }
 
@@ -79,7 +85,7 @@ impl ImportWarning {
 /// Words joined for a sentence, as `join_quoted_names` joins names but
 /// without the quotes and without cutting the list short: `a`, `a and b`,
 /// `a, b, and c`.
-fn join_words(words: &[String]) -> String {
+pub(crate) fn join_words(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [a] => a.clone(),
@@ -95,7 +101,7 @@ const EXAMPLES: usize = 3;
 const LONGEST: usize = 40;
 
 /// How many of a thing there are, in words: `1 image`, `3 images`.
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("1 {one}")
     } else {
@@ -304,9 +310,13 @@ mod tests {
                  1 image in this file is not kept"
             )
         );
-        assert_eq!(
-            ImportWarning::summary(std::slice::from_ref(&method)),
-            Some(method.message)
-        );
+        for warnings in [
+            &[method.clone()][..],
+            &[method.clone(), warnings[3].clone()],
+        ] {
+            let of_the_run = ImportWarning::of_the_run(warnings);
+            assert_eq!(of_the_run.as_ref(), Some(&method.message));
+        }
+        assert_eq!(ImportWarning::of_the_run(&warnings), None);
     }
 }

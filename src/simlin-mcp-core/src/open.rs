@@ -133,9 +133,9 @@ pub fn open_project(
     open_project_with_warnings(path, contents).map(|(project, format, _)| (project, format))
 }
 
-/// [`open_project`], also returning what the file holds that the project does
-/// not keep, as the one warning a client is shown: an edit writes the file
-/// again without it.
+/// [`open_project`], also returning what the file holds that the model does not
+/// run by, or that an edit writes the file again without, as the one warning a
+/// client is shown.
 pub fn open_project_with_warnings(
     path: &Path,
     contents: &str,
@@ -147,7 +147,7 @@ pub fn open_project_with_warnings(
     ),
     AccessError,
 > {
-    let mut losses = Vec::new();
+    let mut said = None;
     let (mut project, format) = match format_for_extension(path) {
         Some(SourceFormat::Xmile) => {
             let mut reader = BufReader::new(contents.as_bytes());
@@ -158,7 +158,8 @@ pub fn open_project_with_warnings(
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
-            losses = warnings;
+            // An edit is saved into the file, which keeps the rest.
+            said = simlin_formats::ImportWarning::of_the_run(&warnings);
             (project, SourceFormat::Xmile)
         }
         Some(SourceFormat::Mdl) => {
@@ -169,7 +170,7 @@ pub fn open_project_with_warnings(
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
-            losses = warnings;
+            said = simlin_formats::ImportWarning::summary(&warnings);
             (project, SourceFormat::Mdl)
         }
         Some(SourceFormat::NativeJson | SourceFormat::SdaiJson) => {
@@ -198,9 +199,9 @@ pub fn open_project_with_warnings(
     };
 
     ensure_variable_uids(&mut project);
-    let warning = simlin_formats::ImportWarning::summary(&losses).map(|summary| ErrorOutput {
+    let warning = said.map(|said| ErrorOutput {
         code: simlin_base::common::ErrorCode::Generic.to_string(),
-        message: format!("import: {summary}"),
+        message: format!("import: {said}"),
         model_name: None,
         variable_name: None,
         kind: "project".to_string(),

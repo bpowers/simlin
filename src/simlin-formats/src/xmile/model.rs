@@ -431,6 +431,10 @@ impl ToXml<XmlWriter> for Model {
             write_tag_start_with_attrs(writer, "model", attrs)?;
         }
 
+        if let Some(ref sim_specs) = self.sim_specs {
+            sim_specs.write_xml(writer)?;
+        }
+
         write_tag_start(writer, "variables")?;
 
         if let Some(Variables { ref variables }) = self.variables {
@@ -522,7 +526,8 @@ impl From<Model> for datamodel::Model {
                 let mut view = datamodel::View::from(v);
                 let datamodel::View::StockFlow(sf) = &mut view;
                 sf.elements.rewrite(|elements| {
-                    simlin_diagram::flow_geometry::normalize_flow_geometry(elements)
+                    simlin_diagram::flow_geometry::normalize_flow_geometry(elements);
+                    super::view_element::straighten(elements);
                 });
                 view
             })

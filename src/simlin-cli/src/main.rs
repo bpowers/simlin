@@ -245,10 +245,15 @@ fn model_text(file_path: &str, bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|err| die!("model '{}': {}", file_path, err))
 }
 
+/// What is said of a file that the project opened from it does not hold all of:
+/// [`ImportWarning::of_the_run`] by a command that writes no model, and
+/// [`ImportWarning::summary`] by one that does.
+type Said = fn(&[ImportWarning]) -> Option<String>;
+
 /// Load a model file, dispatching on format. Exits on error.
 /// For systems format, also returns the visible stocks list (declaration
 /// order, original names) for filtered output.
-fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
+fn open_model(input: &InputArgs, said: Said) -> (DatamodelProject, Option<VisibleStocks>) {
     let format = resolve_input_format(input);
     let file_path = input
         .path
@@ -263,13 +268,15 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
             // `input.path` is the user's intent: `Some` for a named model file
             // (anchors the external-data root), `None` for stdin (pipe or
             // `< file`) where no data root can be inferred.
-            (open_vensim_model(input.path.as_deref(), &contents), None)
+            let opened = open_vensim_model(input.path.as_deref(), &contents);
+            (saying(opened, said), None)
         }
         InputFormat::Protobuf => (open_binary(&mut BufReader::new(bytes.as_slice())), None),
         InputFormat::Xmile => (
-            saying_what_is_lost(open_xmile_with_warnings(&mut BufReader::new(
-                bytes.as_slice(),
-            ))),
+            saying(
+                open_xmile_with_warnings(&mut BufReader::new(bytes.as_slice())),
+                said,
+            ),
             None,
         ),
         InputFormat::Systems => {
@@ -291,14 +298,15 @@ fn open_model(input: &InputArgs) -> (DatamodelProject, Option<VisibleStocks>) {
     }
 }
 
-/// The project a file opened as, once what it does not keep of the file is
-/// said on STDERR, where it is not part of any output.
-fn saying_what_is_lost(
+/// The project a file opened as, once what there is to say of the file is said on
+/// STDERR, where it is not part of any output.
+fn saying(
     opened: Result<(DatamodelProject, Vec<ImportWarning>)>,
+    said: Said,
 ) -> Result<DatamodelProject> {
     opened.map(|(project, warnings)| {
-        if let Some(summary) = ImportWarning::summary(&warnings) {
-            eprintln!("warning: {summary}");
+        if let Some(said) = said(&warnings) {
+            eprintln!("warning: {said}");
         }
         project
     })
@@ -323,7 +331,10 @@ fn saying_what_is_lost(
 /// `/dev/stdin` sentinel matters: under `simlin simulate < model.mdl`,
 /// `/dev/stdin` resolves to a regular file, so an `is_file()` check would
 /// wrongly build a provider rooted at `/dev`.
-fn open_vensim_model(path: Option<&Path>, contents: &str) -> Result<datamodel::Project> {
+fn open_vensim_model(
+    path: Option<&Path>,
+    contents: &str,
+) -> Result<(DatamodelProject, Vec<ImportWarning>)> {
     match path {
         Some(model_path) => {
             // A bare filename (e.g. `model.mdl`) has an empty parent; its data
@@ -333,13 +344,10 @@ fn open_vensim_model(path: Option<&Path>, contents: &str) -> Result<datamodel::P
                 _ => Path::new("."),
             };
             let provider = FilesystemDataProvider::new(base_dir);
-            saying_what_is_lost(open_vensim_with_data_and_warnings(
-                contents,
-                Some(&provider),
-            ))
+            open_vensim_with_data_and_warnings(contents, Some(&provider))
         }
         // stdin (pipe or `< file`): no model path to anchor a data root.
-        None => saying_what_is_lost(open_vensim_with_warnings(contents)),
+        None => open_vensim_with_warnings(contents),
     }
 }
 
@@ -807,7 +815,7 @@ fn main() {
             no_output,
             ltm,
         } => {
-            let (project, visible) = open_model(&input);
+            let (project, visible) = open_model(&input, ImportWarning::of_the_run);
             let Ran {
                 results, stopped, ..
             } = simulate(&project, ltm);
@@ -826,7 +834,7 @@ fn main() {
             model_only,
             output,
         } => {
-            let (project, _) = open_model(&input);
+            let (project, _) = open_model(&input, ImportWarning::summary);
 
             let buf: Vec<u8> = match to {
                 OutputFormat::Xmile => match to_xmile(&project) {
@@ -867,7 +875,7 @@ fn main() {
             write_output(output, &buf);
         }
         Command::Equations { input, output } => {
-            let (project, _) = open_model(&input);
+            let (project, _) = open_model(&input, ImportWarning::of_the_run);
             write_output(output, latex_of(&project).as_bytes());
         }
         Command::Render {
@@ -876,7 +884,7 @@ fn main() {
             model,
             output,
         } => {
-            let (project, _) = open_model(&input);
+            let (project, _) = open_model(&input, ImportWarning::of_the_run);
             let buf = render_diagram(&project, &model, &to)
                 .unwrap_or_else(|err| die!("error rendering model '{}': {}", model, err));
             write_output(output, &buf);
@@ -886,7 +894,7 @@ fn main() {
             reference,
             ltm,
         } => {
-            let (project, visible) = open_model(&input);
+            let (project, visible) = open_model(&input, ImportWarning::of_the_run);
             let reference_data = read_reference(&reference).unwrap_or_else(|why| die!("{}", why));
             let Ran {
                 results, stopped, ..
@@ -1103,7 +1111,7 @@ mod open_vensim_model_tests {
         let contents = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("failed to read fixture {}: {e}", path.display()));
 
-        let project = open_vensim_model(Some(path), &contents)
+        let (project, _) = open_vensim_model(Some(path), &contents)
             .unwrap_or_else(|e| panic!("open_vensim_model failed: {e}"));
 
         let results = run_to_first_row(&project);
@@ -1420,7 +1428,7 @@ mod diagnostic_reporting_tests {
     /// a file whose delays are on none, and a delay that is on one.
     #[test]
     fn a_model_that_one_compiler_makes_has_its_loops() {
-        let of_file = open_model(&InputArgs {
+        let input = InputArgs {
             path: Some(
                 concat!(
                     env!("CARGO_MANIFEST_DIR"),
@@ -1429,7 +1437,8 @@ mod diagnostic_reporting_tests {
                 .into(),
             ),
             format: None,
-        });
+        };
+        let of_file = open_model(&input, ImportWarning::of_the_run);
         let project = simlin_engine::test_common::TestProject::new("delayed")
             .with_sim_time(0.0, 40.0, 0.25)
             .stock("level", "10", &["growth"], &[], None)

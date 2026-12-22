@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 from ._clib import ffi, lib  # type: ignore[import-not-found]
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .errors import ErrorDetail
 
 # Lock protecting module-level mutable state (_finalizer_refs).
@@ -405,25 +407,59 @@ def serialize_mdl(project_ptr: Any) -> tuple[bytes, list[ErrorDetail]]:
     Raises:
         SimlinRuntimeError: If the project cannot be expressed as MDL
     """
+    return _text_and_warnings(
+        "Project MDL serialization",
+        lambda *out: lib.simlin_project_serialize_mdl(project_ptr, *out),
+    )
+
+
+def save_into_xmile(project_ptr: Any, original: bytes) -> tuple[bytes, list[ErrorDetail]]:
+    """Save a project into the XMILE file it was opened from.
+
+    The text returned is ``original`` changed where the project was edited and
+    nowhere else, so what no project keeps of a file (interface pages, styles,
+    comments) stays; a project that was not edited gives back the same bytes.
+    When the edits cannot be made in ``original``, or it is not a file a
+    project opens from, the project is written alone and the first warning says
+    so and what that leaves out.
+
+    Args:
+        project_ptr: Pointer to a SimlinProject
+        original: The bytes the file holds now
+
+    Returns:
+        ``(text, warnings)``: the bytes to put in the file, and what is to be
+        said of them, as :func:`serialize_mdl` returns it
+
+    Raises:
+        SimlinRuntimeError: If the project cannot be written as XMILE
+    """
+    return _text_and_warnings(
+        "Save into XMILE file",
+        lambda *out: lib.simlin_project_save_into(
+            project_ptr, lib.SIMLIN_SAVE_FORMAT_XMILE, original, len(original), *out
+        ),
+    )
+
+
+def _text_and_warnings(
+    what: str, write: Callable[[Any, Any, Any, Any], None]
+) -> tuple[bytes, list[ErrorDetail]]:
+    """The bytes and the warnings of a writer that takes, last, where to put
+    its buffer, the buffer's length, its warnings and its error."""
     output_ptr = ffi.new("uint8_t **")
     output_len_ptr = ffi.new("uintptr_t *")
     out_collected_errors_ptr = ffi.new("SimlinError **")
     err_ptr = ffi.new("SimlinError **")
 
-    lib.simlin_project_serialize_mdl(
-        project_ptr,
-        output_ptr,
-        output_len_ptr,
-        out_collected_errors_ptr,
-        err_ptr,
-    )
+    write(output_ptr, output_len_ptr, out_collected_errors_ptr, err_ptr)
     warnings_ptr = out_collected_errors_ptr[0]
     try:
         # On a hard error the engine leaves output_ptr NULL (simlin_free of
         # NULL is a no-op) and no warnings handle, so both frees below are
         # unconditional and cover every exit, including extract_error_details
         # raising.
-        check_out_error(err_ptr, "Project MDL serialization")
+        check_out_error(err_ptr, what)
         warnings: list[ErrorDetail] = []
         if warnings_ptr != ffi.NULL:
             warnings = extract_error_details(warnings_ptr)
@@ -632,6 +668,7 @@ __all__ = [
     "render_png",
     "render_svg",
     "replace_contents",
+    "save_into_xmile",
     "serialize_json",
     "serialize_mdl",
     "string_to_c",

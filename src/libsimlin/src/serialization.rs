@@ -391,9 +391,113 @@ pub unsafe extern "C" fn simlin_project_serialize_mdl(
     store_warnings(
         out_collected_errors,
         "MDL export",
-        warnings.into_iter().map(|w| w.message),
+        warnings
+            .into_iter()
+            .map(|w| (SimlinErrorKind::Model, w.message)),
         None,
     );
+}
+
+/// Save a project into the file it was opened from
+///
+/// Writes the project into `original`, the bytes the file holds, and returns the
+/// bytes to put there: the file as it was but where the project was edited, so
+/// what no project keeps of a file (`simlin_import_losses`: interface pages,
+/// styles, comments, the way an equation is laid out) stays. A project that was
+/// not edited gives back the same bytes. `simlin_project_serialize_xmile` writes
+/// a file from the project alone.
+///
+/// `format` is the file's, as `SimlinSaveFormat` numbers them: `Xmile` (1). A
+/// save into a file of another format is refused with `Generic`.
+///
+/// The result is read back before it is returned. When the edits cannot be made
+/// in the file, or `original` is none a project opens from, the project is
+/// written alone, and the file has lost what no project keeps of it. What is said
+/// of the file is on `out_collected_errors` (NULL when there is nothing to say,
+/// and NULL may be passed to discard it), each a `Warning`-severity detail as
+/// `simlin_project_serialize_mdl` reports them:
+/// - first, of kind `Project`, that it was written alone, which a host tells a
+///   person at every save it is true of: `the file was written anew, because the
+///   edit could not be made in it as it stood; 12 graphs in this file are not kept`;
+/// - of kind `Model`, each part of the file that still names a variable the model
+///   has no more, which stays true from save to save.
+///
+/// The project keeps nothing of the file: a host gives the bytes that are there
+/// now, which it has to read to know that nobody else changed them.
+///
+/// Caller must free the output buffer with `simlin_free`.
+///
+/// # Safety
+/// - `project` must be a valid pointer to a SimlinProject
+/// - `original` must be a valid pointer to at least `original_len` bytes
+/// - `out_buffer` and `out_len` must be valid pointers
+/// - `out_collected_errors` may be null
+/// - `out_error` may be null
+#[no_mangle]
+pub unsafe extern "C" fn simlin_project_save_into(
+    project: *mut SimlinProject,
+    format: u32,
+    original: *const u8,
+    original_len: usize,
+    out_buffer: *mut *mut u8,
+    out_len: *mut usize,
+    out_collected_errors: *mut *mut SimlinError,
+    out_error: *mut *mut SimlinError,
+) {
+    clear_out_error(out_error);
+    if !out_collected_errors.is_null() {
+        *out_collected_errors = ptr::null_mut();
+    }
+    if out_buffer.is_null() || out_len.is_null() || original.is_null() {
+        store_error(
+            out_error,
+            SimlinError::new(SimlinErrorCode::Generic)
+                .with_message("original and the output pointers must not be NULL"),
+        );
+        return;
+    }
+    *out_buffer = ptr::null_mut();
+    *out_len = 0;
+
+    if ffi::SimlinSaveFormat::try_from(format) != Ok(ffi::SimlinSaveFormat::Xmile) {
+        store_error(
+            out_error,
+            SimlinError::new(SimlinErrorCode::Generic).with_message(format!(
+                "a project is saved into a file of XMILE (1) alone, not of format {format}"
+            )),
+        );
+        return;
+    }
+    let proj = ffi_try!(out_error, require_project(project));
+    // Bytes that are no text are no file a project opens from, as "" is none.
+    let original = std::slice::from_raw_parts(original, original_len);
+    let original = std::str::from_utf8(original).unwrap_or_default();
+    let datamodel = proj.datamodel.lock().unwrap().shared();
+    let saved = match simlin_formats::save_into_xmile(original, &datamodel) {
+        Ok(saved) => saved,
+        Err(err) => {
+            store_error(
+                out_error,
+                SimlinError::new(SimlinErrorCode::from(err.code))
+                    .with_message(format!("failed to export XMILE: {err}")),
+            );
+            return;
+        }
+    };
+    if !write_bytes_to_ffi_output(
+        saved.text.as_bytes(),
+        out_buffer,
+        out_len,
+        out_error,
+        "XMILE",
+    ) {
+        return;
+    }
+    let of_the_file = |why| (SimlinErrorKind::Project, why);
+    let anew = saved.written_anew.into_iter().map(of_the_file);
+    let warnings = saved.warnings.into_iter();
+    let said = anew.chain(warnings.map(|w| (SimlinErrorKind::Model, w.message)));
+    store_warnings(out_collected_errors, "XMILE export", said, None);
 }
 
 /// Check whether saving a project in a format keeps what its model means

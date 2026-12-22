@@ -151,6 +151,10 @@ pub struct MeaningChange {
 /// the project is saved, the save is read back, and the two are compared
 /// (see the module docs). Empty when the save keeps the model's meaning.
 ///
+/// The answer is for a save into the XMILE file the project was opened from as
+/// well: `simlin_formats::save_into_xmile` returns nothing that reads back
+/// otherwise than what is written of the project alone does.
+///
 /// Err only when the format cannot hold the project at all, which the
 /// format's writer reports (MDL holds one model, for example). A save that
 /// does not read back is a change.

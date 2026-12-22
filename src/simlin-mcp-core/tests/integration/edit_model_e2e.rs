@@ -422,15 +422,13 @@ async fn mdl_set_loop_name_warns_that_the_name_was_dropped() {
     );
 }
 
-/// A REAL save is pre-flighted too, not just a dry run: removing the binding
-/// aux of a multi-output macro invocation leaves a cluster the MDL writer
-/// cannot reconstruct, which is one of its hard errors. The edit must come
-/// back as a `Validation` error carrying the writer's verdict (`MDL export:`
-/// prefix), never a `WriteError` from an attempted save, and the file must
-/// be byte-identical -- the store was never asked to persist it. Moving the
-/// pre-flight inside the dry-run branch turns this test red.
+/// Removing the binding aux of a multi-output macro invocation leaves a cluster
+/// the MDL writer cannot reconstruct, which is one of its hard errors. The edit
+/// comes back as a `Validation` error carrying the writer's verdict (`MDL
+/// export:` prefix), on a dry run as on a real one, and the file is
+/// byte-identical.
 #[tokio::test]
-async fn mdl_real_save_of_an_unrepresentable_project_is_rejected_before_the_write() {
+async fn an_edit_an_mdl_file_cannot_hold_is_rejected_before_the_write() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("macro.mdl");
     std::fs::copy(
@@ -443,26 +441,28 @@ async fn mdl_real_save_of_an_unrepresentable_project_is_rejected_before_the_writ
     .expect("copy fixture");
     let original = std::fs::read(&path).unwrap();
 
-    let input = EditModelInput {
-        project_path: path.to_str().unwrap().to_string(),
-        model_name: None,
-        dry_run: None,
-        sim_specs: None,
-        operations: Some(vec![EditOperation::RemoveVariable(RemoveVariableInput {
-            name: "total".into(),
-        })]),
-    };
-    match edit_model(&TestFileSystemAccess, input).await {
-        Err(AccessError::Validation { errors }) => {
-            assert!(
-                errors
-                    .iter()
-                    .any(|e| e.message.starts_with("MDL export:") && e.code == "generic"),
-                "the writer's verdict must be the validation error: {errors:?}"
-            );
+    for dry_run in [true, false] {
+        let input = EditModelInput {
+            project_path: path.to_str().unwrap().to_string(),
+            model_name: None,
+            dry_run: Some(dry_run),
+            sim_specs: None,
+            operations: Some(vec![EditOperation::RemoveVariable(RemoveVariableInput {
+                name: "total".into(),
+            })]),
+        };
+        match edit_model(&TestFileSystemAccess, input).await {
+            Err(AccessError::Validation { errors }) => {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.starts_with("MDL export:") && e.code == "generic"),
+                    "the writer's verdict must be the validation error: {errors:?}"
+                );
+            }
+            Err(other) => panic!("expected Validation, got {other:?}"),
+            Ok(_) => panic!("an unrepresentable .mdl edit must be rejected"),
         }
-        Err(other) => panic!("expected Validation (pre-flight), got {other:?}"),
-        Ok(_) => panic!("an unrepresentable .mdl edit must be rejected"),
     }
     assert_eq!(
         std::fs::read(&path).unwrap(),
@@ -963,4 +963,141 @@ async fn edit_model_reports_a_loop_through_many_variables() {
         .map(|l| l.variables.len())
         .max();
     assert!(longest >= Some(51), "{longest:?}");
+}
+
+/// Runs an edit of a file, given as an agent gives it, and returns what is said of
+/// the file and the lines it lost and gained.
+async fn edit_file(
+    path: &Path,
+    dry_run: bool,
+    operation: serde_json::Value,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let before = std::fs::read_to_string(path).unwrap();
+    let input = serde_json::json!({
+        "projectPath": path,
+        "dryRun": dry_run,
+        "operations": [operation],
+    });
+    let input = serde_json::from_value(input).unwrap();
+    let answer = edit_model(&TestFileSystemAccess, input).await.unwrap();
+    let said = answer.warnings.into_iter().map(|w| w.message);
+    let said = said.filter(|m| m.starts_with("XMILE export:") || m.starts_with("import:"));
+    let after = std::fs::read_to_string(path).unwrap();
+    let beyond = |a: &str, b: &str| {
+        let others: std::collections::HashSet<&str> = b.lines().collect();
+        let new = a.lines().filter(|line| !others.contains(line));
+        new.map(|line| line.trim().to_string()).collect()
+    };
+    (
+        said.collect(),
+        beyond(&before, &after),
+        beyond(&after, &before),
+    )
+}
+
+/// An agent's edit of a Stella file with a page of controls changes what it edits,
+/// and the agent is told of nothing but what it should look at: a graph of a
+/// variable which is gone.
+#[tokio::test]
+async fn an_edit_of_a_stella_file_changes_only_what_it_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.stmx");
+    let text = r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0" xmlns:isee="http://iseesystems.com/XMILE">
+	<sim_specs method="Euler" isee:sim_duration="1.5"><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+	<model>
+		<variables>
+			<aux name="baseline\ncontacts">
+				<eqn>1 {what we guess}</eqn>
+				<units>Per Day</units>
+				<isee:range min="0" max="5"/>
+			</aux>
+			<aux name="all contacts">
+				<eqn>baseline_contacts * 2</eqn>
+			</aux>
+		</variables>
+		<views>
+			<view type="stock_flow">
+				<aux color="blue" x="50" y="50" name="baseline\ncontacts"/>
+				<aux x="150" y="50" name="all contacts"/>
+				<connector uid="1" angle="0">
+					<from>baseline_contacts</from>
+					<to>all_contacts</to>
+				</connector>
+			</view>
+			<view type="interface">
+				<slider x="1" y="1"><entity name="baseline_contacts"/></slider>
+				<graph x="1" y="99"><plot index="0"><entity name="all_contacts"/></plot></graph>
+			</view>
+		</views>
+	</model>
+</xmile>
+"#;
+    std::fs::write(&path, text).unwrap();
+    let none = Vec::<String>::new;
+
+    let equation = |equation: &str| {
+        let upsert = serde_json::json!({
+            "name": "baseline\\ncontacts", "equation": equation, "units": "Per Day",
+        });
+        serde_json::json!({ "upsertAuxiliary": upsert })
+    };
+    // An edit to what it already says is none.
+    let same = edit_file(&path, false, equation("1 {what we guess}")).await;
+    assert_eq!(same, (none(), none(), none()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    let (said, lost, new) = edit_file(&path, false, equation("1.25 {what we know}")).await;
+    assert_eq!(said, none());
+    assert_eq!(lost, ["<eqn>1 {what we guess}</eqn>"]);
+    assert_eq!(new, ["<eqn>1.25 {what we know}</eqn>"]);
+
+    let remove = serde_json::json!({ "removeVariable": { "name": "all contacts" } });
+    for dry_run in [true, false] {
+        let (said, _, new) = edit_file(&path, dry_run, remove.clone()).await;
+        let told = "XMILE export: the model has no 'all_contacts' any more, and 1 graph in the \
+                    file still names it";
+        assert_eq!(said, [told], "{dry_run}");
+        assert_eq!(new, none());
+    }
+    let left = std::fs::read_to_string(&path).unwrap();
+    assert!(!left.contains("<aux name=\"all contacts\""));
+    assert!(left.contains("<slider ") && left.contains("<isee:range "));
+}
+
+/// Where an edit cannot be made in the file, the answer says that it was written
+/// anew and what that leaves out, which a dry run says before.
+#[tokio::test]
+async fn an_edit_that_writes_a_file_anew_says_what_that_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.stmx");
+    std::fs::write(
+        &path,
+        r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
+<sim_specs><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
+<macro name="twice"><parm>x</parm><eqn>x * 2</eqn></macro>
+<model><variables><aux name="a"><eqn>twice(1)</eqn></aux></variables>
+<views><view><aux x="1" y="1" name="a"/><text_box>note</text_box></view></views></model></xmile>"#,
+    )
+    .unwrap();
+    for dry_run in [true, false] {
+        let edit = serde_json::json!({
+            "projectPath": path,
+            "modelName": "twice",
+            "dryRun": dry_run,
+            "operations": [{ "upsertAuxiliary": { "name": "twice", "equation": "x + x" } }],
+        });
+        let edit = serde_json::from_value(edit).unwrap();
+        let answer = edit_model(&TestFileSystemAccess, edit).await.unwrap();
+        let said: Vec<&str> = answer.warnings.iter().map(|w| &w.message[..]).collect();
+        assert_eq!(
+            said,
+            [
+                "XMILE export: the file was written anew, because the edit could not be made in it \
+                 as it stood; 1 text box in this file is not kept"
+            ],
+            "{dry_run}"
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.contains("note"), dry_run);
+    }
 }

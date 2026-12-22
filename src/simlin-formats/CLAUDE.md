@@ -10,8 +10,9 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
 
 - `compat.rs` is the top-level entry: `open_xmile`, `open_vensim`, `open_vensim_with_data`, `open_systems`, `to_xmile`, `to_mdl`, `to_systems`.
   `open_xmile_with_warnings` and `open_vensim_with_warnings` (`open_vensim_with_data_and_warnings` for a file whose data references need a `DataProvider`: the MDL report is made as the file is converted, which fails on a reference it cannot resolve) open the same project and also return an `ImportWarning` for each kind of thing the file holds that the project does not keep (`import_losses.rs` holds the type and the wording both readers share: `29 comments on view 'View 1' are not kept, such as ...`).
-  A host shows a person `ImportWarning::summary`: each warning that changes how the model runs (`changes_the_run`), whole, then the rest counted by kind.
-  The CLI prints it on STDERR, pysimlin raises it as a `RuntimeWarning` when it opens a file, and MCP puts it in its answers.
+  A host that will write another file from the project shows a person `ImportWarning::summary`: each warning that changes how the model runs (`changes_the_run`), whole, then the rest counted by kind.
+  One that saves into the file, or writes nothing, shows `ImportWarning::of_the_run`, since the file keeps the rest.
+  The CLI prints either on STDERR, pysimlin raises it as a `RuntimeWarning`, and MCP puts it in its answers.
   A file that holds no model (an XMILE file with no `<model>`, a Vensim file with no equations, a systems file with no stocks) is refused, since every part of those formats may be left out and any other file would open as an empty project.
 - `xmile/` reads and writes XMILE with `simlin:` vendor extensions for element mappings, data sources, EXCEPT metadata, and multi-output macro invocations.
   Two contracts the XMILE writer keeps: every attribute it emits goes through `push_attribute`, and a newline inside a name is spelled as the two-character XMILE escape `\n` (the datamodel's stored form, which Stella also writes), never a raw newline -- XML attribute normalization would read one back as a space; only the free-text attributes decode the escape (`decode_free_text_attribute`).
@@ -22,6 +23,19 @@ Design references: [MDL parser](/docs/design/mdl-parser.md), [VDF format](/docs/
   A `method` is a list of integration methods, the first of which that Simlin has is the one a file runs by (`sim_method_from_attribute`, XMILE 1.0 section 3.4.1); a list with none runs by Euler's method and is reported.
   A file STELLA 10 wrote is in a draft of XMILE that holds a model's variables in the `<model>` itself, not in a `<variables>` (`Model::draft_stocks` and its siblings); they are read, and where they are drawn is reported as not kept.
   The pass holds no recursion, reads only as deep into an unread element as a label needs (`LABEL_DEPTH`), and leaves out of a label whatever does not unescape, so ill-formed or deeply nested content the read skips is counted without examples.
+- A project is saved into the file it was opened from by `save_into_xmile` (`xmile/save_into.rs`), which changes the file where the project was edited and nowhere else; `to_xmile` writes one from the project alone.
+  Nothing about the file is kept in a project: the caller gives the text, and `Saved` (`saved.rs`) is the text to write, what to tell a person of it, and why it was written anew when it was.
+  `xmile/merge.rs` walks three texts side by side: the file, what the writer makes of the project the file holds, and what it makes of the edited one.
+  Where the last two are alike the file keeps its bytes, where they differ it takes the edit, and what only the file has stays, so no list of what is not read is kept anywhere.
+  The result is read back and must be written as the edited project is, but for the rounding of a place in a drawing (a box with a size is placed by its corner); a save that cannot be made so is the project written alone, and says so.
+  That check sees what the writer writes, so the writer writes all that the reader reads (`roundtrip.rs` in simlin-tests holds it to the corpus); a field that is read and not written would be an edit lost without a word.
+  Isee's provenance is the exception, read and never written (`ai_state`, and the file's AI information): it is signed, and what the file has of it is left alone.
+  What a project holds and XMILE has no place for is lost in any XMILE: a view's font, its lettered polarity and the part of it in sight, and a non-negative auxiliary.
+  `xmile/source.rs` says where each part of an XML text is, by the parser the reader reads with.
+  `xmile/as_in_file.rs` gives the writer's texts what the reader does not keep of the file's names, a ghost's number and the letters of a dimension, and lists the features a file uses (XMILE section 2.2.1) where the file does, in an `<options>` or in Stella's `<smile>`.
+  `renames.rs` tells a rename from a variable deleted and another made, by what equations read in the place of another or what is drawn in one place and computes the same; a variable that nothing reads and no view draws is not told.
+  `xmile/mentions.rs` follows a rename to where only the file's own tool reads the name, a graph on an interface page, and warns of a name that no variable has any more.
+  `saves_into_xmile.rs` in simlin-tests edits every thing in every XMILE file of the corpus and holds each save to all of this.
 - `mdl/` is the native Vensim parser and writer (`lexer` -> `normalizer` -> `parser` -> `reader`, `mdl/convert/`, `mdl/view/`, `writer.rs`); `mdl/xmile_compat.rs` formats expressions, and its restructuring arms for builtin-named calls run before macro resolution, so a like-named macro cannot shadow them.
   `vdf.rs` and `vdf/` read Vensim binary data files; the readers are total on arbitrary bytes.
 - `serde.rs` maps the datamodel to and from `project_io.proto`, the form the web app's database stores, so the schema only ever gains fields and an absent field reads as the project read without it.

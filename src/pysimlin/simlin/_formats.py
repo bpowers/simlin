@@ -46,8 +46,9 @@ _PathLike = Union[str, Path]
 class FileFormat(enum.Enum):
     """An on-disk model format pysimlin can read and write.
 
-    ``XMILE`` and ``MDL`` are regenerated (not byte-preserved) on save, as
-    everywhere else in the repo; ``NATIVE_JSON`` is Simlin's own JSON
+    An ``XMILE`` file changes on save only where the model was edited
+    (:data:`SAVED_INTO`), and an ``MDL`` file is written anew, as everywhere
+    else in the repo; ``NATIVE_JSON`` is Simlin's own JSON
     (pretty-printed for git-friendly diffs); ``SDAI_JSON`` is the SD-AI
     interchange format; ``PROTOBUF`` is the binary datamodel encoding.
     """
@@ -58,6 +59,10 @@ class FileFormat(enum.Enum):
     SDAI_JSON = "sd-ai"
     PROTOBUF = "protobuf"
 
+
+SAVED_INTO: frozenset[FileFormat] = frozenset({FileFormat.XMILE})
+"""The formats a project is saved in by changing its file where it was edited,
+so that the file keeps what no project does."""
 
 _XMILE_SUFFIXES = frozenset({".stmx", ".xmile", ".xml"})
 _MDL_SUFFIXES = frozenset({".mdl", ".vpm"})
@@ -237,6 +242,7 @@ WRITABLE_SUFFIXES: frozenset[str] = (
 
 
 __all__ = [
+    "SAVED_INTO",
     "WRITABLE_SUFFIXES",
     "FileFormat",
     "format_for_suffix",
