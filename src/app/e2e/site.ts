@@ -75,16 +75,33 @@ export class Site {
       json(USER);
       return;
     }
+    const body = (then: (sent: unknown) => void): void => {
+      const parts: Buffer[] = [];
+      request.on('data', (part: Buffer) => parts.push(part));
+      request.on('end', () => then(JSON.parse(Buffer.concat(parts).toString())));
+    };
+    // Only projects that are imported: the server makes an empty one itself.
+    if (url === '/api/projects' && request.method === 'POST') {
+      body((sent) => {
+        const { projectName, projectPB } = sent as { projectName: string; projectPB?: string };
+        if (projectPB === undefined) {
+          json({ error: 'no model was sent' }, 400);
+          return;
+        }
+        const name = projectName.replace(/\s/g, '-').toLowerCase();
+        this.projects.set(name, { data: new Uint8Array(Buffer.from(projectPB, 'base64')), version: 1 });
+        json({ id: `me/${name}` });
+      });
+      return;
+    }
     const project = this.projects.get(/^\/api\/projects\/me\/(.+)$/.exec(url)?.[1] ?? '');
     if (project !== undefined) {
       if (request.method === 'GET') {
         json({ pb: Buffer.from(project.data).toString('base64'), version: project.version });
         return;
       }
-      const parts: Buffer[] = [];
-      request.on('data', (part: Buffer) => parts.push(part));
-      request.on('end', () => {
-        const saved = JSON.parse(Buffer.concat(parts).toString()) as { currVersion: number; projectPB: string };
+      body((sent) => {
+        const saved = sent as { currVersion: number; projectPB: string };
         // As the server does (src/server/api.ts): only over the version it has.
         if (saved.currVersion !== project.version) {
           json({ error: 'error saving model: changes based on old version. refresh page to reload' }, 409);
@@ -161,8 +178,14 @@ export class Site {
     return json.models[0];
   }
 
-  /** Opens a project in the app, and lets nothing go out to anywhere else. Without runs, no results are drawn. */
+  /** Opens a project in the app. Without runs, no results are drawn. */
   async open(page: Page, name: string, { runs = true } = {}): Promise<void> {
+    await this.visit(page, `/me/${name}`, { runs });
+    await expect(page.locator('.simlin-canvas canvas')).toBeVisible({ timeout: 60_000 });
+  }
+
+  /** Has the app show the page at a path, and lets nothing go out to anywhere else. */
+  async visit(page: Page, at: string, { runs = true } = {}): Promise<void> {
     await page.route('**', (route) =>
       /^(data|blob):/.test(route.request().url()) || route.request().url().startsWith(this.url)
         ? route.continue()
@@ -191,8 +214,7 @@ export class Site {
         }
       } as typeof post;
     }, runs);
-    await page.goto(`${this.url}/me/${name}`);
-    await expect(page.locator('.simlin-canvas canvas')).toBeVisible({ timeout: 60_000 });
+    await page.goto(`${this.url}${at}`);
   }
 }
 

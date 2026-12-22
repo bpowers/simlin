@@ -4,6 +4,9 @@
 
 import { describe, test, expect, rs } from '@rstest/core';
 
+import * as fs from 'fs';
+import * as path from 'path';
+
 import * as React from 'react';
 import { render, fireEvent, screen } from '@testing-library/react';
 import TextField from '../components/TextField';
@@ -148,5 +151,21 @@ describe('TextField', () => {
       );
       expect(screen.getByTestId('text-field').getAttribute('aria-describedby')).toBe('external-error');
     });
+  });
+
+  // In a host's dark theme, which is set by the tokens and not the browser's
+  // colour scheme, a field left to itself is black on black.
+  test.each([
+    ['.outlinedInput', '--color-text-primary'],
+    ['.standardInput', '--color-text-primary'],
+    ['.outlinedInput:disabled', '--color-text-muted'],
+    ['.standardInput:disabled', '--color-text-muted'],
+  ])("what is typed is in the theme's colour (%s)", (selector, token) => {
+    const file = path.join(__dirname, '..', 'components', 'TextField.module.css');
+    const css = fs.readFileSync(file, 'utf-8').replace(/\/\*[^]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].filter(([, selectors]) =>
+      selectors.split(',').some((s) => s.trim() === selector),
+    );
+    expect(rules.map(([, , body]) => body).join()).toContain(` color: var(${token});`);
   });
 });
