@@ -254,7 +254,7 @@ mod tests {
 
         // What is transposed is grouped here too, and has no operator before it.
         assert_eq!(
-            "\\htmlData{eqnloc=1_8}{(\\htmlData{eqnloc=1_6}{\\htmlData{eqnloc=1_2}{\\mathrm{a}} \\htmlData{oploc=2_5}{+} \\htmlData{eqnloc=5_6}{\\mathrm{b}}})^T}",
+            "\\htmlData{eqnloc=0_8}{(\\htmlData{eqnloc=1_6}{\\htmlData{eqnloc=1_2}{\\mathrm{a}} \\htmlData{oploc=2_5}{+} \\htmlData{eqnloc=5_6}{\\mathrm{b}}})^T}",
             render("(a + b)'")
         );
 

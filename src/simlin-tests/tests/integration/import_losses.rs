@@ -61,7 +61,16 @@ fn world3_reports_its_sketch_content_view_by_view() {
 fn a_flow_that_becomes_a_plain_variable_reports_its_pipe() {
     let path = "test/test-models/tests/subscript_switching/subscript_switching.mdl";
     let source = fs::read_to_string(resolve_path(path)).unwrap();
-    let (_, warnings) = open_vensim_with_warnings(&source).unwrap();
+    // One of the flows with an element more than the stock, which then has a net
+    // flow of the two.
+    let wider = source
+        .replace(
+            "dummy:\n\tc1, c2, c3, c4, c5",
+            "dummy:\n\tc1, c2, c3, c4, c5, c6",
+        )
+        .replace(";\n", ", 0;\n");
+    assert_eq!(open_vensim_with_warnings(&source).unwrap().1, []);
+    let (_, warnings) = open_vensim_with_warnings(&wider).unwrap();
     let messages: Vec<&str> = warnings.iter().map(|w| w.message.as_str()).collect();
     assert_eq!(
         messages,

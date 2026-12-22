@@ -4,14 +4,14 @@
 
 //! End-to-end contract for a variable whose canonical name collides with an
 //! equation-language KEYWORD (`if`, `then`, `else`, `not`, `mod`, `and`, `or`,
-//! `nan` -- `lexer::KEYWORDS`).
+//! `nan` -- `simlin_base::parse::is_keyword`).
 //!
 //! Neither XMILE nor Vensim reserves those words as variable names, and
 //! canonicalization preserves them, so such a variable reaches the compiler
-//! intact from an ordinary file. But `lexer::identifierish` resolves a bare word
-//! against the keyword table BEFORE falling back to `Ident`, so the variable can
-//! only ever be *referenced* double-quoted. Every producer of equation text has
-//! to agree with the lexer about that; the single predicate that decides it is
+//! intact from an ordinary file. But the parser takes a bare word for a keyword
+//! before it takes it for a name, so the variable can only ever be *referenced*
+//! double-quoted. Every producer of equation text has to agree with the parser
+//! about that; the single predicate that decides it is
 //! `ast::needs_quoting`, which had no keyword clause until GH #976.
 //!
 //! What that cost: `patch`'s rename reprints every dependent equation through
@@ -36,7 +36,7 @@ use simlin_edit::patch::apply_patch;
 
 /// The equation-language keywords in their `name=` spelling.
 ///
-/// Deliberately a literal list rather than a read of `lexer::KEYWORDS`: these
+/// Deliberately a literal list rather than the parser's own: these
 /// tests are the independent side of the contract, and a fixture derived from
 /// the table under test could not notice that table losing an entry.
 const KEYWORD_NAMES: [&str; 8] = ["if", "then", "else", "not", "mod", "and", "or", "nan"];
@@ -438,14 +438,11 @@ fn renaming_to_an_unspellable_name_is_refused() {
     assert_compiles_clean(&project, "the model renamed to `x$y`");
 }
 
-/// Every zero-argument builtin's name and alias, from the signature table, so
-/// a builtin added there has a row in the two tests below.
+/// Every zero-argument builtin's name, from the table of functions, so one added
+/// there has a row in the two tests below.
 fn nullary_builtin_names() -> Vec<&'static str> {
-    simlin_base::builtins::BuiltinSig::ALL
-        .iter()
-        .filter(|sig| sig.is_bare())
-        .flat_map(simlin_base::builtins::BuiltinSig::names)
-        .collect()
+    let bare = simlin_base::function::Function::ALL.iter();
+    bare.filter(|f| f.is_bare()).map(|f| f.name()).collect()
 }
 
 /// The second family of names with two readings: a zero-argument builtin's

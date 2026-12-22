@@ -9,6 +9,8 @@ use std::sync::Arc;
 use std::{error, result};
 
 use crate::ast::Loc;
+use crate::names::PATH;
+use crate::parse::ParseError;
 
 // Legacy type aliases - to be deprecated
 pub type DimensionName = String;
@@ -72,6 +74,8 @@ pub struct CanonicalDimensionName(Arc<str>);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CanonicalElementName(Arc<str>);
 
+/// What kind of thing is wrong. Hosts know these by their numbers (`SimlinErrorCode`
+/// of the C API), so one that nothing gives keeps its place.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
     NoError,      // will never be produced
@@ -414,6 +418,17 @@ impl EquationError {
     }
 }
 
+impl From<ParseError> for EquationError {
+    fn from(wrong: ParseError) -> Self {
+        let Loc { start, end } = wrong.span.into();
+        let code = match wrong.is_unfinished {
+            true => ErrorCode::UnrecognizedEof,
+            false => ErrorCode::UnrecognizedToken,
+        };
+        EquationError::detailed(code, start, end, wrong.message)
+    }
+}
+
 impl fmt::Display for EquationError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.details {
@@ -504,7 +519,6 @@ pub type Result<T> = result::Result<T, Error>;
 /// `canonical_to_source`) maps it back to `.` so all user-facing/serialized
 /// output is byte-identical to before.
 pub(crate) const LITERAL_PERIOD_SENTINEL: char = '\u{2024}';
-const LITERAL_PERIOD_SENTINEL_STR: &str = "\u{2024}";
 
 /// Inverse of the period handling in [`canonicalize`]: map both the module
 /// separator (`·`) and the literal-period sentinel back to `.` for source /
@@ -552,21 +566,47 @@ pub fn canonicalize(name: &str) -> Cow<'_, str> {
 }
 
 /// The canonical form of a trimmed name, whether or not it is in it already.
-fn rewritten(trimmed: &str) -> String {
-    let mut canonical = String::with_capacity(trimmed.len());
-    for part in IdentifierPartIterator::new(trimmed) {
-        let quoted = part.len() >= 2 && part.starts_with('"') && part.ends_with('"');
-        let part = if quoted {
-            // A period that is part of the name.
-            part[1..part.len() - 1].replace('.', LITERAL_PERIOD_SENTINEL_STR)
-        } else {
-            // One between a module and its variable.
-            part.replace('.', "·")
+fn rewritten(mut rest: &str) -> String {
+    let mut out = String::with_capacity(rest.len());
+    while !rest.is_empty() {
+        // The next part of it that is in quotes, or that is not. A quote that
+        // is never closed is a character.
+        let closing = rest.strip_prefix('"').and_then(|inside| {
+            let mut quotes = inside.match_indices('"').map(|(at, _)| at);
+            let closes = quotes.find(|&at| !inside[..at].ends_with('\\'));
+            closes.or_else(|| inside.strip_suffix('"').map(str::len))
+        });
+        let (part, end) = match closing {
+            Some(n) => (&rest[1..n + 1], n + 2),
+            None => {
+                let end = rest.find('"').filter(|&at| at > 0);
+                let end = end.unwrap_or(rest.len());
+                (&rest[..end], end)
+            }
         };
-        let part = part.replace("\\\\", "\\");
-        canonical.push_str(&replace_whitespace_with_underscore(&part).to_lowercase());
+        rewrite_part(part, closing.is_some(), &mut out);
+        rest = &rest[end..];
     }
-    canonical
+    out
+}
+
+fn rewrite_part(part: &str, quoted: bool, out: &mut String) {
+    let start = out.len();
+    let escapes = part.contains('\\').then(|| part.replace("\\\\", "\\"));
+    let part = escapes.as_deref().unwrap_or(part);
+    underscored(part, out, |c| match c {
+        // A period that is part of the name, or one between a module and its
+        // variable.
+        '.' if quoted => LITERAL_PERIOD_SENTINEL,
+        '.' => PATH,
+        c => c.to_ascii_lowercase(),
+    });
+    // The small form of a letter can depend on those beside it.
+    if !part.is_ascii() {
+        let small = out[start..].to_lowercase();
+        out.truncate(start);
+        out.push_str(&small);
+    }
 }
 
 /// Join variable names for a user-facing sentence: `'a'`, `'a' and 'b'`,
@@ -1127,6 +1167,11 @@ impl CanonicalElementName {
         CanonicalElementName(canonicalize(s).into())
     }
 
+    /// Of a name that is in canonical form.
+    pub(crate) fn from_canonical(name: &str) -> Self {
+        CanonicalElementName(name.into())
+    }
+
     /// The key of a per-element equation's subscript -- `nyc`, `nyc,young`,
     /// `"a1,b1"` -- as one comma-joined string of canonical element names:
     /// the subscript is split on the commas outside double quotes, each part
@@ -1484,95 +1529,28 @@ impl<'a> fmt::Display for CanonicalStr<'a> {
 /// Handles: literal `\n` and `\r` (two-character sequences), actual newlines/carriage returns,
 /// tabs, spaces, and non-breaking spaces (U+00A0). Consecutive matches become a single underscore.
 pub fn replace_whitespace_with_underscore(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
+    let mut out = String::with_capacity(s.len());
+    underscored(s, &mut out, |c| c);
+    out
+}
+
+/// Adds `s` to `out`, each run of space one underscore and every other character as
+/// `of` has it.
+fn underscored(s: &str, out: &mut String, of: impl Fn(char) -> char) {
     let mut chars = s.chars().peekable();
-    let mut in_whitespace = false;
-
+    let mut in_space = false;
     while let Some(c) = chars.next() {
-        // Check for escaped sequences: literal \n or \r (two characters)
-        if c == '\\'
-            && let Some(&next) = chars.peek()
-            && (next == 'n' || next == 'r')
-        {
-            chars.next(); // consume the 'n' or 'r'
-            if !in_whitespace {
-                result.push('_');
-                in_whitespace = true;
-            }
-            continue;
-        } else if c == '\\' {
-            // Not an escape sequence we handle, pass through
-            in_whitespace = false;
-            result.push(c);
-        } else if c == '\n' || c == '\r' || c == '\t' || c == ' ' || c == '\u{00A0}' {
-            // Actual whitespace characters
-            if !in_whitespace {
-                result.push('_');
-                in_whitespace = true;
-            }
-        } else {
-            in_whitespace = false;
-            result.push(c);
+        let written_break = c == '\\' && matches!(chars.peek(), Some('n' | 'r'));
+        if written_break {
+            chars.next();
         }
-    }
-
-    result
-}
-
-/// Iterator over identifier parts (quoted and unquoted sections).
-/// Handles quoted strings with escaped quotes inside them.
-/// Matches the regex: [^"]+|"((\\")|[^"])*"
-struct IdentifierPartIterator<'a> {
-    remaining: &'a str,
-}
-
-impl<'a> IdentifierPartIterator<'a> {
-    fn new(s: &'a str) -> Self {
-        IdentifierPartIterator { remaining: s }
-    }
-}
-
-impl<'a> Iterator for IdentifierPartIterator<'a> {
-    type Item = &'a str;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining.is_empty() {
-            return None;
+        let is_space = written_break || matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{a0}');
+        match c {
+            _ if is_space && in_space => {}
+            _ if is_space => out.push('_'),
+            c => out.push(of(c)),
         }
-
-        let bytes = self.remaining.as_bytes();
-
-        if bytes[0] == b'"' {
-            // Quoted section: find the closing quote, handling escaped quotes
-            let mut i = 1;
-            while i < bytes.len() {
-                if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
-                    // Skip escaped quote
-                    i += 2;
-                } else if bytes[i] == b'"' {
-                    // Found closing quote
-                    let part = &self.remaining[..i + 1];
-                    self.remaining = &self.remaining[i + 1..];
-                    return Some(part);
-                } else {
-                    i += 1;
-                }
-            }
-            // Unclosed quote - return rest as is
-            let part = self.remaining;
-            self.remaining = "";
-            Some(part)
-        } else {
-            // Unquoted section: find the next quote or end
-            let end = self.remaining.find('"').unwrap_or(self.remaining.len());
-            let part = &self.remaining[..end];
-            self.remaining = &self.remaining[end..];
-            if part.is_empty() {
-                self.next()
-            } else {
-                Some(part)
-            }
-        }
+        in_space = is_space;
     }
 }
 
@@ -1772,69 +1750,6 @@ mod element_subscript_key_tests {
                 .readings(dims.len(), |dim, name| dims[dim].contains(&name));
             assert_eq!(&got, want, "{key} of {dims:?}");
         }
-    }
-}
-
-#[cfg(test)]
-mod identifier_part_iterator_tests {
-    use super::*;
-
-    #[test]
-    fn test_simple_unquoted() {
-        let parts: Vec<_> = IdentifierPartIterator::new("abc").collect();
-        assert_eq!(parts, vec!["abc"]);
-    }
-
-    #[test]
-    fn test_simple_quoted() {
-        let parts: Vec<_> = IdentifierPartIterator::new("\"abc\"").collect();
-        assert_eq!(parts, vec!["\"abc\""]);
-    }
-
-    #[test]
-    fn test_mixed_unquoted_quoted() {
-        // a."b c" should yield "a." and "\"b c\""
-        let parts: Vec<_> = IdentifierPartIterator::new("a.\"b c\"").collect();
-        assert_eq!(parts, vec!["a.", "\"b c\""]);
-    }
-
-    #[test]
-    fn test_multiple_quoted_sections() {
-        // "a/d"."b c" should yield "\"a/d\"", ".", "\"b c\""
-        let parts: Vec<_> = IdentifierPartIterator::new("\"a/d\".\"b c\"").collect();
-        assert_eq!(parts, vec!["\"a/d\"", ".", "\"b c\""]);
-    }
-
-    #[test]
-    fn test_escaped_quote_inside_quoted() {
-        // "b \"c\"" should be a single part with escaped quotes
-        let parts: Vec<_> = IdentifierPartIterator::new("\"b \\\"c\\\"\"").collect();
-        assert_eq!(parts, vec!["\"b \\\"c\\\"\""]);
-    }
-
-    #[test]
-    fn test_complex_mixed() {
-        // "a/d"."b \"c\"" should yield parts correctly
-        let parts: Vec<_> = IdentifierPartIterator::new("\"a/d\".\"b \\\"c\\\"\"").collect();
-        assert_eq!(parts, vec!["\"a/d\"", ".", "\"b \\\"c\\\"\""]);
-    }
-
-    #[test]
-    fn test_empty_string() {
-        let parts: Vec<_> = IdentifierPartIterator::new("").collect();
-        assert!(parts.is_empty());
-    }
-
-    #[test]
-    fn test_only_dots() {
-        let parts: Vec<_> = IdentifierPartIterator::new("...").collect();
-        assert_eq!(parts, vec!["..."]);
-    }
-
-    #[test]
-    fn test_unquoted_with_dots() {
-        let parts: Vec<_> = IdentifierPartIterator::new("a.b.c").collect();
-        assert_eq!(parts, vec!["a.b.c"]);
     }
 }
 

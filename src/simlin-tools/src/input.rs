@@ -42,7 +42,7 @@ use serde_json::Value;
 /// The parser, and every pass that reads a parsed equation, recurse on its
 /// tree, so an equation deep enough overflows the stack of the thread the
 /// call runs on, which aborts the process. The parser's own limits
-/// (`simlin_base::parser::DEEPEST`) are for an optimized build. Measured through `edit_model`
+/// (`simlin_base::parse::DEEPEST`) are for an optimized build. Measured through `edit_model`
 /// (the deepest path: parse, lowering, compile and run) on a 2 MiB thread,
 /// Rust's default for a spawned thread and the smallest a host gives a call:
 /// a debug build survives a chain of 133 operators (each a unit), 156 nested
@@ -62,52 +62,33 @@ pub(crate) const MAX_EQUATION_DEPTH: usize = 100;
 /// bound, which [`MAX_EQUATION_DEPTH`] is measured in. A token the lexer
 /// refuses is passed over: the parser reports it.
 pub(crate) fn equation_depth(text: &str) -> usize {
-    use simlin_base::lexer::{Lexer, Token};
+    use simlin_base::parse::{AsWritten, Token, Tokens};
     let mut operators = 0;
     let mut open: Vec<usize> = Vec::new();
     let (mut at, mut deepest) = (0usize, 0usize);
-    let mut previous: Option<Token<'_>> = None;
-    for token in Lexer::new(text).flatten() {
-        let (_, token, _) = token;
+    let mut follows_a_name = false;
+    for (token, _) in Tokens::new(text, &mut AsWritten).flatten() {
         match token {
-            Token::If
-            | Token::Not
-            | Token::Mod
-            | Token::Exp
-            | Token::Eq
-            | Token::Neq
-            | Token::Lt
-            | Token::Lte
-            | Token::Gt
-            | Token::Gte
-            | Token::And
-            | Token::Or
-            | Token::Plus
-            | Token::Minus
-            | Token::Mul
-            | Token::Div
-            | Token::SafeDiv => operators += 1,
-            Token::LParen | Token::LBracket => {
-                let weight = match (token, previous) {
-                    (Token::LParen, Some(Token::Ident(_))) => 8,
-                    _ => 2,
-                };
+            Token::If | Token::Not | Token::Operator(_) | Token::SafeDivide => operators += 1,
+            Token::Open | Token::OpenSubscript => {
+                let is_call = token == Token::Open && follows_a_name;
+                let weight = if is_call { 8 } else { 2 };
                 open.push(weight);
                 at += weight;
                 deepest = deepest.max(at);
             }
-            Token::RParen | Token::RBracket => at -= open.pop().unwrap_or(0),
+            Token::Close | Token::CloseSubscript => at -= open.pop().unwrap_or(0),
             Token::Then
             | Token::Else
             | Token::Comma
             | Token::Colon
-            | Token::Apostrophe
+            | Token::Transpose
             | Token::At
-            | Token::Nan
-            | Token::Ident(_)
-            | Token::Num(_) => {}
+            | Token::Name { .. }
+            | Token::Number(_)
+            | Token::End => {}
         }
-        previous = Some(token);
+        follows_a_name = matches!(token, Token::Name { .. });
     }
     operators + deepest
 }

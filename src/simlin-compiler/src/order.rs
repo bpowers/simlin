@@ -6,13 +6,13 @@
 //! and in what order.
 
 use crate::arrange::arrange;
-use crate::dims::{DimId, NONE};
 use crate::finding::Limits;
 use crate::ir::{
     AXES, Access, ArrayFunction, Axis, AxisId, Clock, Index, Op, Ternary, VarId, bits,
 };
 use crate::lower::{Class, Equation, Flat, OP, Range, Target, pin, point};
-use crate::names::Map;
+use simlin_base::dimensions::{DimId, NONE};
+use simlin_base::names::Map;
 
 /// How often a variable's value has to be computed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -9,8 +9,8 @@ use std::collections::HashSet;
 
 use super::edges::{Budget, Edges, Node};
 use super::search::Ask;
-use crate::dims::NONE;
-use crate::names::Map;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::Map;
 
 /// Products of the scores along paths. Paths come in the order of a walk, so
 /// most of one is most of the last.

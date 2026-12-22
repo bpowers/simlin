@@ -2380,20 +2380,19 @@ fn assert_renamed(text: &str, renamed: &str, new: &'static str) {
     );
 }
 
-/// A span is a pair of `u16`s, so a reference past that reach has a span that
-/// has wrapped to another place in the text. A text that long is respelled by
-/// the printer, whatever stands where the wrapped span points: the same
-/// letters as another reference, or the same letters inside another name.
+/// A span is a pair of `u16`s, so a reference past that reach has the span of
+/// another place in the text. A text that long is respelled by the printer,
+/// whatever stands there and wherever else the same letters do: as another
+/// reference, or inside another name.
 #[test]
 fn a_rename_in_a_text_past_a_spans_reach_does_not_trust_the_spans() {
-    // The second `target` starts at byte 65,536, which a `u16` reads as 0,
-    // where the first one is.
+    // The second `target` starts at byte 65,536, one past what a `u16` holds.
     let text = format!("target +{}target", " ".repeat(SPAN_REACH + 1 - 8));
     assert_eq!(text.rfind("target"), Some(SPAN_REACH + 1));
     let renamed = spliced(&text, &to("renamed thing")).expect("the text names the target");
     assert_eq!(renamed, "renamed_thing + renamed_thing");
 
-    // The last `target` wraps onto the same letters inside `untarget`.
+    // Beside one more name that has the same letters in it.
     let text = format!(
         "target + untarget{} + target",
         " ".repeat(SPAN_REACH + 1 + 11 - 17 - 3)

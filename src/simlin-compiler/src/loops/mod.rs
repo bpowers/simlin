@@ -40,7 +40,6 @@ pub use report::{Family, Group, Link, Links, Loop, LoopSearch, Loops, Sign, Step
 pub(crate) use {report::links_within, search::Ask};
 
 use crate::compiled::Compiled;
-use crate::dims::NONE;
 use crate::emit::{Again, emit_again, places};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::VarId;
@@ -48,6 +47,7 @@ use crate::lower::Class;
 use crate::order::{Often, order_again};
 use crate::run::{History, Run};
 use conveyors::Conveyors;
+use simlin_base::dimensions::NONE;
 use split::Role;
 
 /// A compiled project made ready to score.

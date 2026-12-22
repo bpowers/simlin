@@ -34,8 +34,9 @@ use std::fmt::Write;
 
 use simlin_base::ast::{Expr0, IndexExpr0, UnaryOp};
 use simlin_base::builtins::UntypedBuiltinFn;
-use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
+use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{self, GraphicalFunction};
+use simlin_base::dimensions::DimId;
 
 use super::{
     ExportWarning, Lhs, LhsSubscript, StockFlows, WriterContext, element_names, equation_to_mdl,
@@ -1226,17 +1227,16 @@ impl Element<'_> {
     /// The number the name of the variable's dimension `k` stands for at this
     /// element, as the engine reads it: in an index of an axis over `indexing`
     /// where that is known.
-    fn number_of(&self, k: usize, indexing: Option<&CanonicalDimensionName>) -> f64 {
+    fn number_of(&self, k: usize, indexing: Option<DimId>) -> f64 {
         let dims = &self.ctx.dims;
-        let element = CanonicalElementName::from_raw(&self.keys[k]);
-        dims.get(&CanonicalDimensionName::from_raw(&self.names[k]))
-            .and_then(|dim| dims.position_as_a_value(dim, &element, indexing))
-            .unwrap_or(self.positions[k] + 1) as f64
+        dims.named(&self.names[k])
+            .and_then(|dim| dims.position_as_a_value(dim, &self.keys[k], indexing))
+            .map_or(self.positions[k] as f64 + 1.0, f64::from)
     }
 
     /// `expr` at this element; `indexing` is the dimension of the axis it is an
     /// index of, if it is one.
-    fn expr(&self, expr: &Expr0, indexing: Option<&CanonicalDimensionName>) -> Expr0 {
+    fn expr(&self, expr: &Expr0, indexing: Option<DimId>) -> Expr0 {
         let loc = expr.get_loc();
         match expr {
             Expr0::Const(..) => expr.clone(),
@@ -1256,7 +1256,7 @@ impl Element<'_> {
                 let mut written = Vec::with_capacity(indexes.len());
                 for (position, index) in indexes.iter().enumerate() {
                     let axis = self.ctx.dim_at(&source, position);
-                    let axis = axis.map(CanonicalDimensionName::from_raw);
+                    let axis = axis.and_then(|axis| self.ctx.dims.named(axis));
                     let index = match index {
                         IndexExpr0::Expr(Expr0::Var(name, var_loc)) => {
                             match self.dimension(name.as_str()) {
@@ -1277,13 +1277,13 @@ impl Element<'_> {
                                     self.reads_nothing.set(true);
                                     return number(f64::NAN, loc);
                                 }
-                                None => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
+                                None => IndexExpr0::Expr(self.expr(e, axis)),
                             }
                         }
-                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e, axis.as_ref())),
+                        IndexExpr0::Expr(e) => IndexExpr0::Expr(self.expr(e, axis)),
                         IndexExpr0::Range(lo, hi, range_loc) => IndexExpr0::Range(
-                            Box::new(self.expr(lo, axis.as_ref())),
-                            Box::new(self.expr(hi, axis.as_ref())),
+                            Box::new(self.expr(lo, axis)),
+                            Box::new(self.expr(hi, axis)),
                             *range_loc,
                         ),
                         IndexExpr0::Wildcard(_)
@@ -1323,11 +1323,11 @@ impl Element<'_> {
         let axis = self
             .ctx
             .dim_at(source, position)
-            .and_then(|name| dims.get(&CanonicalDimensionName::from_raw(name)));
-        let reader = dims.get(&CanonicalDimensionName::from_raw(&self.names[k]));
+            .and_then(|name| dims.named(name));
+        let reader = dims.named(&self.names[k]);
         match (axis, reader) {
             (Some(axis), Some(reader)) => dims
-                .resolve_mapped_read(axis, reader, &CanonicalElementName::from_raw(key))
+                .read(axis, reader, key)
                 .map_or_else(|| key.clone(), |element| element.as_str().to_string()),
             _ => key.clone(),
         }
@@ -1335,7 +1335,7 @@ impl Element<'_> {
 
     fn element_at(&self, source: &str, position: usize, index: &Expr0) -> Option<Option<Expr0>> {
         let dimension = self.ctx.dim_at(source, position)?;
-        let value = self.value(index, &CanonicalDimensionName::from_raw(dimension))?;
+        let value = self.value(index, self.ctx.dims.named(dimension))?;
         let keys = axis_keys(dimension, self.ctx)?;
         let place = value.floor();
         if !(place >= 1.0 && place <= keys.len() as f64) {
@@ -1351,11 +1351,11 @@ impl Element<'_> {
 
     /// The value of a computed index of an axis over `axis` at this element:
     /// numbers, the variable's dimensions as positions, and arithmetic on them.
-    fn value(&self, expr: &Expr0, axis: &CanonicalDimensionName) -> Option<f64> {
+    fn value(&self, expr: &Expr0, axis: Option<DimId>) -> Option<f64> {
         use simlin_base::ast::BinaryOp;
         match expr {
             Expr0::Const(_, value, _) => Some(value.value()),
-            Expr0::Var(name, _) => Some(self.number_of(self.dimension(name.as_str())?, Some(axis))),
+            Expr0::Var(name, _) => Some(self.number_of(self.dimension(name.as_str())?, axis)),
             Expr0::Op1(UnaryOp::Positive, inner, _) => self.value(inner, axis),
             Expr0::Op1(UnaryOp::Negative, inner, _) => self.value(inner, axis).map(|v| -v),
             Expr0::Op2(op, l, r, _) => {

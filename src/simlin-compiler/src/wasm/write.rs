@@ -18,7 +18,7 @@ use super::{BINARY, FUNCTIONS, TERNARY, UNARY};
 use crate::arithmetic::{approx_eq, truthy};
 use crate::ir::{Binary, Reducer, Ternary, Unary};
 use crate::machine::nothing;
-use crate::names::Map;
+use simlin_base::names::Map;
 
 /// What every function is given: where the memory of a run is, where the numbers
 /// of its lookup tables are, and what it gives back to the engine's functions.

@@ -7,9 +7,7 @@ use std::collections::{HashMap, HashSet};
 use simlin_base::ast::{Expr0, IndexExpr0, print_eqn};
 use simlin_base::builtins::{Loc, UntypedBuiltinFn};
 use simlin_base::canonicalize;
-use simlin_base::common::{
-    Canonical, CanonicalElementName, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result,
-};
+use simlin_base::common::{Canonical, Error, ErrorCode, ErrorKind, Ident, RawIdent, Result};
 use simlin_base::datamodel::{self, NameRole, Variable};
 use simlin_base::dimensions::DimensionsContext;
 use simlin_base::project_patch::{ModelOperation, ProjectOperation, ProjectPatch};
@@ -903,20 +901,19 @@ fn apply_rename_variable(
 
     // Refuse a target name that has NO spelling in the equation language.
     //
-    // `Lexer::quoted_identifier` terminates on the first `"` and the grammar has
-    // no escape of any kind, so a canonical name containing `"` can be written
+    // A quoted name ends at the first `"` in it and the grammar has no escape of
+    // any kind, so a canonical name containing `"` can be written
     // neither bare nor quoted. Renaming TO one is not merely useless: this
     // function respells every reference, so it would persist `c = "x"y" + 1`
     // into the datamodel and the previously-valid model would stop compiling
-    // with `UnclosedQuotedIdent` -- the same silent, saved corruption GH #976
-    // fixed for keyword names, through this same entry point.
+    // -- the same silent, saved corruption that a keyword's name would be
+    // (GH #976), through this same entry point.
     //
-    // Rejecting at the front door rather than teaching the lexer an escape is
+    // Rejecting at the front door rather than giving the grammar an escape is
     // deliberate: nothing is lost by refusing a name that nothing could ever
     // reference, and the alternative is a grammar change. Note the check is on
     // `to` only -- renaming AWAY from such a name is how a model that already
-    // has one gets repaired. The error code is the one recompiling would have
-    // produced, so the rejection and the failure it prevents read alike.
+    // has one gets repaired.
     if new_ident.as_str().contains('"') {
         return Err(Error::new(
             ErrorKind::Model,
@@ -991,7 +988,7 @@ fn apply_rename_variable(
     // 3.7.1 says dimension names "must be distinct from model variables names". One
     // that has such a name already is given another by a rename, wherever what is
     // written is surely the variable (`Reader`).
-    if rename.dimensions.is_dimension_name(new_ident.as_str()) {
+    if rename.dimensions.named(new_ident.as_str()).is_some() {
         return Err(Error::new(
             ErrorKind::Model,
             ErrorCode::DuplicateVariable,
@@ -1263,15 +1260,13 @@ impl<'a> Rename<'a> {
 
     /// The first dimension of the project, in declaration order, that has an
     /// element named `name`: the membership test the compiler resolves a
-    /// subscript's index against (`Dimension::get_offset`).
+    /// subscript's index against (`DimensionsContext::position`).
     fn dimension_with_element(&self, name: &str) -> Option<&str> {
-        let element = CanonicalElementName::from_raw(name);
         self.dimension_names
             .iter()
             .find(|dimension| {
-                self.dimensions
-                    .get_by_raw_name(dimension)
-                    .is_some_and(|dimension| dimension.get_offset(&element).is_some())
+                let dimension = self.dimensions.named(dimension);
+                dimension.is_some_and(|dim| self.dimensions.position(dim, name).is_some())
             })
             .map(String::as_str)
     }
@@ -1481,7 +1476,7 @@ impl<'a> Rename<'a> {
 ///   does not run, and is mended by the rename where nothing else names it.
 /// - A reference alone in a subscript's brackets, or at an end of a range
 ///   there, whose name before or after the rename is an element of some
-///   dimension (`Dimension::get_offset`, the membership test a
+///   dimension (`DimensionsContext::position`, the membership test a
 ///   subscript is resolved by). XMILE 1.0 section 2.1 lets element names be
 ///   the same as variable names.
 /// - A reference whose new spelling is a `dimension·element`, which the
@@ -1490,7 +1485,7 @@ impl<'a> Rename<'a> {
 /// What is left has one reading. A name that is no dimension and no element
 /// is the variable wherever it is written, in brackets too (a dynamic index),
 /// and is respelled. A `dimension·element` written as an identifier is that
-/// element's position (`DimensionsContext::lookup`), and no variable's name.
+/// element's position (`DimensionsContext::is_qualified_element`), and no variable's name.
 ///
 /// `patch::rename_tests` holds the rule to the run: every rename there is
 /// refused, or leaves the model computing what it computed.
@@ -1516,8 +1511,8 @@ impl Reader<'_> {
         let written = simlin_base::ast::print_ident(reference.as_str());
         // The second is a variable of an instance that has the dimension's name.
         if is_identifier
-            && (dimensions.is_dimension_name(reference.as_str())
-                || dimensions.lookup(reference.as_str()).is_some())
+            && (dimensions.named(reference.as_str()).is_some()
+                || dimensions.is_qualified_element(reference.as_str()))
         {
             return Err(Ambiguity(format!(
                 "writes `{written}`, which is a dimension or an element of one too: the \
@@ -1525,7 +1520,7 @@ impl Reader<'_> {
             )));
         }
         let spelled = simlin_base::ast::print_ident(renamed.as_str());
-        if is_identifier && dimensions.lookup(renamed.as_str()).is_some() {
+        if is_identifier && dimensions.is_qualified_element(renamed.as_str()) {
             return Err(Ambiguity(format!(
                 "reads `{written}`, which the rename would spell `{spelled}`, the \
                  position of a dimension's element"
@@ -1556,7 +1551,7 @@ impl Reader<'_> {
 }
 
 /// The longest text a span addresses: a span is a pair of `u16`s
-/// (`builtins::Loc`), and a position past it wraps.
+/// (`builtins::Loc`), and every position past them is their last.
 const SPAN_REACH: usize = u16::MAX as usize;
 
 /// One expression text with every reference `renamed` gives a new name
@@ -1576,8 +1571,8 @@ const SPAN_REACH: usize = u16::MAX as usize;
 /// for byte (`patch::rename_tests`).
 ///
 /// A text longer than `SPAN_REACH` has no spans to splice at: one past the
-/// reach has wrapped onto another place in the text, where the same letters
-/// may well stand. It goes through the printer instead, which spells the same
+/// reach is of another place in the text, where the same letters may well
+/// stand. It goes through the printer instead, which spells the same
 /// expression without the modeler's layout, and that is decided on the text's
 /// length, before any span is read.
 pub(crate) fn renamed_text(

@@ -13,11 +13,12 @@
 
 use crate::arithmetic::{self, truthy};
 use crate::belt::Part;
-use crate::dims::{DimId, Dims, MapId, NONE};
 use crate::finding::Limits;
-use crate::names::Map;
-use crate::parse::Span;
 use crate::table::Mode;
+use simlin_base::ast::BinaryOp;
+use simlin_base::dimensions::{DimId, Dims, MapId, NONE};
+use simlin_base::names::Map;
+use simlin_base::parse::Span;
 
 /// An operation, with all that it works on: an index into [`Exprs`].
 pub type ExprId = u32;
@@ -126,6 +127,27 @@ pub enum Binary {
     Quantum,
     /// What a division cut to a whole number leaves.
     Rem,
+}
+
+impl From<BinaryOp> for Binary {
+    fn from(op: BinaryOp) -> Binary {
+        match op {
+            BinaryOp::Add => Binary::Add,
+            BinaryOp::Sub => Binary::Sub,
+            BinaryOp::Mul => Binary::Mul,
+            BinaryOp::Div => Binary::Div,
+            BinaryOp::Exp => Binary::Pow,
+            BinaryOp::Mod => Binary::Mod,
+            BinaryOp::Lt => Binary::Lt,
+            BinaryOp::Lte => Binary::Le,
+            BinaryOp::Gt => Binary::Gt,
+            BinaryOp::Gte => Binary::Ge,
+            BinaryOp::Eq => Binary::Eq,
+            BinaryOp::Neq => Binary::Ne,
+            BinaryOp::And => Binary::And,
+            BinaryOp::Or => Binary::Or,
+        }
+    }
 }
 
 /// Operations on three values.

@@ -29,7 +29,7 @@ use crate::common::RawIdent;
 ///   attached: a name with a space, a literal period, a keyword, and builtin
 ///   names in two spellings.
 ///
-/// Spelled out rather than read from `lexer::KEYWORDS` or the builtin table:
+/// Spelled out rather than asked of the parser or the builtin table:
 /// a fixture derived from the table under test could not notice that table
 /// losing an entry.
 pub(crate) const NAME_POOL: [&str; 30] = [

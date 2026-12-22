@@ -2133,8 +2133,9 @@ pub struct Dimension {
     ///
     /// **Important**: Dimension mappings are only supported for named dimensions
     /// (those with explicit element names). Indexed dimensions (numeric subscripts)
-    /// cannot have mappings - the engine reads none of them. Additionally, both dimensions in a mapping must have
-    /// the same number of elements for valid positional correspondence.
+    /// cannot have mappings - the engine reads none of them. Additionally, both
+    /// dimensions in a mapping must have the same number of elements for valid
+    /// positional correspondence.
     pub mappings: Vec<DimensionMapping>,
     /// The dimension this one is a part of.
     ///

@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! What every simlin crate is built on: the data model and the patches to it,
-//! identifiers, errors, dimensions, the equation lexer, parser and AST, the
+//! identifiers, errors, dimensions, the grammar of equations and their trees, the
 //! builtin functions and the standard library of module functions, and the
 //! results of a run.
 
@@ -15,8 +15,9 @@ pub mod common;
 pub mod datamodel;
 pub mod dimensions;
 pub mod float;
-pub mod lexer;
-pub mod parser;
+pub mod function;
+pub mod names;
+pub mod parse;
 pub mod project_patch;
 pub mod results;
 pub mod shared_vec;

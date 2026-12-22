@@ -4,7 +4,7 @@
 
 //! What is wrong with a project, as a host shows it.
 
-use crate::parse::Span;
+use simlin_base::parse::Span;
 
 /// Why a project cannot be compiled, or a run of it made.
 #[derive(Clone, Debug, PartialEq)]

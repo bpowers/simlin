@@ -16,12 +16,12 @@ use super::score::{self, Saved, Scores};
 use super::search::{Ask, Search};
 use super::settled::{self, Seen};
 use super::split::Role;
-use crate::dims::NONE;
 use crate::finding::Finding;
-use crate::function::Function;
 use crate::ir::{ArrayFunction, Op, VarId};
-use crate::names::Map;
 use crate::run::{History, Run};
+use simlin_base::dimensions::NONE;
+use simlin_base::function::Function;
+use simlin_base::names::Map;
 
 /// A sign over a run.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

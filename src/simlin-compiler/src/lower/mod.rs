@@ -26,13 +26,14 @@ mod past_end;
 mod reads;
 mod reference;
 
-use crate::dims::Dims;
 use crate::finding::{Finding, FindingKind, Limits, Misread, Place};
 use crate::ir::{Axis, AxisId, AxisSet, ExprId, Exprs, Op, VarId, points};
-use crate::names::{HIDDEN, Map, Names, PATH, Sym};
-use crate::parse::{Ast, Node, NodeId, Span};
+use crate::names::HIDDEN;
 use crate::project::Project;
 use crate::table::Table;
+use simlin_base::dimensions::Dims;
+use simlin_base::names::{Map, Names, PATH, Sym};
+use simlin_base::parse::{Ast, Node, NodeId, Span};
 
 pub use conveyor::FlatConveyor;
 pub use equation::{pin, point};

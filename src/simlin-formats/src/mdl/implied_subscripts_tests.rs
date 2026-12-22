@@ -14,8 +14,8 @@ use crate::mdl::{parse_mdl, project_to_mdl, project_to_mdl_with_warnings};
 use simlin_base::datamodel::{Project, Variable};
 use simlin_engine::test_common::TestProject;
 
-/// `a` and `t` are two dimensions of the same elements; `m` is mapped onto
-/// `a`, and `n` has `a` mapped onto it.
+/// `a` and `t` are two dimensions of the same elements, and `p` has one of them;
+/// `m` is mapped onto `a`, and `n` has `a` mapped onto it.
 fn project() -> TestProject {
     TestProject::new("implied")
         .with_sim_time(0.0, 2.0, 1.0)
@@ -23,6 +23,7 @@ fn project() -> TestProject {
         .named_dimension("b", &["b1", "b2", "b3"])
         .named_dimension("n", &["n1", "n2"])
         .named_dimension("t", &["a1", "a2"])
+        .named_dimension("p", &["a1"])
         .named_dimension_with_mapping("m", &["m1", "m2"], "a")
         .array_flow("fa[a]", "a * 1 + TIME", None)
         .array_flow("fb[b]", "b * 100", None)
@@ -113,9 +114,14 @@ fn a_stock_is_saved_with_the_subscripts_of_its_flows() {
             &["fm"],
             "s[a] = INTEG(fa[a]+one-fm[m], 0)",
         ),
+        // Over a dimension of the same elements, as test/test-models/tests/
+        // subscript_switching writes it.
+        ("a", &["ft"], &[], "s[a] = INTEG(ft[a], 0)"),
         // Part of the stock's dimensions, and the same in another order.
         ("a, b", &["fa"], &["fb"], "s[a,b] = INTEG(fa[a]-fb[b], 0)"),
         ("a, b", &["fba"], &[], "s[a,b] = INTEG(fba[b, a], 0)"),
+        // Of two that have elements of the flow's, the one that has them all.
+        ("p, a", &["ft"], &[], "s[p,a] = INTEG(ft[a], 0)"),
         // Mapped onto the stock's dimension, whose name the flow's own takes.
         ("a", &["fm"], &[], "s[a] = INTEG(fm[m], 0)"),
         ("n", &["fa"], &[], "s[n] = INTEG(fa[a], 0)"),
@@ -192,18 +198,6 @@ fn a_stock_saved_by_element_names_each_elements_flow() {
     }
 }
 
-/// A stock over another dimension of the same elements than its flow, which
-/// the engine refuses and Vensim runs (`subscript_switching`), is saved as
-/// Vensim writes it.
-#[test]
-fn a_flow_over_a_twin_of_the_stocks_dimension_is_saved_as_vensim_writes_it() {
-    let project = project()
-        .array_stock("s[a]", "0", &["ft"], &[], None)
-        .build_datamodel();
-    let save = saved(&project);
-    assert_eq!(equations_of(&save, "s"), ["s[a] = INTEG(ft[a], 0)"]);
-}
-
 #[test]
 fn an_equation_is_saved_with_the_subscripts_its_names_leave_out() {
     let rows = [
@@ -215,6 +209,7 @@ fn an_equation_is_saved_with_the_subscripts_its_names_leave_out() {
         ),
         ("c[a]", "fm + one", "c[a] = fm[m] + one"),
         ("c[a]", "ft", "c[a] = ft[a]"),
+        ("c[p, a]", "ft", "c[p,a] = ft[a]"),
         // An array read whole, along each axis the left does not hold.
         ("c", "SUM(fa) + MEAN(fb)", "c = SUM(fa[a!]) + MEAN(fb[b!])"),
         ("c[a]", "SUM(fba)", "c[a] = SUM(fba[b!, a])"),
@@ -225,6 +220,11 @@ fn an_equation_is_saved_with_the_subscripts_its_names_leave_out() {
             "c[a] = VMAX(fb[b!]) + MAX(fa[a], 1)",
         ),
         ("c[a]", "SUM(ABS(fb) * 2)", "c[a] = SUM(ABS(fb[b!]) * 2)"),
+        (
+            "c[a]",
+            "SUM(COSH(fb / 100))",
+            "c[a] = SUM(COSH(fb[b!] / 100))",
+        ),
         (
             "c[a]",
             "VECTOR_SORT_ORDER(fa, 1)",

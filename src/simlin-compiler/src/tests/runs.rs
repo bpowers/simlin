@@ -5,8 +5,9 @@
 //! A run that stops and goes on, and numbers it is given.
 
 use super::*;
-use crate::project::{At, Clause, Dimension, Elements, Kind, Variable};
+use crate::project::{At, Clause, Kind, Variable};
 use crate::run::Method;
+use simlin_base::datamodel::{Dimension, DimensionElements};
 
 const POND: &str = "run 0 to 10 by 0.5 save 1\nrate = 0.2\nfish0 = 5\nstock fish = fish0 + births\nbirths = fish * rate\nstill = rate * 10\nlast = PREVIOUS(fish, -1)\nlate = DELAY(fish, 2, 0)";
 
@@ -305,8 +306,8 @@ fn keyed(dims: &[&[&str]], keys: &[&str]) -> Result<Vec<(String, f64)>, Vec<Find
         dimensions.push(format!("D{d}"));
         project.dimensions.push(Dimension {
             name: format!("D{d}"),
-            elements: Elements::Names(names.iter().map(|n| n.to_string()).collect()),
-            maps: vec![],
+            elements: DimensionElements::Named(names.iter().map(|n| n.to_string()).collect()),
+            mappings: vec![],
             parent: None,
         });
     }

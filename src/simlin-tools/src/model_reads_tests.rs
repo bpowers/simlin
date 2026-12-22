@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use simlin_base::datamodel::{self, Variable};
+use simlin_base::function::Function;
 use simlin_engine::Simulation;
 use simlin_engine::test_common::TestProject;
 
@@ -653,6 +654,7 @@ fn reads_written(
         })
         .map(|v| simlin_base::canonicalize(v.get_ident()).into_owned())
         .collect();
+    let is_bare = |name: &str| Function::named(name).is_some_and(Function::is_bare);
     let mut reads = BTreeSet::new();
     for var in &model.variables {
         let me = simlin_base::canonicalize(var.get_ident()).into_owned();
@@ -662,10 +664,8 @@ fn reads_written(
             .flat_map(|(_, text)| names_written(text))
             .filter(|(name, written)| match written {
                 Written::Quoted => true,
-                Written::Bare => !simlin_base::builtins::is_0_arity_builtin_fn_ci(name),
-                Written::Called => {
-                    !simlin_base::builtins::is_0_arity_builtin_fn_ci(name) && tables.contains(name)
-                }
+                Written::Bare => !is_bare(name),
+                Written::Called => !is_bare(name) && tables.contains(name),
             })
             .map(|(name, _)| name)
             .collect();

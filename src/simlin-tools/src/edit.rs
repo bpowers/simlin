@@ -1410,7 +1410,7 @@ impl<'a> Builder<'a> {
         if name.is_empty()
             || !words
             || !reads_as_itself
-            || simlin_base::lexer::is_reserved_word(&canonical)
+            || simlin_base::parse::is_keyword(&canonical)
             // A number in quotes reads as a variable, and is no name.
             || canonical.parse::<f64>().is_ok()
         {

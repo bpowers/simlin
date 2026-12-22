@@ -10,11 +10,11 @@ use super::expand::too_many_axes;
 use super::expression::{are_given, several};
 use super::models::unknown_variable;
 use super::{Class, Fault, Here, Inner, Lower, Lowered, fault, listed};
-use crate::dims::{DimId, MapId, NONE, Pairing};
 use crate::finding::{FindingKind, Misread};
 use crate::ir::{AXES, Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
-use crate::names::{PATH, Sym};
-use crate::parse::{Node, NodeId, Span};
+use simlin_base::dimensions::{DimId, MapId, NONE, Pairing};
+use simlin_base::names::{PATH, Sym};
+use simlin_base::parse::{Node, NodeId, Span};
 
 /// How arrays are read where an expression stands.
 #[derive(Clone, Copy, PartialEq)]
@@ -781,7 +781,7 @@ impl Lower<'_> {
                 .flat
                 .dims
                 .position(d.dim, s, &self.names)
-                .or_else(|| self.flat.dims.qualified(s, &self.names)),
+                .or_else(|| self.flat.dims.qualified(self.names.str(s), &self.names)),
             _ => None,
         }
     }

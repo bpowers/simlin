@@ -43,8 +43,8 @@ For the design and the Vensim format notes, see [docs/design/mdl-parser.md](/doc
     Rows: `convert/apply_to_all_tests.rs`; corpus gate `simulate::simulates_vector_mdl_genuine` (`vector.mdl` against real-Vensim `vector.dat`).
   - **An empty right-hand side is no equation** (`""`), the same as a lookup-only table's.
 - `stocks.rs` -- Stock/flow linking via is_all_plus_minus algorithm and the synthetic net flow.
-  A flow is the stock's own where the rate writes it with the stock's dimensions or the subscripts the writer writes for its name there (`is_the_stocks_flow`, over `implied_subscripts.rs`): the stock's own on each axis of the flow, in the flow's order, or what a mapping pairs with them.
-  A stock over part of its flow's dimension, or over another of the same elements, takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
+  A flow is the stock's own where each subscript the rate writes for it reads what the engine gives that axis of a stock's flow (`is_the_stocks_flow`): the stock's own on the axis that the engine pairs with it, or what a mapping pairs with that.
+  Elsewhere, and where the stock is over part of its flow's dimension, the stock takes a net flow that reads the flow element by element (`convert/flow_dimension_tests.rs`).
   A control variable is none (`INTEG(TIME STEP, 0)`): the project holds its number and has no variable of its name, so the rate is a net flow.
   Every name the reader writes outside an equation -- a variable's own, a flow in a stock's list, a group's member -- is an ident (`helpers::variable_ident`), so the engine reads one name for one variable (`convert/flow_name_tests.rs`).
 - `dimensions.rs` -- Dimension/subscript building with range expansion and `DimensionMapping` construction; `axis_dimension` and `smallest_dimension_holding`, the reader's dimension rule, which the writer asks too
@@ -96,7 +96,7 @@ Tests: `import_loss_tests.rs` (a sketch holding one of each) and [simlin-tests/t
     A two-argument `MOD(a, b)` call of a name the model does not define is the floored modulus `(a) MOD (b)`, which is how the writer spells it.
 - **`xmile_compat` does NOT parenthesize by precedence, deliberately.** `mdl::parser`'s *binary* precedence table disagrees with both Vensim and XMILE: it puts `+`/`-` at the lowest level and `:AND:` above the comparisons, so it builds `1 + (2 > 2)` and `2 > (1 :AND: 0)` where Vensim means `(1 + 2) > 2` and `(2 > 1) :AND: 0` (GH #914).
   Emitting the operands flat lets the XMILE grammar re-establish the intended grouping, which is why C-LEARN reproduces `Ref.vdf`; faithfully parenthesizing the MDL AST keeps the wrong grouping and breaks C-LEARN (measured: 49239 tolerance violations).
-  The laundering is sound only where XMILE's precedence matches Vensim's *for the operators `xmile_compat` emits*: `and` above `or` in both (`parser::parse_logical` is an or-level wrapping an and-level; `mdl::tests::logical_precedence_survives_the_mdl_to_xmile_laundering`), and `^`, whose grouping flat text cannot recover, is grouped (`paren_exponent_operand`).
+  The laundering is sound only where XMILE's precedence matches Vensim's *for the operators `xmile_compat` emits*: `and` above `or` in both (`BinaryOp::precedence`; `mdl::tests::logical_precedence_survives_the_mdl_to_xmile_laundering`), and `^`, whose grouping flat text cannot recover, is grouped (`paren_exponent_operand`).
   One residual laundering cannot fix: both parsers bind `:NOT:`/`not` tighter than a relational operator, so `:NOT: 1 > 2` evaluates to 0 where Vensim gives 1 (#914).
 
 ### Writing (`writer.rs`, `writer_arrayed.rs`)

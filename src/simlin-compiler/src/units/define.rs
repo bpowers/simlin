@@ -10,9 +10,9 @@
 
 use super::algebra::{ANY, DIMENSIONLESS, TOO_MANY, UnitId, Units};
 use crate::finding::FindingKind;
-use crate::names::{Map, Names, Sym};
-use crate::parse::{Span, number_length};
 use crate::project::UnitDefinition;
+use simlin_base::names::{Map, Names, Sym};
+use simlin_base::parse::{Span, number_length};
 
 /// The spellings of each built-in unit, and then those so short that a model may
 /// well mean something else by them: XMILE's units of time (section 3.3.6), and

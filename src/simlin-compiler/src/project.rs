@@ -9,6 +9,8 @@
 //! part of it: a program does not depend on the clock, so that is given to a
 //! run ([`crate::Specs`]).
 
+use simlin_base::datamodel::Dimension;
+
 use crate::table::Table;
 
 /// A model to run, and the models and dimensions it is made with.
@@ -32,36 +34,6 @@ pub struct UnitDefinition {
     /// The units it is another name for, for one that is not a base unit.
     pub equation: Option<String>,
     pub aliases: Vec<String>,
-}
-
-/// A dimension that arrays are over.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Dimension {
-    pub name: String,
-    pub elements: Elements,
-    pub maps: Vec<Mapping>,
-    /// The dimension this one is a part of. One of numbered elements is its
-    /// first ones. One of named elements is a part of any that has all its
-    /// names, which needs no saying; saying it gives its elements the numbers
-    /// that they have there, as Vensim does.
-    pub parent: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Elements {
-    /// So many elements, named by their numbers from 1 on.
-    Count(u32),
-    Names(Vec<String>),
-}
-
-/// That a dimension maps onto another: an equation over either can then read an
-/// array over the other.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mapping {
-    pub target: String,
-    /// An element of the dimension that maps and the one of the target it goes
-    /// with. With none listed, elements go together in order.
-    pub pairs: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

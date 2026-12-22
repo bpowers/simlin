@@ -89,19 +89,12 @@ fn a_call_a_macro_takes_is_left_as_written() {
     // A macro named for the builtin an alias stands for takes the builtin's
     // own name and leaves the alias the builtin: `DT` is the time step and
     // `TIME_STEP` the macro's value, so neither is respelled as the other.
-    for sig in BuiltinSig::ALL {
-        let target_is_macro = |name: &str| name == sig.name;
-        let args = vec!["a"; sig.arg_kinds.len()].join(", ");
-        for alias in sig.aliases {
-            let (as_alias, as_name) = (format!("{alias}({args})"), format!("{}({args})", sig.name));
-            let beside_macro = |text: &str| parse(text).canonical(&target_is_macro);
-            assert!(
-                beside_macro(&as_alias) != beside_macro(&as_name),
-                "{alias} and {} beside a macro named {}",
-                sig.name,
-                sig.name
-            );
-        }
+    for (alias, name) in other_names() {
+        let beside_macro = |text: &str| parse(&format!("{text}()")).canonical(&|m| m == name);
+        assert!(
+            beside_macro(alias) != beside_macro(name),
+            "{alias} and {name} beside a macro named {name}"
+        );
     }
 }
 
@@ -118,23 +111,22 @@ fn no_call_is_folded_inside_a_subscript() {
     assert!(canonical("x[STARTTIME]") == canonical("x[INITIAL_TIME]"));
 }
 
-/// Every other name in the builtin table is its builtin's.
+/// The functions with another name for what they are, none of which takes anything.
+fn other_names() -> Vec<(&'static str, &'static str)> {
+    let all = Function::ALL.iter().filter(|f| f.meaning() != **f);
+    let all: Vec<_> = all.map(|f| (f.name(), f.meaning().name())).collect();
+    assert!(!all.is_empty());
+    all
+}
+
 #[test]
-fn every_builtin_alias_is_its_builtin() {
-    let mut aliases = 0;
-    for sig in BuiltinSig::ALL {
-        for alias in sig.aliases {
-            aliases += 1;
-            let args = vec!["a"; sig.arg_kinds.len()].join(", ");
-            let (as_alias, as_name) = (format!("{alias}({args})"), format!("{}({args})", sig.name));
-            assert!(
-                canonical(&as_alias) == canonical(&as_name),
-                "{alias} and {}",
-                sig.name
-            );
-        }
+fn every_other_name_is_its_builtin() {
+    for (alias, name) in other_names() {
+        assert!(
+            canonical(&format!("{alias}()")) == canonical(&format!("{name}()")),
+            "{alias} and {name}"
+        );
     }
-    assert!(aliases > 0, "the builtin table declares aliases");
 }
 
 /// A canonical form prints through the equation printer, a number as the one

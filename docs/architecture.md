@@ -11,7 +11,7 @@ The one exception: changes to protobuf files must follow standard best practices
 ## Component Descriptions
 
 ### `src/simlin-base` (Rust)
-What most simlin crates are built on: the data model and the patches to it, identifiers, errors, dimensions, equations as text (the lexer, the parser and the printers), the names of the builtin functions, the standard library of module functions, and the results of a run.
+What every simlin crate is built on: the data model and the patches to it, identifiers, errors, dimensions, equations as text (the grammar and the printers), the builtin functions, the standard library of module functions, and the results of a run.
 - Stateful functions that a file can hold as a module (TREND, SMOOTH3) are model definitions in `stdlib/*.stmx`, generated into `stdlib.gen.rs`
 
 ### `src/simlin-compiler` (Rust)
@@ -19,7 +19,7 @@ The engine: a compiler that does its work in one batch, and the machine that run
 A project as plain data goes in, a compiled project or every finding comes out, and a run can stop at any step and go on.
 It checks the project's units too (`units/`), whether the project runs or not, and finds the feedback loops of a run (`loops/`).
 For a host that is WebAssembly it writes modules that do what the machine does at each step (`wasm/`), which libsimlin and `@simlin/engine` have long runs use.
-It depends on no other crate here.
+It reads equations by the grammar of simlin-base, which is what files and edits are read by too.
 
 ### `src/simlin-diagram` (Rust)
 A model's stock-and-flow diagram drawn: as SVG, as PNG and as the scene display list a host draws, with the exact geometry of each element.
@@ -103,7 +103,7 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
 ### Rust
 
 - `simlin-base` -> (none)
-- `simlin-compiler` -> (none)
+- `simlin-compiler` -> `simlin-base`
 - `simlin-diagram` -> `simlin-base`
 - `simlin-formats` -> `simlin-base`, `simlin-diagram`
 - `simlin-edit` -> `simlin-base`, `simlin-diagram`, `simlin-formats`

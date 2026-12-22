@@ -10,8 +10,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use simlin_base::parser::Extent;
-
+use crate::extent::Extent;
 use crate::mdl::ast::{
     BinaryOp, CallKind, Equation, ExceptList, Expr, ExprListResult, InterpMode, Lhs, Loc,
     LookupTable, MappingEntry, SectionEnd, Subscript, SubscriptDef, SubscriptElement,
@@ -2183,7 +2182,7 @@ mod tests {
     /// These would overflow any stack.
     #[test]
     fn what_is_too_deep_is_said() {
-        simlin_base::parser::on_a_small_stack(too_deep_is_said);
+        simlin_base::parse::on_a_small_stack(too_deep_is_said);
     }
 
     fn too_deep_is_said() {

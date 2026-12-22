@@ -16,8 +16,9 @@
 use std::fmt;
 
 use crate::ast::{BinaryOp, Expr0, IndexExpr0, Literal, Loc, print_eqn};
-use crate::builtins::{BuiltinSig, UntypedBuiltinFn};
+use crate::builtins::UntypedBuiltinFn;
 use crate::common::{EquationError, RawIdent, canonicalize};
+use crate::function::Function;
 
 /// Whether a project has a macro of a (canonical) name, which a call of that name is
 /// then of, and not of the builtin.
@@ -136,10 +137,10 @@ fn canonical_expr(expr: &Expr0, is_macro: IsMacro, in_subscript: bool) -> Expr0 
                 // An alias is its builtin only where no macro takes the
                 // builtin's own name: the engine expands that name as the
                 // macro, so the two spellings compute different things.
-                if let Some(sig) = BuiltinSig::by_name(&func)
-                    && !is_macro(sig.name)
+                if let Some(name) = Function::named(&func).map(|f| f.meaning().name())
+                    && !is_macro(name)
                 {
-                    func = sig.name.to_string();
+                    func = name.to_string();
                 }
                 if !in_subscript {
                     if let Some(value) = constant_for_call(&func, args.len()) {

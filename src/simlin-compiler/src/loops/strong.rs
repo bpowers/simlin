@@ -15,7 +15,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashSet};
 
 use super::edges::{Budget, Edges};
-use crate::dims::NONE;
+use simlin_base::dimensions::NONE;
 
 /// About how much work it may be to look at one row from one node, some
 /// milliseconds: past it ways are made no longer. In a small model they are as long

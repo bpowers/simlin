@@ -23,15 +23,15 @@ use super::edges::{Node, TRIES, unsettled};
 use super::links::{How, Link};
 use super::score::Scores;
 use crate::arithmetic::{self, truthy};
-use crate::dims::NONE;
 use crate::finding::Finding;
 use crate::ir::{
     AXES, Access, Axis, Binary, Clock, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
 };
 use crate::lower::{Class, Equation, Flat};
-use crate::names::Map;
 use crate::run::{History, Run};
 use crate::table::Mode;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::Map;
 
 /// How much of equations is walked through: some hundredths of a second. Past it
 /// no more signs are known.

@@ -9,14 +9,14 @@ use super::reference::Read;
 use super::{
     Axes, Class, Equation, Failed, Fault, Flat, Lower, Lowered, Range, Target, Text, set_of,
 };
-use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::FindingKind;
-use crate::function::Function;
 use crate::ir::{
     AXES, Axis, AxisId, Binary, ExprId, Index, Op, Pin, Reducer, Renumber, VarId, points,
 };
-use crate::names::Sym;
-use crate::parse::{Node, NodeId, Span};
+use simlin_base::dimensions::{DimId, NONE, Pairing};
+use simlin_base::function::Function;
+use simlin_base::names::Sym;
+use simlin_base::parse::{Node, NodeId, Span};
 
 /// Where an expression stands: what its names mean, and which element it is
 /// for.

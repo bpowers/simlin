@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! A stock may be over other dimensions than the flow in its rate: part of
-//! the flow's, or another dimension of the same elements, as Vensim runs
+//! the flow's, or another dimension of the same elements, as Vensim has
 //! `Categories[Cats] = INTEG(Switching In[Cats] - ..., ...)` for a flow
 //! declared `Switching In[dummy]`
 //! (`test/test-models/tests/subscript_switching/output.tab`). The flow is the
@@ -36,12 +36,12 @@ const ROWS: &[Row] = &[
     (
         "A: x, y ~~|\nB: x, y ~~|\nf[B] = 1, 2 ~~|\ns[A] = INTEG(f[A], 0) ~~|\n",
         &[("x", 1.0), ("y", 2.0)],
-        "s_net_flow",
+        "f",
     ),
     (
         "A: x, y ~~|\nB: y, x ~~|\nf[B] = 1, 2 ~~|\ns[A] = INTEG(f[A], 0) ~~|\n",
         &[("x", 2.0), ("y", 1.0)],
-        "s_net_flow",
+        "f",
     ),
     // The same dimension, by equations that together define all of it.
     (
@@ -85,6 +85,42 @@ const ROWS: &[Row] = &[
         "Old: o2, o3 ~~|\nYoung: o1, o2 -> Old ~~|\nf[Young] = 1, 2 ~~|\n\
          s[o2] = INTEG(f[o2], 0) ~~|\ns[o3] = INTEG(f[o2], 0) ~~|\n",
         &[("o2", 2.0), ("o3", 2.0)],
+        "s_net_flow",
+    ),
+    // Two dimensions of the same elements, where the engine gives an axis of the flow
+    // another of the stock's than the file does, or the same one.
+    (
+        "A: x, y ~~|\nB: x, y ~~|\nC: x, y ~~|\nf[B, A] = 1, 2; 3, 4; ~~|\n\
+         s[A, C] = INTEG(f[A, C], 0) ~~|\n",
+        &[("x,x", 1.0), ("x,y", 2.0), ("y,x", 3.0), ("y,y", 4.0)],
+        "s_net_flow",
+    ),
+    (
+        "A: x, y ~~|\nB: x, y ~~|\nf[B, A] = 1, 2; 3, 4; ~~|\ns[A, B] = INTEG(f[A, B], 0) ~~|\n",
+        &[("x,x", 1.0), ("x,y", 2.0), ("y,x", 3.0), ("y,y", 4.0)],
+        "s_net_flow",
+    ),
+    (
+        "A: x, y ~~|\nB: x, y ~~|\nf[B, A] = 1, 2; 3, 4; ~~|\ns[A, B] = INTEG(f[B, A], 0) ~~|\n",
+        &[("x,x", 1.0), ("x,y", 3.0), ("y,x", 2.0), ("y,y", 4.0)],
+        "f",
+    ),
+    (
+        "Sub: x, y ~~|\nA: x, y, z ~~|\nB: x, y, z ~~|\nf[B] = 1, 2, 3 ~~|\n\
+         s[Sub, A] = INTEG(f[Sub], 0) ~~|\n",
+        &[
+            ("x,x", 1.0),
+            ("x,y", 1.0),
+            ("x,z", 1.0),
+            ("y,x", 2.0),
+            ("y,y", 2.0),
+            ("y,z", 2.0),
+        ],
+        "s_net_flow",
+    ),
+    (
+        "A: x, y ~~|\nB: x, y ~~|\nf[A] = 1, 2 ~~|\ns[B, A] = INTEG(f[B], 0) ~~|\n",
+        &[("x,x", 1.0), ("x,y", 1.0), ("y,x", 2.0), ("y,y", 2.0)],
         "s_net_flow",
     ),
     // One element's flow into a stock of every element is not its own.

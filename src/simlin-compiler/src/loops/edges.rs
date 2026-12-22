@@ -6,8 +6,8 @@
 //! the rows it acts at, and what nobody sees left out.
 
 use super::links::By;
-use crate::dims::NONE;
-use crate::names::Map;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::Map;
 
 /// What there is to know of a place.
 #[derive(Clone, Copy, Debug)]

@@ -10,13 +10,13 @@
 use super::notes::element_names;
 use super::{Equation, Flat, Var, point, set_of};
 use crate::arithmetic::truthy;
-use crate::dims::{MapId, NONE};
 use crate::finding::{Finding, FindingKind, Misread, Place};
 use crate::ir::{
     AXES, Access, Axis, AxisId, Binary, ExprId, Index, Op, Ternary, Unary, VarId, bits,
 };
-use crate::names::Map;
 use crate::project::Project;
+use simlin_base::dimensions::{MapId, NONE};
+use simlin_base::names::Map;
 
 /// The most positions a reference is looked at in: a hundredth of a second of
 /// them. Of one that has to be looked at in more there is no word.

@@ -7,8 +7,8 @@
 //! and only a run says whether they are.
 
 use simlin_base::ast::{BinaryOp, CanonicalEqn, Expr0, constant_for_call, operator_for_call};
-use simlin_base::builtins::BuiltinSig;
 use simlin_base::common::Ident;
+use simlin_base::function::Function;
 
 use crate::test_common::TestProject;
 
@@ -66,10 +66,8 @@ fn the_engines_rewrites_are_what_the_engine_computes() {
         "MODULO(0, b)".to_string(),
         "MODULO(a + 1, b - 1)".to_string(),
     ];
-    for sig in BuiltinSig::ALL {
-        let args = vec!["a"; sig.arg_kinds.len()].join(", ");
-        rewritten.extend(sig.aliases.iter().map(|alias| format!("{alias}({args})")));
-    }
+    let others = Function::ALL.iter().filter(|f| f.meaning() != **f);
+    rewritten.extend(others.map(|f| format!("{}()", f.name())));
     for spelling in &rewritten {
         let canonical = engine(spelling).to_string();
         assert_ne!(&canonical, spelling, "{spelling} is rewritten");

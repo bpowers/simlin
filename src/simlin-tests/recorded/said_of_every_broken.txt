@@ -4910,7 +4910,7 @@ two models of one name: 1 1 1 #368d27a0
 a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
 an equation cut short: 1 1 1 #3c574510
-a name misspelt: 1 #61c45d2f
+a name misspelt: 1 #a41a5c5e
 a letter less: 1 1 1 #6315b63b
 an element's name for another: 1 #8736166b
 a variable's name for another: 1 1 #3e272d9b
@@ -4918,7 +4918,7 @@ two equations swapped: 2 0 0 #865ca413
 one equation for a whole array: 4 1 1 #603b7a8d
 something wrong after what is not ASCII: 1 1 1 #767e095b
 a circle and a name of nothing: 1 1 1 #c35a55f3
-four at once: 2 2 1 #2c507cb3
+four at once: 2 2 1 #2d7a0385
 an element of another dimension: 1 1 1 #31f027fe
 == test/sdeverywhere/models/vector/vector.xmile
 a variable is gone: 2 1 0 #4507cec3
@@ -4941,14 +4941,14 @@ a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
 an equation cut short: 1 1 1 #b7daf08d
 a name misspelt: 1 1 #0cf687d3
-a letter less: 1 1 1 #1eb421cf
-an element's name for another: 1 1 1 #65852239
+a letter less: 1 1 1 #c093fdf4
+an element's name for another: 1 1 1 #98fc312d
 a variable's name for another: 0 1 1 #0affb111
 two equations swapped: 0 0 2 #20562d5e
 one equation for a whole array: 1 3 3 #920a14f9
 something wrong after what is not ASCII: 1 1 1 #e304c805
 a circle and a name of nothing: 3 3 1 #1b780744
-four at once: 0 3 3 #82d2e77f
+four at once: 0 3 3 #138576c1
 an element of another dimension: 1 1 1 #408c5c5e
 == test/sdeverywhere/models/vector_simple/vector_simple.mdl
 a variable is gone: 7 0 0 #e1412604
@@ -4969,16 +4969,16 @@ a module's model is gone: 1 1 1 #cbe3476c
 two models of one name: 1 1 1 #368d27a0
 a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
-an equation cut short: 1 1 1 #b9ebbc46
+an equation cut short: 1 1 1 #bc6a09e1
 a name misspelt: 1 #0e691c50
-a letter less: 1 1 1 #0bfa5e7f
+a letter less: 1 1 1 #1823e9b7
 an element's name for another: 1 1 #e48178b0
 a variable's name for another: 1 1 #5da0f499
 two equations swapped: 0 0 0 #811c9dc5
 one equation for a whole array: 2 1 1 #e26099f5
 something wrong after what is not ASCII: 1 1 1 #324dae52
 a circle and a name of nothing: 6 1 1 #7b3b1399
-four at once: 1 3 4 #ef307880
+four at once: 1 3 4 #2100403f
 an element of another dimension: 1 1 1 #08fee2ad
 == test/step_into_smth1/model.stmx
 a variable is gone: 1 1 1 #6d3eb648
@@ -11959,35 +11959,34 @@ something wrong after what is not ASCII: 1 1 1 #167894dd
 a circle and a name of nothing: 1 3 1 #57ee1808
 four at once: 2 2 1 #58ae1c30
 == test/test-models/tests/subscript_switching/subscript_switching.mdl
-a variable is gone: 1 3 1 #53457056
-two variables of one name: 1 1 1 #c0c97f69
-no equation: 25 1 1 #1c84d4c0
-a name of nothing: 1 1 1 #b6f1dc53
-a subscript of nothing: 1 1 1 #ea6a02fd
-no end: 1 1 1 #f080f321
-no equation's letter: 1 1 1 #35abaf7d
-no such function: 1 1 1 #a34056bb
-too few arguments: 1 1 1 #f04234c1
-too many arguments: 1 1 1 #44ef9324
-a circle: 1 1 1 #96d87916
+a variable is gone: 2 3 2 #9e2277a0
+two variables of one name: 1 1 1 #975ac0f2
+no equation: 25 1 25 #7418fad6
+a name of nothing: 1 1 1 #b3086241
+a subscript of nothing: 1 1 1 #bcf648f7
+no end: 1 1 1 #c7f467c3
+no equation's letter: 1 1 1 #6ffc9a52
+no such function: 1 1 1 #4a59aa06
+too few arguments: 1 1 1 #704034b6
+too many arguments: 1 1 1 #3c045869
+a circle: 1 1 1 #184c3636
 a flow of nothing: 1 1 1 #a3086374
-no dimension: 7 7 4 #c523aca8
+no dimension: 6 6 3 #3668c5f3
 two dimensions of one name: 1 1 1 #2f6c5379
-an element is gone: 6 6 6 #631a0e49
+an element is gone: 6 6 7 #7cda2439
 a module's model is gone: 1 1 1 #cbe3476c
 two models of one name: 1 1 1 #368d27a0
 a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
-an equation cut short: 1 1 1 #b76446da
-a name misspelt: 1 #9de49846
-a letter less: 1 1 1 #56454d0a
-an element's name for another: 1 0 #694af473
-a variable's name for another: 1 1 #3c512303
-two equations swapped: 4 1 3 #462887ee
-one equation for a whole array: 2 2 1 #af9acfee
-something wrong after what is not ASCII: 1 1 1 #d17f258a
-a circle and a name of nothing: 1 1 5 #b9955318
-four at once: 1 4 3 #3fb4e045
+an equation cut short: 1 1 1 #7ff29756
+a name misspelt: 1 1 1 #d77d1c16
+a letter less: 1 1 1 #25e08b8b
+an element's name for another: 0 1 1 #ad3ac9d8
+two equations swapped: 4 4 #ab5e0445
+one equation for a whole array: 1 1 1 #cdad0d6b
+something wrong after what is not ASCII: 1 1 1 #dd2a20ef
+a circle and a name of nothing: 1 1 1 #f9038cd0
+four at once: 2 1 3 #c58f7eff
 == test/test-models/tests/subscript_switching/subscript_switching.xmile
 a variable is gone: 0 2 0 #05bfb1d8
 two variables of one name: 1 1 1 #c5105d79
@@ -12941,7 +12940,7 @@ two models of one name: 1 1 1 #368d27a0
 a clock that stands still: 0 0 0 #811c9dc5
 a clock that goes back: 0 0 0 #811c9dc5
 an equation cut short: 1 1 1 #76918e71
-a name misspelt: 1 1 1 #45edaa25
+a name misspelt: 1 1 1 #640f33a4
 a letter less: 0 1 1 #66a0ab74
 an element's name for another: 0 1 #1a483f6c
 a variable's name for another: 1 0 1 #1be07c26
@@ -12949,7 +12948,7 @@ two equations swapped: 0 11 16 #f8615b2d
 one equation for a whole array: 1 1 22 #72e43de3
 something wrong after what is not ASCII: 1 1 1 #a08ce1e2
 a circle and a name of nothing: 1 4 1 #1532de65
-four at once: 3 4 1 #61d46e87
+four at once: 3 4 1 #4905cd38
 == test/test-models/tests/xidz_zidz/xidz_zidz.mdl
 a variable is gone: 1 2 0 #8cdc16ad
 two variables of one name: 1 1 1 #16c28de9
@@ -13122,7 +13121,7 @@ an equation cut short: 1 1 0 #5728336d
 a name misspelt: 1 1 #5a91646a
 a letter less: 1 1 1 #0f4d6a19
 an element's name for another: 1 1 #7d7ee893
-a variable's name for another: 0 1 #4d320f0f
+a variable's name for another: 0 1 #a7eb1e9f
 two equations swapped: 0 2 1 #6e905745
 one equation for a whole array: 1 1 1 #fdcf25d7
 something wrong after what is not ASCII: 1 1 1 #ae5eb5f1

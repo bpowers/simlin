@@ -11,9 +11,8 @@
 //! 1. Line classification: split input into lines, classify each by structure
 //! 2. Expression parsing: recursive descent for formula expressions
 
-use simlin_base::parser::Extent;
-
 use super::ast::{BinOp, Expr};
+use crate::extent::Extent;
 
 /// A parsed stock reference with optional parameters.
 #[derive(Debug, Clone, PartialEq)]

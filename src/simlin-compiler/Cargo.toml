@@ -15,8 +15,7 @@ crate-type = ["rlib"]
 shaken = []
 
 [dependencies]
-# What a letter is, in every script a name can be written in.
-unicode-xid = "0.2"
+simlin-base = { version = "0.1", path = "../simlin-base" }
 
 [lints.rust]
 unsafe_code = "forbid"

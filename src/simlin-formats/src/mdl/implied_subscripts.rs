@@ -16,9 +16,9 @@
 //! subscript that says anything else changes what the model computes, and a name
 //! left as it was does not.
 
-use simlin_base::builtins::ArgKind;
 use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
-use simlin_base::dimensions::{Dimension, DimensionsContext, Pairing};
+use simlin_base::dimensions::{DimId, DimensionsContext, Pairing};
+use simlin_base::function::ArgKind;
 
 /// One subscript of a left-hand side.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,53 +50,46 @@ pub(super) enum Implied {
 /// mapped onto the left's (which is then on the right alone, as Vensim reads it:
 /// vensim.com/documentation/ref_subscript_mapping.html). An axis that pairs with
 /// none is read whole by a call that takes an array (`argument`), and elsewhere
-/// by the names of a left's elements that it holds. The engine reads a name by a
-/// mapping declared the other way too, and no subscript says that: None, for the name
-/// as a whole.
+/// is not read at all. The engine reads a name by a mapping declared the other way
+/// too, and no subscript says that. None is for the name as a whole.
 pub(super) fn implied_subscripts(
-    source: &[Dimension],
-    over: &[Dimension],
+    source: &[DimId],
+    over: &[DimId],
     lhs: &[LhsSubscript],
     argument: ArgKind,
     dims: &DimensionsContext,
 ) -> Option<Vec<Implied>> {
-    let pairs = dims.pair(source, over, Pairing::Reference);
-    let mut free: Vec<bool> = vec![true; over.len()];
-    for at in pairs.iter().flatten() {
-        free[*at] = false;
-    }
-    let holds = |axis: &Dimension, at: usize| dims.declares_every_element_of(axis, &over[at]);
-    pairs
+    // An array where one value belongs goes with the equation's dimensions by any
+    // relation there is, and one that a call goes through by the plain ones.
+    let of_one_value = argument == ArgKind::Scalar;
+    let how = match of_one_value {
+        true => Pairing::Full,
+        false => Pairing::Direct,
+    };
+    dims.pair(source, over, how)
         .iter()
         .zip(source)
-        .map(|(pair, axis)| {
+        .map(|(pair, &axis)| {
             let Some(at) = *pair else {
-                if argument != ArgKind::Scalar {
-                    return Some(Implied::Whole);
-                }
-                let at = (0..over.len()).find(|&at| free[at] && holds(axis, at))?;
-                free[at] = false;
-                return Some(Implied::AsOnTheLeft(at));
+                return (!of_one_value).then_some(Implied::Whole);
             };
-            if holds(axis, at) {
+            if dims.has_all_of(axis, over[at]) {
                 return Some(Implied::AsOnTheLeft(at));
             }
             // Its own name stands for one axis of the left, so for one of its.
-            let is_the_only = |all: &[Dimension], times| {
-                let same = |dim: &&Dimension| dim.canonical_name() == axis.canonical_name();
-                all.iter().filter(same).count() == times
-            };
-            let maps = dims.has_mapping_to(axis.canonical_name(), over[at].canonical_name());
+            let is_the_only =
+                |all: &[DimId], times| all.iter().filter(|dim| **dim == axis).count() == times;
+            let maps = dims.maps_onto(axis, over[at]);
             if !maps || !is_the_only(source, 1) || !is_the_only(over, 0) {
                 return None;
             }
             match lhs.get(at)? {
                 LhsSubscript::Element(element) => dims
-                    .resolve_mapped_read(axis, &over[at], element)
+                    .read(axis, over[at], element.as_str())
                     .map(Implied::Element),
                 // A part of the left's dimension is not what the mapping is onto.
                 LhsSubscript::Range(range) => {
-                    (range == over[at].canonical_name()).then_some(Implied::OwnDimension)
+                    (range.as_str() == dims.name(over[at])).then_some(Implied::OwnDimension)
                 }
             }
         })

@@ -12,7 +12,7 @@ use super::edges::{Budget, Edges, Node};
 use super::links::By;
 use super::search::Ask;
 use super::tally::{Kin, Products, Tally};
-use crate::names::Map;
+use simlin_base::names::Map;
 
 /// A loop that is told.
 pub struct Cycle {

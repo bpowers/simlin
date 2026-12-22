@@ -11,6 +11,7 @@
 //! - Number formatting using %g style
 //! - Operator formatting with proper spacing
 
+use simlin_base::function::Function;
 use std::collections::{HashMap, HashSet};
 
 use crate::mdl::ast::{BinaryOp, CallKind, Expr, LookupTable, Subscript, UnaryOp};
@@ -440,7 +441,8 @@ impl XmileFormatter {
         // STEP` in Theil_2011.mdl) is quoted so it reads the variable; an
         // undeclared one stays the builtin. The engine's reading, unverified
         // against Vensim.
-        if simlin_base::builtins::is_0_arity_builtin_fn_ci(&result) && !self.declares(name) {
+        let is_bare = Function::named(&result).is_some_and(Function::is_bare);
+        if is_bare && !self.declares(name) {
             return result;
         }
         if simlin_base::ast::needs_quoting(&result) {
@@ -895,10 +897,10 @@ impl XmileFormatter {
     ///
     /// This laundering is only sound where the XMILE grammar's precedence matches
     /// Vensim's, and it is NOT universally true that it does -- only that it does
-    /// for the operators reached here. It was found to be false once: the XMILE
-    /// parser gave `and`/`or` a single shared level, so the correct MDL tree
-    /// `Or(1, And(0, 0))` was flattened to `1 or 0 and 0` and re-read as
-    /// `And(Or(1, 0), 0)`. Fixed in `parser::parse_logical`. Two known residuals:
+    /// for the operators reached here. `and` has to bind tighter than `or` there
+    /// (`BinaryOp::precedence`): were they one level, the correct MDL tree
+    /// `Or(1, And(0, 0))` would be flattened to `1 or 0 and 0` and re-read as
+    /// `And(Or(1, 0), 0)`. Two known residuals:
     ///
     /// * `:NOT:` binds tighter than a relational operator in BOTH parsers, so
     ///   `:NOT: 1 > 2` is `(:NOT: 1) > 2` in each -- laundering cannot fix a case

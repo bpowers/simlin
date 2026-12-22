@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use simlin_base::ast::has_plain_letters;
 use simlin_base::common::{CanonicalElementName, canonicalize, replace_whitespace_with_underscore};
 use simlin_base::datamodel::{Dimension, DimensionElements, Equation, NameRole, Project, Variable};
-use simlin_base::lexer::{Lexer, Token};
+use simlin_base::parse::{AsWritten, Token, Tokens};
 use simlin_base::results::{Specs, written};
 
 /// How the engine marks a period that is part of a name rather than between a
@@ -102,12 +102,14 @@ pub(crate) fn write_out_save_step(project: &mut Project) {
             written(specs.save_step)
         };
         let written_out = |text: &str| {
-            let tokens = Lexer::new(text).collect::<Result<Vec<_>, _>>().ok()?;
+            let mut names = AsWritten;
+            let tokens = Tokens::new(text, &mut names);
+            let tokens = tokens.collect::<Result<Vec<_>, _>>().ok()?;
             let mut out = text.to_string();
-            let read =
-                |t: &&(usize, Token, usize)| matches!(t.1, Token::Ident(name) if is_it(name));
-            for (start, _, end) in tokens.iter().rev().filter(read) {
-                out.replace_range(*start..*end, &step);
+            for (token, at) in tokens.iter().rev() {
+                if matches!(token, Token::Name { name, .. } if is_it(name)) {
+                    out.replace_range(at.start as usize..at.end as usize, &step);
+                }
             }
             (out != text).then_some(out)
         };

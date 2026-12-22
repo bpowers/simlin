@@ -3,8 +3,9 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 use crate::ast::literal::Literal;
-use crate::builtins::{Loc, UntypedBuiltinFn, is_0_arity_builtin_fn_ci};
+use crate::builtins::{Loc, UntypedBuiltinFn};
 use crate::common::{EquationError, RawIdent};
+use crate::parse::{AsWritten, Ast, Node, NodeId, ParseError, parse};
 use std::result::Result as StdResult;
 
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone)]
@@ -39,14 +40,12 @@ impl BinaryOp {
     /// higher the precedence, the tighter the binding.
     /// e.g. Mul.precedence() > Add.precedence()
     ///
-    /// This is the XMILE 3.3.1 table (which is also Vensim's), and it must stay
-    /// in lockstep with `crate::parser`'s recursive-descent chain: each level
-    /// below corresponds to one `parse_*` function, and the printers
-    /// (`ast::print_eqn`, `mdl::writer`) decide parenthesization by comparing
-    /// these numbers. Every operator here is left-associative EXCEPT `Exp`,
-    /// which is right-to-left; the printers special-case that rather than
-    /// encoding it in the table.
-    pub fn precedence(&self) -> u8 {
+    /// This is the XMILE 3.3.1 table (which is also Vensim's). The parser
+    /// (`crate::parse`) goes by it, and so do the printers (`ast::print_eqn`,
+    /// `mdl::writer`) when they decide what to put in parentheses. Every operator
+    /// here is left-associative EXCEPT `Exp`, which is right-to-left; each of them
+    /// special-cases that rather than encoding it in the table.
+    pub const fn precedence(self) -> u8 {
         match self {
             BinaryOp::Or => 1,
             BinaryOp::And => 2,
@@ -97,16 +96,6 @@ pub enum IndexExpr0 {
 }
 
 impl IndexExpr0 {
-    fn reify_0_arity_builtins(self) -> Self {
-        match self {
-            IndexExpr0::Wildcard(_) => self,
-            IndexExpr0::StarRange(_, _) => self,
-            IndexExpr0::Range(_, _, _) => self,
-            IndexExpr0::DimPosition(_, _) => self,
-            IndexExpr0::Expr(expr) => IndexExpr0::Expr(expr.reify_0_arity_builtins()),
-        }
-    }
-
     /// The [`Expr0::eq_ignoring_loc`] twin for one subscript index.
     pub(crate) fn eq_ignoring_loc(&self, other: &IndexExpr0) -> bool {
         match (self, other) {
@@ -142,58 +131,10 @@ impl Expr0 {
     /// A name of a builtin that takes no arguments (`pi`, `time`) is a call of it,
     /// where it is not in quotes.
     pub fn new(eqn: &str) -> StdResult<Option<Expr0>, Vec<EquationError>> {
-        let parsed = crate::parser::parse(eqn)?;
-        Ok(parsed.map(Expr0::reify_0_arity_builtins))
-    }
-
-    /// reify turns variable references to known 0-arity builtin functions
-    /// like `pi()` into App()s of those functions.
-    fn reify_0_arity_builtins(self) -> Self {
-        match self {
-            Expr0::Var(ref id, loc) => {
-                // Allocation-free membership test first: the vast majority of
-                // variable references are not 0-arity builtins, so we avoid the
-                // per-reference to_lowercase() heap allocation on the hot parse
-                // path and only materialize the lowercased name in the rare case
-                // a genuine `pi`/`time`/etc. reference must be reified.
-                if is_0_arity_builtin_fn_ci(id.as_str()) {
-                    let lowercase_id = id.as_str().to_lowercase();
-                    Expr0::App(UntypedBuiltinFn(lowercase_id, Box::new([])), loc)
-                } else {
-                    self
-                }
-            }
-            Expr0::Const(_, _, _) => self,
-            Expr0::App(UntypedBuiltinFn(func, args), loc) => {
-                let args = args
-                    .into_iter()
-                    .map(|arg| arg.reify_0_arity_builtins())
-                    .collect();
-                Expr0::App(UntypedBuiltinFn(func, args), loc)
-            }
-            Expr0::Subscript(id, args, loc) => {
-                let args = args
-                    .into_iter()
-                    .map(|arg| arg.reify_0_arity_builtins())
-                    .collect();
-                Expr0::Subscript(id, args, loc)
-            }
-            Expr0::Op1(op, mut r, loc) => {
-                *r = r.reify_0_arity_builtins();
-                Expr0::Op1(op, r, loc)
-            }
-            Expr0::Op2(op, mut l, mut r, loc) => {
-                *l = l.reify_0_arity_builtins();
-                *r = r.reify_0_arity_builtins();
-                Expr0::Op2(op, l, r, loc)
-            }
-            Expr0::If(mut cond, mut t, mut f, loc) => {
-                *cond = cond.reify_0_arity_builtins();
-                *t = t.reify_0_arity_builtins();
-                *f = f.reify_0_arity_builtins();
-                Expr0::If(cond, t, f, loc)
-            }
-        }
+        let mut ast = Ast::default();
+        let root = parse(eqn, &mut AsWritten, &mut ast);
+        let read = root.and_then(|root| root.map(|root| from_tree(eqn, &ast, root)).transpose());
+        read.map_err(|wrong| vec![wrong.into()])
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -268,6 +209,86 @@ impl Expr0 {
             Expr0::Op1(_, _, loc) => *loc,
             Expr0::Op2(_, _, _, loc) => *loc,
             Expr0::If(_, _, _, loc) => *loc,
+        }
+    }
+}
+
+/// The most operators that a tree may have one below another: in a chain of them, as
+/// `a + b + c` is, each has all those before it below it. All that is done with an
+/// [`Expr0`] follows it on the stack, down to letting go of it, where simlin-compiler
+/// goes through the terms of a chain one after another.
+pub const TALLEST: u32 = 1000;
+
+/// What the tree of `eqn` says. Each node is made after those that it is over, so
+/// nothing here goes as deep as the tree does.
+fn from_tree(eqn: &str, ast: &Ast<&str>, root: NodeId) -> StdResult<Expr0, ParseError> {
+    let mut made = Made(Vec::with_capacity(ast.ids().len()));
+    for n in ast.ids() {
+        let span = ast.span(n);
+        let loc = Loc::from(span);
+        let mut below = None;
+        let mut one = |n| made.take(n, &mut below);
+        let node = match ast.node(n) {
+            Node::Star => IndexExpr0::Wildcard(loc),
+            Node::StarOf(name) => IndexExpr0::StarRange(RawIdent::new_from_str(name), loc),
+            Node::Position(at) => IndexExpr0::DimPosition(at, loc),
+            Node::Range(a, b) => IndexExpr0::Range(one(a), one(b), loc),
+            Node::Index(name, subscripts) => {
+                let subscripts = ast.list(subscripts).iter();
+                let subscripts = subscripts.map(|&n| made.take_index(n, &mut below));
+                let name = RawIdent::new_from_str(name);
+                IndexExpr0::Expr(Expr0::Subscript(name, subscripts.collect(), loc))
+            }
+            node => IndexExpr0::Expr(match node {
+                Node::Number(v) => {
+                    let written = match v.is_nan() {
+                        true => "NaN",
+                        false => &eqn[span.start as usize..span.end as usize],
+                    };
+                    Expr0::Const(written.to_string(), Literal::new(v), loc)
+                }
+                Node::Name(name) => Expr0::Var(RawIdent::new_from_str(name), loc),
+                Node::Call(name, args) => {
+                    let args = ast.list(args).iter().map(|&n| *one(n)).collect();
+                    Expr0::App(UntypedBuiltinFn(name.to_lowercase(), args), loc)
+                }
+                Node::Negate(a) => Expr0::Op1(UnaryOp::Negative, one(a), loc),
+                Node::Plus(a) => Expr0::Op1(UnaryOp::Positive, one(a), loc),
+                Node::Not(a) => Expr0::Op1(UnaryOp::Not, one(a), loc),
+                Node::Transpose(a) => Expr0::Op1(UnaryOp::Transpose, one(a), loc),
+                Node::Binary(op, a, b) => Expr0::Op2(op, one(a), one(b), loc),
+                Node::If(c, t, f) => Expr0::If(one(c), one(t), one(f), loc),
+                _ => unreachable!("`parse` makes no list, and the rest are above"),
+            }),
+        };
+        let height = below.map_or(0, |below| below + 1);
+        if height > TALLEST {
+            return Err(ParseError {
+                span,
+                message: "this is too long for one expression",
+                is_unfinished: false,
+            });
+        }
+        made.0.push(Some((node, height)));
+    }
+    Ok(*made.take(root, &mut None))
+}
+
+/// What the nodes of a tree say, each until the one that it is in takes it, with how
+/// many there are below it.
+struct Made(Vec<Option<(IndexExpr0, u32)>>);
+
+impl Made {
+    fn take_index(&mut self, n: NodeId, below: &mut Option<u32>) -> IndexExpr0 {
+        let (made, height) = self.0[n as usize].take().expect("a node is in one other");
+        *below = (*below).max(Some(height));
+        made
+    }
+
+    fn take(&mut self, n: NodeId, below: &mut Option<u32>) -> Box<Expr0> {
+        match self.take_index(n, below) {
+            IndexExpr0::Expr(e) => Box::new(e),
+            _ => unreachable!("only a subscript is anything else"),
         }
     }
 }
@@ -671,6 +692,101 @@ fn test_safediv_operator() {
         let printed = ast::print_eqn(&ast);
         assert_eq!(case.2, &printed, "Print mismatch for: {}", eqn);
     }
+}
+
+/// The text that each node of an equation is of. The brackets around one are not of
+/// it, and an operation starts where its first operand does.
+#[test]
+fn each_node_says_where_in_the_text_it_is() {
+    for (text, parts) in [
+        ("a + (bc)", &["a + (bc)", "a", "bc"][..]),
+        ("(a) + bc", &["a) + bc", "a", "bc"]),
+        ("-(a ^ 2)", &["-(a ^ 2)", "a ^ 2"]),
+        ("max(a, b) ", &["max(a, b)"]),
+        ("x[1, b]'", &["x[1, b]'", "x[1, b]"]),
+        ("{no} \u{e9}t\u{e9} // 2", &["\u{e9}t\u{e9} // 2"]),
+        (
+            "if a then b else (c)",
+            &["if a then b else (c)", "a", "b", "c"],
+        ),
+    ] {
+        let top = Expr0::new(text).unwrap().unwrap();
+        let mut found = vec![top.get_loc()];
+        match &top {
+            Expr0::Op1(_, a, _) => found.push(a.get_loc()),
+            Expr0::Op2(_, a, b, _) => found.extend([a.get_loc(), b.get_loc()]),
+            Expr0::If(c, t, f, _) => found.extend([c, t, f].map(|e| e.get_loc())),
+            _ => {}
+        }
+        let found: Vec<&str> = found
+            .iter()
+            .map(|loc| &text[loc.start as usize..loc.end as usize])
+            .collect();
+        assert_eq!(found, parts, "{text}");
+    }
+}
+
+/// Whether an equation is the same again when it is printed and read.
+#[cfg(test)]
+fn is_read_back(equation: &Expr0) {
+    let printed = crate::ast::print_eqn(equation);
+    let again = Expr0::new(&printed);
+    let again = again.unwrap_or_else(|wrong| panic!("{wrong:?}: {printed}"));
+    let again = again.expect("it is there");
+    assert_eq!(again.strip_loc(), equation.clone().strip_loc());
+}
+
+/// What is too deep or too tall is refused before it is followed any further, and
+/// what is not goes through all that is done with a tree: these would overflow
+/// any stack.
+#[test]
+fn what_is_too_deep_is_said() {
+    use crate::parse::{DEEPEST, on_a_small_stack};
+    on_a_small_stack(|| {
+        let refused = |text: &str, why: &str| {
+            let wrong = Expr0::new(text).expect_err("it is too large").remove(0);
+            assert_eq!(wrong.details.as_deref(), Some(why));
+        };
+        for (open, close) in [
+            ("(", ")"),
+            ("-", ""),
+            ("not ", ""),
+            ("2 ^ ", ""),
+            ("abs(", ")"),
+            ("max(1, ", ")"),
+            ("x[", "]"),
+            ("if a then b else ", ""),
+            ("if a then b else (", ")"),
+            ("if ", " then 1 else 2"),
+            ("(1 + abs(", "))"),
+        ] {
+            let of = |n: usize| format!("{}a{}", open.repeat(n), close.repeat(n));
+            refused(&of(100_000), "this is nested too deeply");
+            // The deepest that is read, however many levels each of these is.
+            let least = DEEPEST as usize / 3;
+            let mut counts = (least..=DEEPEST as usize).rev();
+            let deepest = counts.find_map(|n| Expr0::new(&of(n)).ok().flatten());
+            let deepest = deepest.unwrap_or_else(|| panic!("{least} of '{open}'"));
+            assert!(!crate::ast::print_eqn(&deepest.clone()).is_empty());
+            is_read_back(&Expr0::new(&of(least)).unwrap().unwrap());
+        }
+        for operator in ["+", "-", "*", "/", "//", "mod", "and", "or", "=", "<"] {
+            let of = |n: u32| format!("{}a", format!("a {operator} ").repeat(n as usize));
+            // Each `//` is a call in the one after it.
+            let (most, why) = match operator {
+                "//" => (DEEPEST - 1, "this is nested too deeply"),
+                _ => (TALLEST, "this is too long for one expression"),
+            };
+            refused(&of(100_000), why);
+            refused(&of(most + 1), why);
+            is_read_back(&Expr0::new(&of(most)).expect(operator).unwrap());
+        }
+        assert!(Expr0::new(&format!("a{}", "'".repeat(100_000))).is_err());
+        // The two add up along a way to a leaf, and side by side they do not.
+        let half = "a + ".repeat(TALLEST as usize / 2);
+        assert!(Expr0::new(&format!("({half}a) + {half}a")).is_err());
+        assert!(Expr0::new(&format!("a + ({half}a) + f({half}a)")).is_ok());
+    });
 }
 
 #[test]

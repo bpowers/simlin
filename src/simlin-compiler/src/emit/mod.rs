@@ -10,16 +10,16 @@ mod read;
 mod value;
 
 use crate::belt::Part;
-use crate::dims::NONE;
 use crate::finding::Limits;
 use crate::ir::{AXES, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits, points};
 use crate::lower::{Class, Equation, Flat, Target, set_of};
 use crate::machine::dispatch;
-use crate::names::Map;
 use crate::order::{Often, Plan};
 use crate::program::{AFTER_CLOCK, B, Code, Instruction, NAN_AT, Program, Slot};
 use crate::share::Values;
 use crate::table::Table;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::Map;
 
 /// Marks a place in the pool of constants, which goes after what is kept once the
 /// extent of that is known.

@@ -11,8 +11,8 @@
 
 use crate::ir::{Access, AxisSet, Clock, ExprId, Index, Op, Ternary, bits, points};
 use crate::lower::{Class, Equation, Flat};
-use crate::names::Map;
 use crate::order::Often;
+use simlin_base::names::Map;
 
 /// What is known of a value.
 #[derive(Clone, Copy, Default, Debug)]

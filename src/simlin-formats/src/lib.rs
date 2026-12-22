@@ -19,6 +19,7 @@ mod comma_name_tests;
 pub mod compat;
 pub mod data_provider;
 pub mod element_equations;
+mod extent;
 mod import_losses;
 pub mod io;
 pub mod json;

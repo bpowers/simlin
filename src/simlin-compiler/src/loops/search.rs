@@ -21,7 +21,7 @@ use super::edges::{Budget, Edges, Node, collapse};
 use super::links::grouped;
 use super::strong::Strong;
 use super::tally::{Seen, Tally};
-use crate::dims::NONE;
+use simlin_base::dimensions::NONE;
 
 /// What is asked of a search, and what it may cost. The same limits give the
 /// same answer on every machine.

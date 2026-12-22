@@ -718,6 +718,7 @@ mod tests {
     /// maximum. Each model runs as the same model under the plain name `a`.
     #[test]
     fn a_stock_named_like_a_builtin_is_read_as_the_stock() {
+        use simlin_base::function::Function;
         let models = [
             "A(10) > B @ 1\nC(2) > D @ A\nA > E @ 8\n",
             "A(4, 5) > c @ 5\nz(10) > A @ 10\n",
@@ -726,10 +727,10 @@ mod tests {
         // `inf` is left out: the systems format's own lexer reads it as
         // infinity (`Token::Inf`), so no systems model can name a stock `inf`
         // in an expression.
-        let (clock, names): (Vec<&str>, Vec<&str>) = simlin_base::builtins::BuiltinSig::ALL
+        let (clock, names): (Vec<&str>, Vec<&str>) = Function::ALL
             .iter()
-            .filter(|sig| sig.is_bare())
-            .flat_map(simlin_base::builtins::BuiltinSig::names)
+            .filter(|f| f.is_bare())
+            .map(|f| f.name())
             .filter(|name| *name != "inf")
             .partition(|name| simlin_base::results::is_implicit_global(name));
         // Every clock name is a builtin's, so the partition saw each of them.

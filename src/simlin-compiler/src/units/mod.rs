@@ -35,8 +35,8 @@ use define::{Definitions, Wrong};
 
 use crate::finding::{Finding, FindingKind, Place};
 use crate::lower::Flat;
-use crate::names::Map;
 use crate::project::{Model, Project, UnitDefinition};
+use simlin_base::names::Map;
 
 /// The units a model's variable is said to have.
 struct Said {

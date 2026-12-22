@@ -7,12 +7,13 @@
 
 use super::conveyor::Conveyors;
 use super::{Failed, Fault, Lower, Lowered, fault};
-use crate::dims::{DimId, NONE};
 use crate::finding::{Finding, FindingKind};
 use crate::ir::Axis;
-use crate::names::{HIDDEN, Map, Names, Sym};
-use crate::parse::{NodeId, Span, parse, parse_start};
+use crate::names::HIDDEN;
 use crate::project::{self, At, Kind, Variable};
+use simlin_base::dimensions::{DimId, NONE};
+use simlin_base::names::{Map, Names, Sym};
+use simlin_base::parse::{NodeId, Span, parse, parse_start};
 
 /// A model, read.
 pub struct Model {
@@ -266,7 +267,7 @@ impl Lower<'_> {
 
     /// The canonical form of an element's names with commas between.
     pub fn canonical_element(&self, text: &str) -> String {
-        let names = between_commas(text).map(crate::names::canonicalize);
+        let names = between_commas(text).map(simlin_base::common::canonicalize);
         names.collect::<Vec<_>>().join(",")
     }
 

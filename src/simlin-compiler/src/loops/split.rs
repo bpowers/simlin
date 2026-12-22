@@ -17,15 +17,15 @@
 //! of their own can be moved together ([`Terms`]).
 
 use crate::belt::Part;
-use crate::function::Function;
 use crate::ir::{
     AXES, Access, AxisId, AxisSet, ExprId, Op, Reducer, Renumber, VarId, bits, points,
 };
 use crate::lower::{Class, Equation, Flat, Target, Var, set_of};
-use crate::names::Map;
 use crate::order::Often;
 use crate::project::ConveyorOption;
 use crate::share::Values;
+use simlin_base::function::Function;
+use simlin_base::names::Map;
 
 /// What made a variable, where it was not in the project as compiled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

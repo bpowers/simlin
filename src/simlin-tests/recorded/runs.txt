@@ -14361,8 +14361,8 @@ subrange_vals[entry_1] 0 0.33 1 mean 0.5
 subrange_vals[entry_2] 0 0.66 2 mean 1
 subrange_vals[entry_3] 0 0.99 3 mean 1.5
 == test/test-models/tests/subscript_switching/subscript_switching.mdl
-101 rows, 56 values
-given transition_matrix[c2,c5] 0.85 from 33 on, 20 end elsewhere: categories[c1] at 0.2114383, categories[c2] at 0.144888, categories[c3] at 0.1927173
+101 rows, 51 values
+given transition_matrix[c2,c5] 0.85 from 33 on, 15 end elsewhere: categories[c1] at 0.2114383, categories[c2] at 0.144888, categories[c3] at 0.1927173
 time 0 33 100 mean 50
 dt 1
 initial_time 0
@@ -14372,11 +14372,6 @@ categories[c2] 0 0.198553 0.200001 mean 0.1864196
 categories[c3] 0 0.198909 0.2000016 mean 0.1832614
 categories[c4] 0 0.2032651 0.1999993 mean 0.193131
 categories[c5] 0 0.1920828 0.1999987 mean 0.1755239
-categories_net_flow[c1] -0.1 -0.001017606 4.756241e-8 mean -0.007920797
-categories_net_flow[c2] 0.03 0.0001910733 -8.043303e-8 mean 0.001980207
-categories_net_flow[c3] 0.02 0.0002609225 -1.861288e-7 mean 0.001980212
-categories_net_flow[c4] 0.04 -0.000316265 4.104268e-8 mean 0.001980192
-categories_net_flow[c5] 0.01 0.0008818755 1.779568e-7 mean 0.001980187
 * gain 0.1
 * initial_categories[c1] 1
 * initial_categories[c2] 0

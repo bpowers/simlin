@@ -19,9 +19,9 @@ use super::known::Known;
 use super::tables::{Curve, Curves};
 use crate::ir::{Binary, Reducer, Ternary, Unary};
 use crate::machine::action;
-use crate::names::Map;
 use crate::program::{A, B, C, Code, Instruction, Program};
 use crate::table::Mode;
+use simlin_base::names::Map;
 
 /// The most elements an instruction may have to be worked out one by one.
 const FEW: u32 = 64;
