@@ -64,7 +64,7 @@ from ._ffi import (
     replace_contents as _ffi_replace_contents,
 )
 from ._ffi import (
-    save_into_xmile as _ffi_save_into_xmile,
+    save_into as _ffi_save_into,
 )
 from ._ffi import (
     serialize_json as _ffi_serialize_json,
@@ -230,6 +230,13 @@ def _read_model_file(path: Path) -> bytes:
     if not path.is_file():
         raise SimlinImportError(f"{path} is not a file")
     return path.read_bytes()
+
+
+def _number(format: FileFormat) -> int:
+    """The number the engine's C functions have for ``format``, one of
+    :data:`SAVED_INTO`."""
+    mdl = format is FileFormat.MDL
+    return int(lib.SIMLIN_SAVE_FORMAT_MDL if mdl else lib.SIMLIN_SAVE_FORMAT_XMILE)
 
 
 def _pretty_json(compact: bytes) -> bytes:
@@ -428,15 +435,11 @@ class Project:
         file's contents when :meth:`save_as` leaves them behind; a reload of
         the file does not say it again.
         """
-        formats = {
-            FileFormat.MDL: lib.SIMLIN_SAVE_FORMAT_MDL,
-            FileFormat.XMILE: lib.SIMLIN_SAVE_FORMAT_XMILE,
-        }
-        if format not in formats:
+        if format not in SAVED_INTO:
             return
         losses_ptr = ffi.new("SimlinError **")
         err_ptr = ffi.new("SimlinError **")
-        lib.simlin_import_losses(formats[format], data, len(data), ffi.NULL, 0, losses_ptr, err_ptr)
+        lib.simlin_import_losses(_number(format), data, len(data), ffi.NULL, 0, losses_ptr, err_ptr)
         check_out_error(err_ptr, f"Report on {format.name} file")
         if losses_ptr[0] == ffi.NULL:
             return
@@ -472,9 +475,10 @@ class Project:
         The format is taken from the suffix (``.stmx``/``.xmile``/``.xml``
         XMILE, ``.mdl`` Vensim, ``.sd.json``/``.json`` JSON sniffed for
         native vs SD-AI, ``.pb`` protobuf) or, for an unknown suffix, from
-        the contents.  Saves are in that same format.  An XMILE file changes
-        only where the model was edited, so its interface pages, styles and
-        comments stay; a file of any other format is written anew.  A
+        the contents.  Saves are in that same format.  An XMILE or Vensim file
+        changes only where the model was edited, so its interface pages,
+        sliders and comments stay; a file of any other format is written
+        anew.  A
         relative ``path`` is anchored to the current directory now
         (:attr:`path` is absolute), so a later ``os.chdir()`` does not move
         where autosave writes or what is watched.
@@ -595,11 +599,12 @@ class Project:
     def save(self, *, force: bool = False) -> None:
         """Write the project to :attr:`path` in :attr:`format`, atomically.
 
-        An XMILE file changes only where the model was edited (see
+        An XMILE or Vensim file changes only where the model was edited (see
         :meth:`open`).  A ``RuntimeWarning`` says what else a person should
-        know of the file: once, that a graph on an interface page still shows
-        a deleted variable, and at every save it is true of, that the file had
-        to be written anew and what that left out.
+        know of the file: once, that a graph in it still shows a deleted
+        variable or that Vensim cannot express a construct, and at every save
+        it is true of, that the file had to be written anew and what that
+        left out.
 
         A save never silently overwrites someone else's work: if the file
         on disk no longer holds the bytes this project last loaded or wrote
@@ -632,9 +637,10 @@ class Project:
     def save_as(self, path: _PathLike, format: FileFormat | None = None) -> None:
         """Write the project to ``path`` and adopt it as :attr:`path`.
 
-        A copy in the format of an XMILE file is that file, changed where the
-        model was edited.  In any other format it holds the model alone, and a
-        ``RuntimeWarning`` says what of the file is left behind.
+        A copy of an XMILE or Vensim file in its own format is that file,
+        changed where the model was edited.  In any other format it holds the
+        model alone, and a ``RuntimeWarning`` says what of the file is left
+        behind.
 
         The format comes from ``format`` or, if omitted, the suffix of
         ``path``.  If the project was watching its previous file, it now
@@ -861,16 +867,18 @@ class Project:
         dispatch shared by :meth:`save`, :meth:`save_as`, and autosave --
         and why they are not ``original`` with the edits made in it, if so.
         ``original`` is this project's own file, when it is in ``format``."""
+        if original is not None and format in SAVED_INTO:
+            with self._lock:
+                self._check_alive()
+                data, issues = _ffi_save_into(self._ptr, _number(format), original)
+            anew = [issue for issue in issues if issue.kind is ErrorKind.PROJECT]
+            # Under the name to_mdl() warns by, so that neither repeats the other.
+            what = "Vensim export" if format is FileFormat.MDL else "XMILE export"
+            self._warn_once(what, [i for i in issues if i not in anew])
+            return data, anew[0].details if anew else None
         match format:
             case FileFormat.XMILE:
-                if original is None:
-                    return self.to_xmile(), None
-                with self._lock:
-                    self._check_alive()
-                    data, issues = _ffi_save_into_xmile(self._ptr, original)
-                anew = [issue for issue in issues if issue.kind is ErrorKind.PROJECT]
-                self._warn_once("XMILE export", [i for i in issues if i not in anew])
-                return data, anew[0].details if anew else None
+                return self.to_xmile(), None
             case FileFormat.MDL:
                 return self.to_mdl(), None
             case FileFormat.NATIVE_JSON:

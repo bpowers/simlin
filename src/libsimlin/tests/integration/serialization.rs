@@ -897,11 +897,12 @@ fn test_serialize_mdl_null_safety() {
 // ── simlin_project_save_into ───────────────────────────────────────────
 
 /// Saves `proj` into `original`, and returns the bytes and the reasons that are
-/// given, or the error's code.
+/// given, or the error's code. `data_dir` is the directory of a file's data.
 unsafe fn save_into(
     proj: *mut SimlinProject,
     format: u32,
     original: &[u8],
+    data_dir: Option<&[u8]>,
 ) -> Result<(String, Vec<String>), SimlinErrorCode> {
     let (mut buffer, mut len) = (ptr::null_mut(), 0);
     let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
@@ -910,6 +911,8 @@ unsafe fn save_into(
         format,
         original.as_ptr(),
         original.len(),
+        data_dir.map_or(ptr::null(), <[u8]>::as_ptr),
+        data_dir.map_or(0, <[u8]>::len),
         &mut buffer,
         &mut len,
         &mut collected,
@@ -925,12 +928,16 @@ unsafe fn save_into(
     let text = text.to_string();
     simlin_free(buffer);
     let mut said = Vec::new();
+    let prefix = match format == SimlinSaveFormat::Mdl as u32 {
+        true => "MDL export: ",
+        false => "XMILE export: ",
+    };
     if !collected.is_null() {
         for i in 0..simlin_error_get_detail_count(collected) {
             let detail = &*simlin_error_get_detail(collected, i);
             assert_eq!(detail.severity, SimlinErrorSeverity::Warning);
             let message = CStr::from_ptr(detail.message).to_str().unwrap();
-            let reason = message.strip_prefix("XMILE export: ").expect(message);
+            let reason = message.strip_prefix(prefix).expect(message);
             // What the file lost is told by its kind from what it still says.
             let anew = reason.starts_with("the file was written anew");
             assert_eq!(detail.kind == SimlinErrorKind::Project, anew, "{reason}");
@@ -939,6 +946,26 @@ unsafe fn save_into(
         simlin_error_free(collected);
     }
     Ok((text, said))
+}
+
+/// Makes one edit to the main model.
+unsafe fn edit(proj: *mut SimlinProject, op: &str) {
+    let patch = format!(r#"{{"models": [{{"name": "main", "ops": [{op}]}}]}}"#);
+    let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
+    let allow_errors = true;
+    simlin_project_apply_patch(
+        proj,
+        patch.as_ptr(),
+        patch.len(),
+        false,
+        allow_errors,
+        &mut collected,
+        &mut err,
+    );
+    expect_no_error(err, &patch);
+    if !collected.is_null() {
+        simlin_error_free(collected);
+    }
 }
 
 /// A file with a text box and a page that shows `b`: unedited it is the same bytes,
@@ -960,40 +987,28 @@ fn test_save_into_changes_only_what_was_edited() {
         let proj = simlin_project_open_xmile(text.as_ptr(), text.len(), &mut err);
         expect_no_error(err, "open");
         let none = Vec::<String>::new;
-        let saved = save_into(proj, xmile, text.as_bytes());
+        let saved = save_into(proj, xmile, text.as_bytes(), None);
         assert_eq!(saved, Ok((text.to_string(), none())));
 
-        let patch = |op: &str| {
-            let patch = format!(r#"{{"models": [{{"name": "main", "ops": [{op}]}}]}}"#);
-            let (mut collected, mut err) = (ptr::null_mut(), ptr::null_mut());
-            let allow_errors = true;
-            simlin_project_apply_patch(
-                proj,
-                patch.as_ptr(),
-                patch.len(),
-                false,
-                allow_errors,
-                &mut collected,
-                &mut err,
-            );
-            expect_no_error(err, &patch);
-            if !collected.is_null() {
-                simlin_error_free(collected);
-            }
-        };
-        patch(r#"{"type": "setEquation", "payload": {"ident": "a", "equation": "3"}}"#);
+        edit(
+            proj,
+            r#"{"type": "setEquation", "payload": {"ident": "a", "equation": "3"}}"#,
+        );
         let edited = text.replace("<eqn>1</eqn>", "<eqn>3</eqn>");
-        let saved = save_into(proj, xmile, text.as_bytes());
+        let saved = save_into(proj, xmile, text.as_bytes(), None);
         assert_eq!(saved, Ok((edited.clone(), none())));
 
-        patch(r#"{"type": "deleteVariable", "payload": {"ident": "b"}}"#);
-        let (saved, said) = save_into(proj, xmile, edited.as_bytes()).unwrap();
+        edit(
+            proj,
+            r#"{"type": "deleteVariable", "payload": {"ident": "b"}}"#,
+        );
+        let (saved, said) = save_into(proj, xmile, edited.as_bytes(), None).unwrap();
         let without = edited.replace("<aux name=\"b\"><eqn>2</eqn></aux>\n", "");
         assert_eq!(saved, without);
         let left = "the model has no 'b' any more, and 1 graph in the file still names it";
         assert_eq!(said, [left]);
 
-        let (saved, said) = save_into(proj, xmile, b"\xff\xfe").unwrap();
+        let (saved, said) = save_into(proj, xmile, b"\xff\xfe", None).unwrap();
         assert!(saved.contains("<vendor>Simlin</vendor>"));
         assert!(
             said[0].starts_with("the file was written anew, because"),
@@ -1002,14 +1017,75 @@ fn test_save_into_changes_only_what_was_edited() {
 
         // It is a file's own format that a project is saved into.
         for format in [
-            SimlinSaveFormat::Mdl as u32,
             SimlinSaveFormat::Json as u32,
+            SimlinSaveFormat::JsonSdai as u32,
+            SimlinSaveFormat::Protobuf as u32,
             99,
         ] {
-            let refused = save_into(proj, format, text.as_bytes());
+            let refused = save_into(proj, format, text.as_bytes(), None);
             assert_eq!(refused, Err(SimlinErrorCode::Generic));
         }
-        let refused = save_into(ptr::null_mut(), xmile, text.as_bytes());
+        let refused = save_into(ptr::null_mut(), xmile, text.as_bytes(), None);
+        assert_eq!(refused, Err(SimlinErrorCode::Generic));
+        simlin_project_unref(proj);
+    }
+}
+
+/// World3, with its 29 comments and 7 sliders: an edit changes its one line.
+#[test]
+fn test_save_into_a_vensim_file_changes_only_what_was_edited() {
+    let text = std::fs::read_to_string("../../test/metasd/WRLD3-03/wrld3-03.mdl").unwrap();
+    let mdl = SimlinSaveFormat::Mdl as u32;
+    unsafe {
+        let mut err = ptr::null_mut();
+        let proj = simlin_project_open_vensim(text.as_ptr(), text.len(), &mut err);
+        expect_no_error(err, "open");
+        let set = r#"{"type": "setEquation",
+            "payload": {"ident": "technology_development_delay", "equation": "25"}}"#;
+        edit(proj, set);
+        let was = "technology development delay  = 20";
+        assert_eq!(text.matches(was).count(), 1);
+        let edited = text.replace(was, "technology development delay  = 25");
+        let (saved, said) = save_into(proj, mdl, text.as_bytes(), None).unwrap();
+        assert_eq!(said, Vec::<String>::new());
+        assert!(saved == edited, "the save changed more than the one line");
+        simlin_project_unref(proj);
+    }
+}
+
+/// A Vensim file that reads its data from other files is saved into with the
+/// directory it was opened with. Without it the file does not read, so it is written
+/// anew, which is told; and a directory that is no text is refused.
+#[cfg(feature = "file_io")]
+#[test]
+fn test_save_into_a_vensim_file_reads_its_data() {
+    let dir = "../../test/sdeverywhere/models/directconst";
+    let text = std::fs::read_to_string(format!("{dir}/directconst.mdl")).unwrap();
+    let mdl = SimlinSaveFormat::Mdl as u32;
+    unsafe {
+        let mut err = ptr::null_mut();
+        let proj = simlin_project_open_vensim_with_data(
+            text.as_ptr(),
+            text.len(),
+            dir.as_ptr(),
+            dir.len(),
+            &mut err,
+        );
+        expect_no_error(err, "open");
+        edit(
+            proj,
+            r#"{"type": "setEquation", "payload": {"ident": "a", "equation": "7"}}"#,
+        );
+        let (saved, said) = save_into(proj, mdl, text.as_bytes(), Some(dir.as_bytes())).unwrap();
+        let data = "GET DIRECT CONSTANTS(\n    'data/a.csv',\n    ',',\n    'B2'\n  )";
+        assert_eq!(text.matches(data).count(), 1);
+        assert_eq!(saved, text.replace(data, "7"));
+        let told = "'a' was read from other files, and has the numbers that were there in its \
+                    own equation now";
+        assert_eq!(said, [told]);
+        let (_, said) = save_into(proj, mdl, text.as_bytes(), None).unwrap();
+        assert!(said[0].starts_with("the file was written anew"), "{said:?}");
+        let refused = save_into(proj, mdl, text.as_bytes(), Some(b"\xff"));
         assert_eq!(refused, Err(SimlinErrorCode::Generic));
         simlin_project_unref(proj);
     }
@@ -1040,8 +1116,9 @@ fn test_save_into_null_safety() {
             } else {
                 &mut len
             };
+            let dir = ptr::null();
             simlin_project_save_into(
-                proj, xmile, original, 8, out_buffer, out_len, none, &mut err,
+                proj, xmile, original, 8, dir, 0, out_buffer, out_len, none, &mut err,
             );
             if missing < 3 {
                 expect_error_code(err, SimlinErrorCode::Generic, "a NULL pointer");

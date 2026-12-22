@@ -2112,7 +2112,8 @@ A_PAGE = """
 
 
 class TestSavedIntoItsFile:
-    """An XMILE file changes where the model was edited, and nowhere else."""
+    """An XMILE file changes where the model was edited, and nowhere else (a
+    Vensim file: TestSavedIntoItsVensimFile)."""
 
     def _open(self, tmp_path: Path, **options: bool) -> tuple[Path, Project]:
         path = tmp_path / "model.stmx"
@@ -2238,15 +2239,114 @@ class TestSavedIntoItsFile:
         path, project = self._open(tmp_path, autosave=False)
         self._set_rate(project, "0.2")
         theirs = WITH_A_PAGE.replace("<slider ", '<slider color="red" ')
-        merge = simlin.project._ffi_save_into_xmile
+        merge = simlin.project._ffi_save_into
 
         def slowly(*args: object) -> object:
             merged = merge(*args)
             path.write_text(theirs)
             return merged
 
-        monkeypatch.setattr(simlin.project, "_ffi_save_into_xmile", slowly)
+        monkeypatch.setattr(simlin.project, "_ffi_save_into", slowly)
         with pytest.raises(SimlinRuntimeError, match="changed on disk"):
             project.save()
         assert path.read_text() == theirs
         assert project.dirty
+
+
+# A macro whose input is renamed is not edited in its Vensim file.
+VENSIM_WITH_A_MACRO = r"""{UTF-8}
+:MACRO: DOUBLE(given)
+DOUBLE = given*2 ~~|
+:END OF MACRO:
+a = DOUBLE(1) ~~|
+\\\---/// Sketch information - do not modify anything except names
+V300  Do not put anything below this section - it will be ignored
+*View 1
+$192-192-192,0,Times New Roman|12||0-0-0|0-0-0|0-0-255|-1--1--1|-1--1--1|72,72,100,0
+10,1,a,300,200,40,20,8,3,0,0,0,0,0,0
+12,2,0,60,60,40,20,8,4,0,0,-1,0,0,0
+why it is doubled
+///---\\\
+"""
+
+
+class TestSavedIntoItsVensimFile:
+    """A Vensim file changes where the model was edited, and nowhere else.  The
+    file is World3, with its 29 comments, 7 sliders and 3 graphs."""
+
+    WORLD3 = Path(__file__).parents[3] / "test" / "metasd" / "WRLD3-03" / "wrld3-03.mdl"
+    WAS = b"technology development delay  = 20\r\n"
+    LEFT_BEHIND = "29 comments, 3 graphs, 7 sliders"
+
+    @staticmethod
+    def _set_delay(project: Project, equation: str) -> None:
+        with project.main_model.edit() as (current, patch):
+            patch.upsert(replace(current["technology_development_delay"], equation=equation))
+
+    def test_an_edit_changes_its_line(self, tmp_path: Path) -> None:
+        path = _copy(self.WORLD3, tmp_path)
+        before = path.read_bytes()
+        assert before.count(self.WAS) == 1
+        with warnings.catch_warnings():
+            # Nothing is lost, so nothing is said as it opens or is saved.
+            warnings.simplefilter("error")
+            project = Project.open(path, watch=False)
+            project.save()
+            assert path.read_bytes() == before
+            for equation in ("25", "30", "20"):
+                self._set_delay(project, equation)
+                now = self.WAS.replace(b"20", equation.encode())
+                assert path.read_bytes() == before.replace(self.WAS, now)
+
+    def test_a_copy_in_another_format_is_the_model_alone(self, tmp_path: Path) -> None:
+        path = _copy(self.WORLD3, tmp_path)
+        before = path.read_bytes()
+        project = Project.open(path, watch=False)
+        copy = tmp_path / "copy.mdl"
+        project.save_as(copy)
+        assert copy.read_bytes() == before
+        with pytest.warns(RuntimeWarning, match=self.LEFT_BEHIND):
+            project.save_as(tmp_path / "world3.stmx")
+        # The project's file is the XMILE one now, and has no comments to give back.
+        project.save_as(copy)
+        slider = b"technology development delay,1,40,1"
+        assert slider in before
+        assert slider not in copy.read_bytes()
+        assert path.read_bytes() == before
+
+    def test_a_file_written_anew_is_told_each_time(self, tmp_path: Path) -> None:
+        path = tmp_path / "model.mdl"
+        path.write_text(VENSIM_WITH_A_MACRO)
+        project = Project.open(path, watch=False)
+        events = _Events()
+        project.on_change(events)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("default")
+            for _ in range(2):
+                path.write_text(VENSIM_WITH_A_MACRO)
+                project.reload()
+                with project.get_model("double").edit() as (_, patch):
+                    patch.rename_variable("given", "amount")
+        lost = (
+            "the file was written anew, because the edit could not be made in it as it stood; "
+            "1 comment in this file is not kept"
+        )
+        assert [str(w.message) for w in caught] == [f"simlin: model.mdl: {lost}"] * 2
+        assert [e.written_anew for e in events.events if e.source == "edit"] == [lost, lost]
+        assert "amount * 2" in path.read_text()
+        assert "why it is doubled" not in path.read_text()
+
+    def test_what_vensim_cannot_express_is_told_once(self, tmp_path: Path) -> None:
+        path = _copy(FIXTURES / "teacup.mdl", tmp_path)
+        project = Project.open(path, watch=False)
+        rounded = Aux(name="rounded", equation="ROUND(teacup_temperature)")
+        with (
+            pytest.warns(RuntimeWarning, match="Vensim export: .*ROUND") as caught,
+            project.main_model.edit() as (_, patch),
+        ):
+            patch.upsert(rounded)
+        assert len(caught) == 1
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            _add_aux(project.main_model, "one_more")
+            project.to_mdl()

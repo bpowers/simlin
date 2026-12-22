@@ -1766,12 +1766,16 @@ void simlin_project_serialize_mdl(SimlinProject *project,
 // Writes the project into `original`, the bytes the file holds, and returns the
 // bytes to put there: the file as it was but where the project was edited, so
 // what no project keeps of a file (`simlin_import_losses`: interface pages,
-// styles, comments, the way an equation is laid out) stays. A project that was
-// not edited gives back the same bytes. `simlin_project_serialize_xmile` writes
-// a file from the project alone.
+// sliders, styles, comments, the way an equation is laid out) stays. A project
+// that was not edited gives back the same bytes. `simlin_project_serialize_xmile`
+// and `simlin_project_serialize_mdl` write a file from the project alone.
 //
-// `format` is the file's, as `SimlinSaveFormat` numbers them: `Xmile` (1). A
-// save into a file of another format is refused with `Generic`.
+// `format` is the file's, as `SimlinSaveFormat` numbers them: `Mdl` (0) or
+// `Xmile` (1). A save into a file of another format is refused with `Generic`.
+//
+// `data_dir` is the directory `simlin_project_open_vensim_with_data` opened the
+// file with, or NULL where it was opened without one: a Vensim file whose data is
+// not found does not read, and so is written alone.
 //
 // The result is read back before it is returned. When the edits cannot be made
 // in the file, or `original` is none a project opens from, the project is
@@ -1783,7 +1787,7 @@ void simlin_project_serialize_mdl(SimlinProject *project,
 //   person at every save it is true of: `the file was written anew, because the
 //   edit could not be made in it as it stood; 12 graphs in this file are not kept`;
 // - of kind `Model`, each part of the file that still names a variable the model
-//   has no more, which stays true from save to save.
+//   has no more, and what Vensim cannot express, which stay true from save to save.
 //
 // The project keeps nothing of the file: a host gives the bytes that are there
 // now, which it has to read to know that nobody else changed them.
@@ -1793,6 +1797,8 @@ void simlin_project_serialize_mdl(SimlinProject *project,
 // # Safety
 // - `project` must be a valid pointer to a SimlinProject
 // - `original` must be a valid pointer to at least `original_len` bytes
+// - `data_dir` may be null; when non-null it must point to `data_dir_len`
+//   bytes of valid UTF-8 representing a directory path
 // - `out_buffer` and `out_len` must be valid pointers
 // - `out_collected_errors` may be null
 // - `out_error` may be null
@@ -1800,6 +1806,8 @@ void simlin_project_save_into(SimlinProject *project,
                               uint32_t format,
                               const uint8_t *original,
                               uintptr_t original_len,
+                              const uint8_t *data_dir,
+                              uintptr_t data_dir_len,
                               uint8_t **out_buffer,
                               uintptr_t *out_len,
                               SimlinError **out_collected_errors,

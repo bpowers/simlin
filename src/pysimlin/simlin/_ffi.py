@@ -413,11 +413,11 @@ def serialize_mdl(project_ptr: Any) -> tuple[bytes, list[ErrorDetail]]:
     )
 
 
-def save_into_xmile(project_ptr: Any, original: bytes) -> tuple[bytes, list[ErrorDetail]]:
-    """Save a project into the XMILE file it was opened from.
+def save_into(project_ptr: Any, format: int, original: bytes) -> tuple[bytes, list[ErrorDetail]]:
+    """Save a project into the XMILE or Vensim file it was opened from.
 
     The text returned is ``original`` changed where the project was edited and
-    nowhere else, so what no project keeps of a file (interface pages, styles,
+    nowhere else, so what no project keeps of a file (interface pages, sliders,
     comments) stays; a project that was not edited gives back the same bytes.
     When the edits cannot be made in ``original``, or it is not a file a
     project opens from, the project is written alone and the first warning says
@@ -425,6 +425,7 @@ def save_into_xmile(project_ptr: Any, original: bytes) -> tuple[bytes, list[Erro
 
     Args:
         project_ptr: Pointer to a SimlinProject
+        format: ``SIMLIN_SAVE_FORMAT_XMILE`` or ``SIMLIN_SAVE_FORMAT_MDL``, the file's
         original: The bytes the file holds now
 
     Returns:
@@ -432,12 +433,13 @@ def save_into_xmile(project_ptr: Any, original: bytes) -> tuple[bytes, list[Erro
         said of them, as :func:`serialize_mdl` returns it
 
     Raises:
-        SimlinRuntimeError: If the project cannot be written as XMILE
+        SimlinRuntimeError: If the project cannot be written in the format
     """
     return _text_and_warnings(
-        "Save into XMILE file",
+        "Save into file",
+        # No directory of data: a file that needs one does not open here.
         lambda *out: lib.simlin_project_save_into(
-            project_ptr, lib.SIMLIN_SAVE_FORMAT_XMILE, original, len(original), *out
+            project_ptr, format, original, len(original), ffi.NULL, 0, *out
         ),
     )
 
@@ -668,7 +670,7 @@ __all__ = [
     "render_png",
     "render_svg",
     "replace_contents",
-    "save_into_xmile",
+    "save_into",
     "serialize_json",
     "serialize_mdl",
     "string_to_c",

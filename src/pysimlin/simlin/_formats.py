@@ -28,7 +28,7 @@ Known divergence from the other hosts, so nobody re-derives it as a bug:
 simlin-mcp-core recomputes the SD-AI ``relationships`` field on every save
 while pysimlin's SD-AI writer emits what the engine serializes (no
 regenerated relationships) -- a known limitation of the SD-AI write path
-here.  (``.mdl`` is written in place by every host, pysimlin included.)
+here.
 """
 
 from __future__ import annotations
@@ -46,9 +46,8 @@ _PathLike = Union[str, Path]
 class FileFormat(enum.Enum):
     """An on-disk model format pysimlin can read and write.
 
-    An ``XMILE`` file changes on save only where the model was edited
-    (:data:`SAVED_INTO`), and an ``MDL`` file is written anew, as everywhere
-    else in the repo; ``NATIVE_JSON`` is Simlin's own JSON
+    An ``XMILE`` or ``MDL`` file changes on save only where the model was
+    edited (:data:`SAVED_INTO`); ``NATIVE_JSON`` is Simlin's own JSON
     (pretty-printed for git-friendly diffs); ``SDAI_JSON`` is the SD-AI
     interchange format; ``PROTOBUF`` is the binary datamodel encoding.
     """
@@ -60,7 +59,7 @@ class FileFormat(enum.Enum):
     PROTOBUF = "protobuf"
 
 
-SAVED_INTO: frozenset[FileFormat] = frozenset({FileFormat.XMILE})
+SAVED_INTO: frozenset[FileFormat] = frozenset({FileFormat.XMILE, FileFormat.MDL})
 """The formats a project is saved in by changing its file where it was edited,
 so that the file keeps what no project does."""
 

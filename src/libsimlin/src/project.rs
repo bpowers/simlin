@@ -21,8 +21,9 @@ use crate::ffi_error::{FfiError, SimlinError};
 use crate::ffi_try;
 use crate::patch::error_details;
 use crate::{
-    build_simlin_error, clear_out_error, drop_c_string, require_project, store_anyhow_error,
-    store_error, store_warnings, SimlinErrorCode, SimlinErrorKind, SimlinModel, SimlinProject,
+    build_simlin_error, clear_out_error, data_provider, drop_c_string, require_project,
+    store_anyhow_error, store_error, store_warnings, SimlinErrorCode, SimlinErrorKind, SimlinModel,
+    SimlinProject,
 };
 
 /// Open a project from binary protobuf data
@@ -932,21 +933,7 @@ pub unsafe extern "C" fn simlin_import_losses(
         return;
     }
     let slice = std::slice::from_raw_parts(data, len);
-    let data_dir = if data_dir.is_null() {
-        None
-    } else {
-        match std::str::from_utf8(std::slice::from_raw_parts(data_dir, data_dir_len)) {
-            Ok(dir) => Some(dir),
-            Err(_) => {
-                store_error(
-                    out_error,
-                    SimlinError::new(SimlinErrorCode::Generic)
-                        .with_message("data_dir is not valid UTF-8"),
-                );
-                return;
-            }
-        }
-    };
+    let provider = ffi_try!(out_error, data_provider(data_dir, data_dir_len));
 
     let (source, read) = match ffi::SimlinSaveFormat::try_from(format) {
         Ok(ffi::SimlinSaveFormat::Mdl) => {
@@ -958,20 +945,9 @@ pub unsafe extern "C" fn simlin_import_losses(
                 );
                 return;
             };
-            #[cfg(feature = "file_io")]
-            let provider = data_dir.map(simlin_formats::FilesystemDataProvider::new);
-            #[cfg(feature = "file_io")]
-            let provider = provider
-                .as_ref()
-                .map(|provider| provider as &dyn simlin_formats::DataProvider);
-            #[cfg(not(feature = "file_io"))]
-            let provider = {
-                let _ = data_dir;
-                None
-            };
             (
                 "MDL",
-                simlin_formats::open_vensim_with_data_and_warnings(contents, provider)
+                simlin_formats::open_vensim_with_data_and_warnings(contents, provider.as_deref())
                     .map(|(_, warnings)| warnings),
             )
         }
@@ -1063,35 +1039,15 @@ pub unsafe extern "C" fn simlin_project_open_vensim_with_data(
         }
     };
 
-    let result = if data_dir.is_null() {
-        simlin_formats::open_vensim(contents)
-    } else {
-        let dir_slice = std::slice::from_raw_parts(data_dir, data_dir_len);
-        let dir_str = match std::str::from_utf8(dir_slice) {
-            Ok(s) => s,
-            Err(_) => {
-                store_error(
-                    out_error,
-                    SimlinError::new(SimlinErrorCode::Generic)
-                        .with_message("data_dir is not valid UTF-8"),
-                );
-                return ptr::null_mut();
-            }
-        };
-
-        #[cfg(feature = "file_io")]
-        {
-            let provider = simlin_formats::FilesystemDataProvider::new(dir_str);
-            simlin_formats::open_vensim_with_data(contents, Some(&provider))
-        }
-        #[cfg(not(feature = "file_io"))]
-        {
-            let _ = dir_str;
-            simlin_formats::open_vensim(contents)
+    let provider = match data_provider(data_dir, data_dir_len) {
+        Ok(provider) => provider,
+        Err(err) => {
+            store_anyhow_error(out_error, err);
+            return ptr::null_mut();
         }
     };
 
-    match result {
+    match simlin_formats::open_vensim_with_data(contents, provider.as_deref()) {
         Ok(datamodel_project) => Box::into_raw(Box::new(SimlinProject::new(datamodel_project))),
         Err(err) => {
             store_error(

@@ -20,8 +20,8 @@ use crate::ffi_error::{ErrorDetail, SimlinError};
 use crate::ffi_try;
 use crate::memory::simlin_malloc;
 use crate::{
-    build_simlin_error, clear_out_error, require_project, store_anyhow_error, store_error,
-    store_warnings, write_bytes_to_ffi_output, SimlinErrorCode, SimlinErrorKind,
+    build_simlin_error, clear_out_error, data_provider, require_project, store_anyhow_error,
+    store_error, store_warnings, write_bytes_to_ffi_output, SimlinErrorCode, SimlinErrorKind,
     SimlinErrorSeverity, SimlinProject,
 };
 
@@ -403,12 +403,16 @@ pub unsafe extern "C" fn simlin_project_serialize_mdl(
 /// Writes the project into `original`, the bytes the file holds, and returns the
 /// bytes to put there: the file as it was but where the project was edited, so
 /// what no project keeps of a file (`simlin_import_losses`: interface pages,
-/// styles, comments, the way an equation is laid out) stays. A project that was
-/// not edited gives back the same bytes. `simlin_project_serialize_xmile` writes
-/// a file from the project alone.
+/// sliders, styles, comments, the way an equation is laid out) stays. A project
+/// that was not edited gives back the same bytes. `simlin_project_serialize_xmile`
+/// and `simlin_project_serialize_mdl` write a file from the project alone.
 ///
-/// `format` is the file's, as `SimlinSaveFormat` numbers them: `Xmile` (1). A
-/// save into a file of another format is refused with `Generic`.
+/// `format` is the file's, as `SimlinSaveFormat` numbers them: `Mdl` (0) or
+/// `Xmile` (1). A save into a file of another format is refused with `Generic`.
+///
+/// `data_dir` is the directory `simlin_project_open_vensim_with_data` opened the
+/// file with, or NULL where it was opened without one: a Vensim file whose data is
+/// not found does not read, and so is written alone.
 ///
 /// The result is read back before it is returned. When the edits cannot be made
 /// in the file, or `original` is none a project opens from, the project is
@@ -420,7 +424,7 @@ pub unsafe extern "C" fn simlin_project_serialize_mdl(
 ///   person at every save it is true of: `the file was written anew, because the
 ///   edit could not be made in it as it stood; 12 graphs in this file are not kept`;
 /// - of kind `Model`, each part of the file that still names a variable the model
-///   has no more, which stays true from save to save.
+///   has no more, and what Vensim cannot express, which stay true from save to save.
 ///
 /// The project keeps nothing of the file: a host gives the bytes that are there
 /// now, which it has to read to know that nobody else changed them.
@@ -430,6 +434,8 @@ pub unsafe extern "C" fn simlin_project_serialize_mdl(
 /// # Safety
 /// - `project` must be a valid pointer to a SimlinProject
 /// - `original` must be a valid pointer to at least `original_len` bytes
+/// - `data_dir` may be null; when non-null it must point to `data_dir_len`
+///   bytes of valid UTF-8 representing a directory path
 /// - `out_buffer` and `out_len` must be valid pointers
 /// - `out_collected_errors` may be null
 /// - `out_error` may be null
@@ -439,6 +445,8 @@ pub unsafe extern "C" fn simlin_project_save_into(
     format: u32,
     original: *const u8,
     original_len: usize,
+    data_dir: *const u8,
+    data_dir_len: usize,
     out_buffer: *mut *mut u8,
     out_len: *mut usize,
     out_collected_errors: *mut *mut SimlinError,
@@ -459,45 +467,49 @@ pub unsafe extern "C" fn simlin_project_save_into(
     *out_buffer = ptr::null_mut();
     *out_len = 0;
 
-    if ffi::SimlinSaveFormat::try_from(format) != Ok(ffi::SimlinSaveFormat::Xmile) {
-        store_error(
-            out_error,
-            SimlinError::new(SimlinErrorCode::Generic).with_message(format!(
-                "a project is saved into a file of XMILE (1) alone, not of format {format}"
-            )),
-        );
-        return;
-    }
+    let name = match ffi::SimlinSaveFormat::try_from(format) {
+        Ok(ffi::SimlinSaveFormat::Mdl) => "MDL",
+        Ok(ffi::SimlinSaveFormat::Xmile) => "XMILE",
+        _ => {
+            store_error(
+                out_error,
+                SimlinError::new(SimlinErrorCode::Generic).with_message(format!(
+                    "a project is saved into a file of MDL (0) or XMILE (1), \
+                     not of format {format}"
+                )),
+            );
+            return;
+        }
+    };
+    let provider = ffi_try!(out_error, data_provider(data_dir, data_dir_len));
     let proj = ffi_try!(out_error, require_project(project));
     // Bytes that are no text are no file a project opens from, as "" is none.
     let original = std::slice::from_raw_parts(original, original_len);
     let original = std::str::from_utf8(original).unwrap_or_default();
     let datamodel = proj.datamodel.lock().unwrap().shared();
-    let saved = match simlin_formats::save_into_xmile(original, &datamodel) {
+    let saved = match name {
+        "MDL" => simlin_formats::save_into_mdl(original, &datamodel, provider.as_deref()),
+        _ => simlin_formats::save_into_xmile(original, &datamodel),
+    };
+    let saved = match saved {
         Ok(saved) => saved,
         Err(err) => {
             store_error(
                 out_error,
                 SimlinError::new(SimlinErrorCode::from(err.code))
-                    .with_message(format!("failed to export XMILE: {err}")),
+                    .with_message(format!("failed to export {name}: {err}")),
             );
             return;
         }
     };
-    if !write_bytes_to_ffi_output(
-        saved.text.as_bytes(),
-        out_buffer,
-        out_len,
-        out_error,
-        "XMILE",
-    ) {
+    if !write_bytes_to_ffi_output(saved.text.as_bytes(), out_buffer, out_len, out_error, name) {
         return;
     }
     let of_the_file = |why| (SimlinErrorKind::Project, why);
     let anew = saved.written_anew.into_iter().map(of_the_file);
     let warnings = saved.warnings.into_iter();
     let said = anew.chain(warnings.map(|w| (SimlinErrorKind::Model, w.message)));
-    store_warnings(out_collected_errors, "XMILE export", said, None);
+    store_warnings(out_collected_errors, &format!("{name} export"), said, None);
 }
 
 /// Check whether saving a project in a format keeps what its model means
@@ -583,46 +595,22 @@ pub unsafe extern "C" fn simlin_project_check_save(
         );
         return;
     };
-    let data_dir = if data_dir.is_null() {
-        None
-    } else {
-        match std::str::from_utf8(std::slice::from_raw_parts(data_dir, data_dir_len)) {
-            Ok(dir) => Some(dir),
-            Err(_) => {
-                store_error(
-                    out_error,
-                    SimlinError::new(SimlinErrorCode::Generic)
-                        .with_message("data_dir is not valid UTF-8"),
-                );
-                return;
-            }
-        }
-    };
+    let provider = ffi_try!(out_error, data_provider(data_dir, data_dir_len));
     let proj = ffi_try!(out_error, require_project(project));
     let datamodel = proj.datamodel.lock().unwrap().shared();
     let format: simlin_save_check::SaveFormat = format.into();
-    #[cfg(feature = "file_io")]
-    let provider = data_dir.map(simlin_formats::FilesystemDataProvider::new);
-    #[cfg(feature = "file_io")]
-    let data = provider
-        .as_ref()
-        .map(|p| p as &dyn simlin_formats::DataProvider);
-    #[cfg(not(feature = "file_io"))]
-    let data: Option<&dyn simlin_formats::DataProvider> = {
-        let _ = data_dir;
-        None
-    };
-    let changes = match simlin_save_check::check_save_with_data(&datamodel, format, data) {
-        Ok(changes) => changes,
-        Err(err) => {
-            store_error(
-                out_error,
-                SimlinError::new(SimlinErrorCode::from(err.code))
-                    .with_message(format!("{} cannot hold this project: {err}", format.name())),
-            );
-            return;
-        }
-    };
+    let changes =
+        match simlin_save_check::check_save_with_data(&datamodel, format, provider.as_deref()) {
+            Ok(changes) => changes,
+            Err(err) => {
+                store_error(
+                    out_error,
+                    SimlinError::new(SimlinErrorCode::from(err.code))
+                        .with_message(format!("{} cannot hold this project: {err}", format.name())),
+                );
+                return;
+            }
+        };
     if changes.is_empty() {
         return;
     }

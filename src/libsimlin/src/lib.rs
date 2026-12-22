@@ -764,6 +764,34 @@ pub(crate) unsafe fn require_project<'a>(project: *mut SimlinProject) -> Result<
     }
 }
 
+/// What reads the files a Vensim model takes its data from, in the directory a host
+/// names; None where it names none, and in a build without `file_io`, which reads none.
+///
+/// # Safety
+/// - `data_dir` must be NULL or valid for reading `len` bytes
+pub(crate) unsafe fn data_provider(
+    data_dir: *const u8,
+    len: usize,
+) -> Result<Option<Box<dyn simlin_formats::DataProvider>>> {
+    if data_dir.is_null() {
+        return Ok(None);
+    }
+    let data_dir =
+        std::str::from_utf8(std::slice::from_raw_parts(data_dir, len)).map_err(|_| {
+            FfiError::new(SimlinErrorCode::Generic).with_message("data_dir is not valid UTF-8")
+        })?;
+    #[cfg(feature = "file_io")]
+    let provider: Option<Box<dyn simlin_formats::DataProvider>> = Some(Box::new(
+        simlin_formats::FilesystemDataProvider::new(data_dir),
+    ));
+    #[cfg(not(feature = "file_io"))]
+    let provider = {
+        let _ = data_dir;
+        None
+    };
+    Ok(provider)
+}
+
 pub(crate) unsafe fn require_model<'a>(model: *mut SimlinModel) -> Result<&'a SimlinModel> {
     if model.is_null() {
         Err(FfiError::new(SimlinErrorCode::Generic)

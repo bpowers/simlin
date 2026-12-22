@@ -815,6 +815,8 @@ unsafe fn run_save_into(call: &Call) -> String {
             format,
             original.as_ptr(),
             original.len(),
+            ptr::null(),
+            0,
             buf,
             len,
             warnings,
