@@ -22,7 +22,7 @@ use crate::ffi_try;
 use crate::patch::error_details;
 use crate::{
     build_simlin_error, clear_out_error, drop_c_string, require_project, store_anyhow_error,
-    store_error, store_warnings, SimlinErrorCode, SimlinErrorKind, SimlinModel, SimlinProject,
+    store_error, store_warnings, SimlinErrorCode, SimlinModel, SimlinProject,
 };
 
 /// Open a project from binary protobuf data
@@ -850,10 +850,9 @@ pub unsafe extern "C" fn simlin_project_open_vensim(
 /// Vensim sketch's comments, graphs, sliders and images, and the custom
 /// graphs, tables and reports the file defines; an XMILE view's objects
 /// besides its diagram (a graph, a text box), interface pages, story mode, a
-/// standalone graphical function. So a file written from the project alone
-/// (`simlin_project_serialize_xmile`, or any other format) leaves those out,
-/// and a host that writes one needs to say so; a save into the file
-/// (`simlin_project_save_into`) keeps them. The report is of the file, whichever function
+/// standalone graphical function. So a save of the project, over the file or
+/// in any other format, leaves those out, and a host that saves needs to say
+/// so when the file opens. The report is of the file, whichever function
 /// opens it (`simlin_project_open_xmile`, `simlin_project_open_vensim`,
 /// `simlin_project_open_vensim_with_data`), so it is one function beside the
 /// opens rather than a variant of each.
@@ -876,11 +875,8 @@ pub unsafe extern "C" fn simlin_project_open_vensim(
 /// reads no data.
 ///
 /// Each kind of loss, in each place it occurs, is one `Warning`-severity,
-/// wire-`Generic` detail on the aggregate `SimlinError` stored in
-/// `out_collected_errors` (NULL when the file loses nothing). Its kind is
-/// `Simulation` when the model runs otherwise than the file says because of it,
-/// which is so however the project is saved, and `Model` when it is only left
-/// out. For MDL, one
+/// wire-`Generic`, kind-`Model` detail on the aggregate `SimlinError` stored
+/// in `out_collected_errors` (NULL when the file loses nothing): for MDL, one
 /// per kind and sketch view for what a modeler put on a view, and one per
 /// kind over the whole sketch for what follows from what the diagram does
 /// not draw (see `simlin_formats::mdl::parse_mdl_with_warnings`). `message` is
@@ -1002,10 +998,7 @@ pub unsafe extern "C" fn simlin_import_losses(
             store_warnings(
                 out_collected_errors,
                 &format!("{source} import"),
-                warnings.into_iter().map(|w| match w.changes_the_run {
-                    true => (SimlinErrorKind::Simulation, w.message),
-                    false => (SimlinErrorKind::Model, w.message),
-                }),
+                warnings.into_iter().map(|w| w.message),
                 summary,
             );
         }

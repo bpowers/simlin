@@ -35,7 +35,6 @@ from simlin._widget_core import (
     is_own_change,
     missing_asset_message,
     notice_for_change,
-    notice_for_write,
     oversize_notice,
     oversize_report_warning,
     oversize_warning,
@@ -403,11 +402,6 @@ class TestNoticeForChange:
     )
     def test_every_source_has_an_info_notice(self, source: str, text: str) -> None:
         assert notice_for_change(source) == (text, "info")  # type: ignore[arg-type]
-
-    def test_what_a_write_cost_the_file_is_a_warning(self) -> None:
-        text, level = notice_for_write("the file was written anew, because of an edit")
-        assert text == "The file was written anew, because of an edit."
-        assert level == "warn"
 
     def test_unknown_source_raises(self) -> None:
         with pytest.raises(ValueError, match="unknown change source"):

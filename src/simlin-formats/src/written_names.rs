@@ -7,8 +7,7 @@
 
 use std::collections::HashMap;
 
-use simlin_base::ast::has_plain_letters;
-use simlin_base::common::{CanonicalElementName, canonicalize, replace_whitespace_with_underscore};
+use simlin_base::common::{CanonicalElementName, canonicalize};
 use simlin_base::datamodel::{Dimension, DimensionElements, Equation, NameRole, Project, Variable};
 use simlin_base::lexer::{Lexer, Token};
 use simlin_base::results::{Specs, written};
@@ -59,21 +58,6 @@ pub(crate) fn path_in_a_file(path: &str) -> String {
         .map(|name| with_its_periods(name).unwrap_or_else(|| name.to_string()))
         .collect();
     written.join(".")
-}
-
-/// A variable's name where an XMILE file refers to it (a stock's flow, an
-/// arrow's end), which is as an equation spells it and in the letters it is
-/// displayed in: "Any identifier MAY be enclosed in quotation marks", and one
-/// that is not plain must be (XMILE 1.0 section 3.2.2.1). Stella writes them so,
-/// `<from>becoming_contagious</from>` for a flow it displays on two lines.
-pub(crate) fn reference(name: &str) -> String {
-    let canonical = canonicalize(name);
-    let name = replace_whitespace_with_underscore(name.trim());
-    if name.is_empty() || name.contains('"') || has_plain_letters(&canonical) {
-        name
-    } else {
-        format!("\"{name}\"")
-    }
 }
 
 /// Writes what the save step is where an equation reads it as `SAVEPER`, which is Vensim's
@@ -195,22 +179,6 @@ mod tests {
     use simlin_base::canonicalize;
     use simlin_base::datamodel::Variable;
     use simlin_engine::test_common::{collect_results, simulate};
-
-    #[test]
-    fn a_reference_is_spelled_as_an_equation_spells_it() {
-        for (name, spelled) in [
-            ("becoming\\ncontagious", "becoming_contagious"),
-            ("Birth  Rate", "Birth_Rate"),
-            ("ghost of module/output", "\"ghost_of_module/output\""),
-            ("\"Rate 1.5\"", "\"Rate_1.5\""),
-            // A word an equation reads otherwise is no less a name here.
-            ("TIME", "TIME"),
-            ("", ""),
-        ] {
-            assert_eq!(reference(name), spelled);
-            assert_eq!(canonicalize(spelled), canonicalize(name));
-        }
-    }
 
     /// A model whose stock, its flow and what sets the flow have a period in
     /// their names, spelled by `spell` where a project holds a name and as

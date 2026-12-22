@@ -190,18 +190,19 @@ impl Expr0 {
 /// This is the one place that says which names can be written bare. A second one
 /// drifts: a name that begins with a digit is letters and digits all the same.
 pub fn needs_quoting(canonical: &str) -> bool {
-    !has_plain_letters(canonical)
-        || crate::lexer::is_reserved_word(canonical)
-        || crate::builtins::is_0_arity_builtin_fn_ci(canonical)
-}
-
-/// Whether a name is made of what a name can be made of without quotation marks,
-/// whether or not it is a word that means something else in an equation.
-pub fn has_plain_letters(canonical: &str) -> bool {
     let mut chars = canonical.chars();
-    let starts = |c: char| UnicodeXID::is_xid_start(c) || c == '_';
-    let goes_on = |c: char| UnicodeXID::is_xid_continue(c) || c == '_';
-    chars.next().is_some_and(starts) && chars.all(goes_on)
+    match chars.next() {
+        None => return true,
+        Some(c) if !UnicodeXID::is_xid_start(c) && c != '_' => return true,
+        _ => {}
+    }
+    for c in chars {
+        if !UnicodeXID::is_xid_continue(c) && c != '_' {
+            return true;
+        }
+    }
+    crate::lexer::is_reserved_word(canonical)
+        || crate::builtins::is_0_arity_builtin_fn_ci(canonical)
 }
 
 /// Canonicalize an identifier for display, re-quoting if the canonical form

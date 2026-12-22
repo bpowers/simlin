@@ -105,8 +105,7 @@ def load(path: Union[str, Path]) -> Model:
 
     Warns (``RuntimeWarning``) of what a Vensim or XMILE file holds that the
     model does not keep, such as a sketch's comments, or runs otherwise than
-    the file says, such as an integration method Simlin does not have. An
-    XMILE file opened with :func:`open` keeps the first when it is saved.
+    the file says, such as an integration method Simlin does not have.
 
     The result is in-memory: ``model.path`` is ``None`` and edits stay in
     memory until ``model.project.save_as(...)``. Use :func:`open` for a
@@ -136,7 +135,7 @@ def load(path: Union[str, Path]) -> Model:
     data = _read_model_file(p)
     fmt = resolve_read_format(p, data)
     project = Project._from_bytes(data, fmt)
-    Project._warn_of_losses(data, fmt, p, kept=False)
+    Project._warn_of_losses(data, fmt, p)
     return project.get_model()
 
 

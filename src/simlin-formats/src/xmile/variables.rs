@@ -5,7 +5,6 @@
 use quick_xml::Writer;
 use serde::{Deserialize, Serialize};
 
-use crate::written_names::reference;
 use crate::xmile::dimensions::Gf;
 use crate::xmile::{
     ToXml, VarDimension, VarDimensions, XmlWriter, write_tag, write_tag_empty_with_attrs,
@@ -384,13 +383,13 @@ impl ToXml<XmlWriter> for Stock {
 
         if let Some(ref inflows) = self.inflows {
             for inflow in inflows.iter() {
-                write_tag(writer, "inflow", &reference(inflow))?;
+                write_tag(writer, "inflow", inflow)?;
             }
         }
 
         if let Some(ref outflows) = self.outflows {
             for outflow in outflows.iter() {
-                write_tag(writer, "outflow", &reference(outflow))?;
+                write_tag(writer, "outflow", outflow)?;
             }
         }
 

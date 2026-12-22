@@ -263,22 +263,12 @@ adds. An in-memory model built from scratch has no view until you display it
 or call `project.auto_layout()`; `model.diagram()` draws it with a transient
 layout either way.
 
-Saving a Stella or other XMILE file changes only what you edited. Interface
-pages, styles, comments and whatever else Simlin does not read stay as they
-are, byte for byte, and a variable you rename is renamed on them too. If a
-graph or a slider still names a variable you deleted, a `RuntimeWarning` says
-so. In the rare case where an edit cannot be made in the file as it stands,
-the file is written anew, and a `RuntimeWarning` (in the editor, a notice)
-says what that left out, each time it happens.
-`save_as()` to another `.stmx` or `.xmile` copies the file with your edits in
-it; to any other format it writes the model alone and warns of what stays
-behind.
-
-A file of any other format is written anew from the model in memory. For
-Simlin JSON that is the same document. For Vensim `.mdl` the file is
-re-emitted from Simlin's model, so the first save of a Vensim-authored file
-shows a whole-file diff: formatting is normalised, identifier casing is
-normalised, spaces in unit names become `_`, and constructs Simlin does not carry are dropped:
+Every write regenerates the whole file from the in-memory model; it is not
+a byte-preserving edit of what was there. For XMILE and Simlin JSON that is
+the same document. For Vensim `.mdl` the file is re-emitted from Simlin's
+model, so the first save of a Vensim-authored file shows a whole-file diff:
+formatting is normalised, identifier casing is normalised, spaces
+in unit names become `_`, and constructs Simlin does not carry are dropped:
 unit ranges such as `[0,?]` silently, a non-negativity flag or a discrete
 lookup with a `RuntimeWarning` (once per distinct message per project).
 Keep the original under version control if that diff matters.

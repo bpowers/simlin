@@ -2513,22 +2513,3 @@ fn the_dimensions_are_read_in_the_project_jsons_shape() {
         simlin_project_unref(proj);
     }
 }
-
-/// What makes the model run otherwise than the file says is told from what is only
-/// left out, since a save into the file keeps the second and not the first.
-#[test]
-fn import_losses_tell_what_changes_the_run() {
-    let file = r#"<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-        <sim_specs method="gear"><start>0</start><stop>1</stop><dt>1</dt></sim_specs>
-        <model><variables><aux name="a"><eqn>1</eqn></aux></variables>
-        <views><view><text_box>note</text_box></view></views></model></xmile>"#;
-    unsafe {
-        let collected =
-            import_losses(SimlinSaveFormat::Xmile as u32, file.as_bytes()).expect("the report");
-        let kinds: Vec<SimlinErrorKind> = (0..simlin_error_get_detail_count(collected))
-            .map(|i| (*simlin_error_get_detail(collected, i)).kind)
-            .collect();
-        assert_eq!(kinds, [SimlinErrorKind::Simulation, SimlinErrorKind::Model]);
-        simlin_error_free(collected);
-    }
-}

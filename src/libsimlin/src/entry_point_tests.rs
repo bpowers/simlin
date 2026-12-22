@@ -805,24 +805,6 @@ unsafe fn run_serialize_mdl(call: &Call) -> String {
     })
 }
 
-unsafe fn run_save_into(call: &Call) -> String {
-    let original = b"<xmile/>";
-    let format = SimlinSaveFormat::Xmile as u32;
-    buffer(call, |buf, len, err| {
-        let warnings = ptr::null_mut();
-        simlin_project_save_into(
-            call.proj,
-            format,
-            original.as_ptr(),
-            original.len(),
-            buf,
-            len,
-            warnings,
-            err,
-        )
-    })
-}
-
 unsafe fn run_serialize_systems(call: &Call) -> String {
     buffer(call, |buf, len, err| {
         simlin_project_serialize_systems(call.proj, buf, len, err)
@@ -1555,13 +1537,6 @@ pub(crate) const ALL: &[EntryPoint] = &[
         CONTENTS,
         Writes::Nothing,
         run_serialize_mdl,
-    ),
-    row(
-        "simlin_project_save_into",
-        "",
-        CONTENTS,
-        Writes::Nothing,
-        run_save_into,
     ),
     row(
         "simlin_project_serialize_systems",

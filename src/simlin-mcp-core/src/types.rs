@@ -43,23 +43,25 @@ pub(crate) fn model_snapshot(
     Ok(snapshot)
 }
 
-/// Convert what a writer says of a save into the wire `ErrorOutput` shape so it
-/// rides the same `warnings` field as the engine's other non-fatal diagnostics.
+/// Convert the MDL writer's lossiness warnings into the wire `ErrorOutput`
+/// shape so they ride the same `warnings` field as the engine's other
+/// non-fatal diagnostics.
 ///
 /// An `ExportWarning` carries only a message naming the affected variable,
 /// dimension, or group; there is no engine `ErrorCode` for lossiness, so
 /// each rides the `generic` code (the same choice libsimlin makes for
 /// `simlin_project_serialize_mdl`, so pysimlin and MCP report the same
-/// thing).  The message is prefixed with `MDL export:` or `XMILE export:` so an
-/// agent can tell what became of the file from a model diagnostic.
-pub(crate) fn export_warnings_to_outputs(
+/// thing).  The message is prefixed with `MDL export:` so an agent can tell a
+/// degraded-on-disk construct from a model diagnostic.  The warning is scoped
+/// to the project's single non-macro model, which is the only model an MDL
+/// file can hold.
+pub(crate) fn mdl_export_warnings_to_outputs(
     project: &datamodel::Project,
-    format: &str,
     warnings: &[simlin_formats::mdl::ExportWarning],
 ) -> Vec<ErrorOutput> {
-    let messages = warnings.iter().map(|w| &w.message);
-    messages
-        .map(|m| export_output(project, format, m))
+    warnings
+        .iter()
+        .map(|w| mdl_export_output(project, &w.message))
         .collect()
 }
 
@@ -68,16 +70,16 @@ pub(crate) fn export_warnings_to_outputs(
 /// Same code/kind/prefix as the warnings so a client renders both channels
 /// uniformly; callers put it in a `Validation` error so the edit is rejected
 /// with the violated invariant named, rather than an opaque write failure.
-pub(crate) fn mdl_export_error_to_output(
+fn mdl_export_error_to_output(
     project: &datamodel::Project,
     err: &simlin_base::Error,
 ) -> ErrorOutput {
     let detail = err.details.as_deref().unwrap_or("export failed");
-    export_output(project, "MDL", strip_mdl_export_lead_in(detail))
+    mdl_export_output(project, strip_mdl_export_lead_in(detail))
 }
 
 /// The engine's hard-error messages sometimes open with their own
-/// "MDL export ..." lead-in; `export_output` adds the wire prefix, so
+/// "MDL export ..." lead-in; `mdl_export_output` adds the wire prefix, so
 /// drop the engine's to avoid "MDL export: MDL export cannot ...".
 fn strip_mdl_export_lead_in(detail: &str) -> &str {
     detail
@@ -86,13 +88,7 @@ fn strip_mdl_export_lead_in(detail: &str) -> &str {
         .unwrap_or(detail)
 }
 
-/// What is said of a save, scoped to the project's first non-macro model, which
-/// is the only model an MDL file can hold.
-pub(crate) fn export_output(
-    project: &datamodel::Project,
-    format: &str,
-    message: &str,
-) -> ErrorOutput {
+fn mdl_export_output(project: &datamodel::Project, message: &str) -> ErrorOutput {
     let model_name = project
         .models
         .iter()
@@ -100,10 +96,34 @@ pub(crate) fn export_output(
         .map(|m| m.name.clone());
     ErrorOutput {
         code: simlin_base::common::ErrorCode::Generic.to_string(),
-        message: format!("{format} export: {message}"),
+        message: format!("MDL export: {message}"),
         model_name,
         variable_name: None,
         kind: "model".to_string(),
+    }
+}
+
+/// Dry-run the on-disk writer for `format` without producing bytes: the
+/// lossiness warnings a save would report, or the `Validation` error a save
+/// would fail with. Only the MDL writer has either today; every other format
+/// is lossless and returns an empty list.
+///
+/// `edit_model` calls this on a dry run so an agent can preview what a real
+/// save would degrade, and before a real save so a structurally
+/// unrepresentable project is rejected as a `Validation` error before the
+/// backing store is touched.
+pub(crate) fn preflight_export(
+    project: &datamodel::Project,
+    format: SourceFormat,
+) -> Result<Vec<ErrorOutput>, crate::errors::AccessError> {
+    match format {
+        SourceFormat::Mdl => match simlin_formats::to_mdl_with_warnings(project) {
+            Ok((_text, warnings)) => Ok(mdl_export_warnings_to_outputs(project, &warnings)),
+            Err(e) => Err(crate::errors::AccessError::Validation {
+                errors: vec![mdl_export_error_to_output(project, &e)],
+            }),
+        },
+        SourceFormat::Xmile | SourceFormat::NativeJson | SourceFormat::SdaiJson => Ok(Vec::new()),
     }
 }
 
@@ -862,7 +882,7 @@ mod tests {
                 message: "graphical function for 'demand' uses discrete interpolation".to_string(),
             },
         ];
-        let outputs = export_warnings_to_outputs(&project, "MDL", &warnings);
+        let outputs = mdl_export_warnings_to_outputs(&project, &warnings);
         assert_eq!(outputs.len(), 2);
         for (out, w) in outputs.iter().zip(&warnings) {
             assert_eq!(out.code, "generic");
@@ -871,7 +891,7 @@ mod tests {
             assert_eq!(out.variable_name, None);
             assert_eq!(out.message, format!("MDL export: {}", w.message));
         }
-        assert!(export_warnings_to_outputs(&project, "MDL", &[]).is_empty());
+        assert!(mdl_export_warnings_to_outputs(&project, &[]).is_empty());
     }
 
     /// The engine's own "MDL export ..." lead-in is stripped so the wire
@@ -900,6 +920,63 @@ mod tests {
                 detail.map(str::to_string),
             );
             assert_eq!(mdl_export_error_to_output(&project, &err).message, expected);
+        }
+    }
+
+    /// `preflight_export` is a four-way dispatch on `SourceFormat`; the three
+    /// lossless arms return nothing, and the `Mdl` arm forwards the writer's
+    /// two channels: warnings for a degraded construct, and a `Validation`
+    /// error (same generic/model/`MDL export:` shape) for a project Vensim
+    /// structurally cannot hold, or whose file would not open again.
+    #[test]
+    fn preflight_export_covers_every_format_and_both_mdl_channels() {
+        let clean = build_empty_project(default_sim_specs());
+        for format in [
+            SourceFormat::Xmile,
+            SourceFormat::NativeJson,
+            SourceFormat::SdaiJson,
+            SourceFormat::Mdl,
+        ] {
+            assert_eq!(
+                preflight_export(&clean, format).expect("clean project"),
+                Vec::new(),
+                "{format:?}"
+            );
+        }
+
+        let mut lossy = build_empty_project(default_sim_specs());
+        lossy.models[0].loop_metadata.push(datamodel::LoopMetadata {
+            uids: vec![1],
+            deleted: false,
+            name: "Growth".to_string(),
+            description: String::new(),
+        });
+        let warnings = preflight_export(&lossy, SourceFormat::Mdl).expect("lossy still exports");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.message.starts_with("MDL export:") && w.message.contains("Growth")),
+            "{warnings:?}"
+        );
+
+        let mut two_models = build_empty_project(default_sim_specs());
+        let mut second = two_models.models[0].clone();
+        second.name = "second".to_string();
+        two_models.models.push(second);
+        let unset = simlin_engine::test_common::TestProject::new("unset")
+            .aux("later", "???", None)
+            .build_datamodel();
+        for (project, why) in [(two_models, "single model"), (unset, "later = ???")] {
+            match preflight_export(&project, SourceFormat::Mdl) {
+                Err(crate::errors::AccessError::Validation { errors }) => {
+                    assert_eq!(errors.len(), 1);
+                    assert_eq!(errors[0].code, "generic");
+                    assert_eq!(errors[0].kind, "model");
+                    assert!(errors[0].message.starts_with("MDL export:"), "{errors:?}");
+                    assert!(errors[0].message.contains(why), "{errors:?}");
+                }
+                other => panic!("expected Validation, got {other:?}"),
+            }
         }
     }
 

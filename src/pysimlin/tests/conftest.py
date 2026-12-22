@@ -5,8 +5,6 @@ from pathlib import Path
 
 import pytest
 
-from simlin import Aux, Project
-
 
 def get_repo_root() -> Path:
     """Get the simlin repo root directory.
@@ -128,20 +126,3 @@ def conveyor_model_path() -> Path:
 def covid_conveyor_model_path() -> Path:
     """Return path to a real Stella model with leak and spreadflow flows."""
     return get_repo_root() / "test" / "conveyors" / "covid19_severity.stmx"
-
-
-# A file that an edit makes a save write anew: its macro is one expression, and
-# one that has variables is written as a model is.
-WITH_A_MACRO = """<?xml version="1.0" encoding="utf-8"?>
-<xmile version="1.0" xmlns="http://docs.oasis-open.org/xmile/ns/XMILE/v1.0">
-<macro name="twice"><parm>x</parm><eqn>x * 2</eqn></macro>
-<sim_specs><start>0</start><stop>5</stop><dt>1</dt></sim_specs>
-<model><variables><aux name="a"><eqn>twice(4)</eqn></aux></variables>
-</model>
-</xmile>
-"""
-
-
-def give_the_macro_a_variable(project: Project) -> None:
-    with project.get_model("twice").edit() as (_, patch):
-        patch.upsert(Aux(name="more", equation="x"))

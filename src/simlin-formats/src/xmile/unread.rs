@@ -807,7 +807,7 @@ impl Capture {
 /// what it is. Among a model's variables, a group is Stella's list of the
 /// variables that belong to it: the group's frame on the diagram is read,
 /// and the list is not.
-pub(super) fn noun(tag: &str, among_variables: bool) -> (String, String) {
+fn noun(tag: &str, among_variables: bool) -> (String, String) {
     let (one, many) = match tag {
         "group" if among_variables => ("group's member list", "groups' member lists"),
         // Stella's container for graphs and tables, shown one at a time.
