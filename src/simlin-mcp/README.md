@@ -47,7 +47,10 @@ npx @simlin/mcp@latest
 |-------------------------|---------------------------|------|------|
 | XMILE                   | `.stmx`, `.xmile`, `.xml` | Yes | Yes (only what is edited changes; interface pages, styles and comments stay) |
 | JSON (Simlin and SD-AI) | `.sd.json`, `.json`       | Yes | Yes |
-| Vensim                  | `.mdl`                    | Yes | Yes (written anew in place; constructs Vensim cannot express are reported as warnings) |
+| Vensim                  | `.mdl`                    | Yes | Yes (only what is edited changes; comments, sliders, graphs and layout stay) |
+
+An edit's warnings say what became of the file otherwise: a construct Vensim cannot express, or a file that had to be written anew.
+A Vensim model that reads its data from other files (`GET DIRECT DATA` and its like) cannot be opened.
 
 ## Skill resources
 

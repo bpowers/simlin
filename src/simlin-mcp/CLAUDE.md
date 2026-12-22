@@ -22,7 +22,7 @@ The binary contributes:
   Loads OUT_DIR-substituted content via `include_str!`, builds the `Vec<ResourceContent>` for the four skill resources, constructs `SimlinMcpServer<FileSystemAccess>`, and runs `serve(stdio()).await?.waiting().await`.
 - `src/lib.rs` -- Library half.
   `pub mod access` is a one-line re-export of `simlin_mcp_core::fs_access::FileSystemAccess`, keeping the `simlin_mcp::access::FileSystemAccess` path working for integration tests that exercise it without spawning the binary.
-  The impl lives in `simlin-mcp-core` (see that crate's `fs_access.rs`) so its integration suites run against the shipping code rather than a copy: `open` uses `tokio::fs::read_to_string` + `open_project`, `save` serialises per `SourceFormat` (an XMILE project into the text of the file it replaces, an MDL one as Vensim text, with what became of the file on `SaveOutcome::warnings`) and atomic-writes, `preview` does the same and writes nothing, `create` validates non-existence then atomic-writes, and `SourceFormat::SdaiJson` regenerates `relationships` from the model's links and their polarities (`generate_relationships`).
+  The impl lives in `simlin-mcp-core` (see that crate's `fs_access.rs`) so its integration suites run against the shipping code rather than a copy: `open` uses `tokio::fs::read_to_string` + `open_project`, `save` serialises per `SourceFormat` (an XMILE or MDL project into the text of the file it replaces, with what became of the file on `SaveOutcome::warnings`) and atomic-writes, `preview` does the same and writes nothing, `create` validates non-existence then atomic-writes, and `SourceFormat::SdaiJson` regenerates `relationships` from the model's links and their polarities (`generate_relationships`).
 - `src/instructions.md` -- Comprehensive instructions template embedded in the binary, covering tool usage, SD concepts, Vensim syntax, and workflow guidance.
   Contains `{PYSIMLIN_VERSION}` placeholder resolved at build time.
 - `src/skills/` -- Four skill markdown files compiled into the binary as MCP resources:
@@ -84,7 +84,7 @@ cargo build -p simlin-mcp
 ```
 
 Tests in this crate cover transport, filesystem access, and the npm release workflow:
-- `tests/integration/file_system_access.rs` -- E2E coverage of `FileSystemAccess` (open/save/preview/create, the in-place `.mdl` rewrite and its lossiness warnings, and the SD-AI `relationships` regeneration on save).
+- `tests/integration/file_system_access.rs` -- E2E coverage of `FileSystemAccess` (open/save/preview/create, a save into a `.mdl` and its lossiness warnings, and the SD-AI `relationships` regeneration on save).
   It lives in this crate even though the impl is in `simlin-mcp-core`: these are the tests of the binary's chosen backing store.
 - `tests/integration/stdio_smoke.rs` -- spawns the built binary, exchanges a JSON-RPC `initialize`, asserts the wire surface (server name, capabilities, instructions).
   The single smoke test replaces the deleted JSON-RPC dispatcher unit tests; rmcp owns those wire mechanics now.

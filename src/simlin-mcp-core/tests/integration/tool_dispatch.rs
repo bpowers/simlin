@@ -232,10 +232,10 @@ async fn read_model_missing_file_returns_is_error_true_with_structured_content()
 
 /// `.mdl` edits go through the tool surface like any other format: the
 /// call succeeds (`is_error` unset), the structured snapshot carries the
-/// edited model, and the file on disk is regenerated Vensim text holding
-/// the new variable.
+/// edited model, and the file on disk is Vensim text holding the new
+/// variable.
 #[tokio::test]
-async fn edit_model_on_mdl_succeeds_and_rewrites_the_file_in_place() {
+async fn edit_model_on_mdl_succeeds_and_saves_into_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let mdl_path = dir.path().join("teacup.mdl");
     std::fs::copy(

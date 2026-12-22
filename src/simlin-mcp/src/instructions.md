@@ -40,7 +40,12 @@ An upsert that cannot keep one, because the variable becomes another kind or has
 | SD-AI JSON | `.json` (with `variables` key)             | Yes | Yes |
 | Vensim | `.mdl`                                     | Yes | Yes |
 
-Every format is edited in place: EditModel rewrites the file in its own format (regenerated XMILE, Vensim text including the sketch, or JSON), and CreateModel picks the format from the path's extension. Vensim cannot express a few Simlin constructs (a non-negative stock or flow, a discrete or extrapolating lookup, the ROUND builtin, loop names set with `setLoopName`, ...); an EditModel on a `.mdl` still saves those in their closest Vensim form and lists each degradation in the response's `warnings` with an `MDL export:` prefix. Check `warnings` after editing a `.mdl` and tell the user when a construct was degraded. The first in-place rewrite of a hand-written Vensim file also normalizes it: it is regenerated from the parsed model, so anything the parser does not keep (free-standing comments, custom `:GRAPH`/`:TABLE` blocks, formatting) is not carried over.
+EditModel saves an edit in the file, in its own format, and CreateModel picks the format from the path's extension.
+A Stella, XMILE or Vensim file changes only where the model was edited: its comments, sliders, graphs, interface pages and formatting stay.
+In the rare case where an edit cannot be made in the file as it stands, the file is written anew, and the response's `warnings` say so and what that left out: tell the user.
+Vensim cannot express a few Simlin constructs (a non-negative stock or flow, a discrete or extrapolating lookup, the ROUND builtin, loop names set with `setLoopName`, ...); an EditModel on a `.mdl` still saves those in their closest Vensim form and lists each degradation in the response's `warnings` with an `MDL export:` prefix.
+Check `warnings` after editing a `.mdl` and tell the user when a construct was degraded.
+A Vensim model that reads its data from other files (`GET DIRECT DATA`, `GET DIRECT CONSTANTS`, ...) cannot be opened.
 
 ## Equation syntax
 

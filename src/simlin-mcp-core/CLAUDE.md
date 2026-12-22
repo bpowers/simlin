@@ -14,7 +14,7 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
 
 - `src/lib.rs` -- Module declarations + `pub use` re-exports for the stable surface (`ProjectAccess`, `OpenedProject`, `SaveOutcome`, `AccessError`, `SimlinMcpServer`, `ResourceContent`, `LoopDominanceSummary`, `DominantPeriodOutput`, `ErrorOutput`, `SourceFormat`).
 - `src/access.rs` -- The `ProjectAccess` trait plus the `OpenedProject` and `SaveOutcome` structs.
-  `OpenedProject::warnings` says what the file says that the model does not run by, in one message prefixed `import:`, and for a Vensim file, which an edit writes anew, what that leaves out (`ImportWarning::of_the_run`, `ImportWarning::summary`); `read_model` and `edit_model` put it first in their `warnings`.
+  `OpenedProject::warnings` says what the file says that the model does not run by, in one message prefixed `import:` (`ImportWarning::of_the_run`); `read_model` and `edit_model` put it first in their `warnings`.
   `version` is the optimistic-lock token: a stateless impl returns `0`, an impl holding shared state returns a monotonically increasing counter.
   `save` returns a `SaveOutcome { version, warnings }`: `warnings` says what became of the file and is always paired with a write that succeeded -- a serialization problem that would corrupt the file is an `Err`.
   `preview` returns the same warnings or the same `Err` and writes nothing; `edit_model` calls it on a `dryRun`.
@@ -30,8 +30,9 @@ Native async-fn-in-trait (AFIT) avoids the heap allocation `async-trait` would f
   Used by the `simlin-mcp` binary (re-exported there as `simlin_mcp::access::FileSystemAccess`) AND by this crate's integration suites (`test_support::TestFileSystemAccess` is a type alias for it).
   It lives here rather than in the binary so the tests exercise the shipping impl -- a hand-maintained near-copy drifts at exactly the points where this file is non-trivial (the MDL lossiness-warning channel and the SD-AI `relationships` regeneration on save), so a test saving through a copy proves something about a simpler function than the one that ships.
   Every `SourceFormat` is written back in place in its own format.
-  `Xmile` goes through `simlin_formats::save_into_xmile` with the text of the file it is about to replace, so the file changes only where the project was edited; what it says of the file, and that it was written anew when it was, rides `SaveOutcome::warnings`.
-  `Mdl` goes through `simlin_formats::to_mdl_with_warnings`, whose hard errors (more than one non-macro model, an ordinary Module variable) fail the save and whose lossiness warnings ride `SaveOutcome::warnings`.
+  `Xmile` and `Mdl` go through `simlin_formats::save_into_xmile` and `save_into_mdl` with the text of the file they are about to replace, so the file changes only where the project was edited; that it was written anew when it was, and what else is said of it, a lossy construct among it, rides `SaveOutcome::warnings`.
+  The MDL writer's hard errors (more than one non-macro model, an ordinary Module variable) fail the save as `AccessError::Validation`.
+  A `.mdl` is opened and saved without a data provider, so one with `GET DIRECT` references is refused as it is opened.
 - `src/tools/` -- The three tools (`read_model.rs`, `edit_model.rs`, `create_model.rs`) as async free functions taking `&impl ProjectAccess`.
   Exposed types use `#[serde(rename_all = "camelCase")]`; the curated *input* types deliberately exclude engine-internal fields (`uid`, `compat`, `aiState`), while both tool outputs embed the full engine `json::Model`, which serializes `uid`/`compat` when populated.
   `read_model` and `edit_model` both run the model and find the loops of the run (`LoopsOutput::of`, over `simlin_engine::loops::analyze`), and say what they found in the same fields.
@@ -95,6 +96,6 @@ cargo test -p simlin-mcp-core
 ```
 
 Tests are split between unit tests (in-source `#[cfg(test)] mod tests`) and integration tests in the single consolidated `tests/integration` harness (one binary instead of one per file; see GH #706 -- add new integration tests as a `mod` in `tests/integration/main.rs`):
-- `create_model_e2e.rs`, `edit_model_e2e.rs`, `read_model_e2e.rs` -- per-tool E2E coverage against `TestFileSystemAccess`, including an XMILE file that changes only where it is edited, the `.mdl` open -> edit -> in-place rewrite -> reopen round trip (variables and sketch elements intact) and what is said of the file.
+- `create_model_e2e.rs`, `edit_model_e2e.rs`, `read_model_e2e.rs` -- per-tool E2E coverage against `TestFileSystemAccess`, including an XMILE and a Vensim file that change only where they are edited, the `.mdl` open -> edit -> save -> reopen round trip (variables and sketch elements intact) and what is said of the file.
 - `server.rs` -- `SimlinMcpServer` happy paths for `get_info`, `list_resources`, and `read_resource`.
 - `tool_dispatch.rs` -- end-to-end rmcp tool dispatch over an in-memory transport.

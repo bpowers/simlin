@@ -7,8 +7,8 @@
 //! End-to-end test for `edit_model` against a filesystem-backed
 //! `ProjectAccess` impl.  These tests exercise the validation gate
 //! (post-edit diagnostics surface as `AccessError::Validation`) and the
-//! in-place Vensim `.mdl` write path (regenerated MDL text with the sketch,
-//! export lossiness surfaced as warnings).
+//! saves into XMILE and Vensim files (which change only where they are edited,
+//! what became of them otherwise surfaced as warnings).
 
 use std::path::Path;
 
@@ -249,14 +249,14 @@ fn upsert_aux(name: &str, equation: &str) -> EditOperation {
     })
 }
 
-/// A `.mdl` is a first-class read/write format: an edit rewrites the file
-/// in place as Vensim text (no sidecar, no rejection) with the sketch
+/// A `.mdl` is a first-class read/write format: an edit is saved in the file
+/// as Vensim text (no sidecar, no rejection) with the sketch
 /// carried through, and reopening it yields the original variables plus the
 /// new one, with the diagram elements -- including one for the new
 /// variable -- intact.  This is the MCP counterpart of pysimlin's
 /// `test_ac1_2_mdl_edit_rewrites_file_in_mdl_with_sketch`.
 #[tokio::test]
-async fn mdl_edit_rewrites_the_file_in_place_and_reopens_with_views_intact() {
+async fn mdl_edit_is_saved_in_the_file_and_reopens_with_views_intact() {
     let dir = tempfile::tempdir().unwrap();
     let path = copy_teacup_mdl(dir.path());
 
@@ -316,7 +316,7 @@ async fn mdl_edit_rewrites_the_file_in_place_and_reopens_with_views_intact() {
     for name in &elements_before {
         assert!(
             elements_after.contains(name),
-            "view element '{name}' must survive the rewrite; got {elements_after:?}"
+            "view element '{name}' must survive the edit; got {elements_after:?}"
         );
     }
     assert!(
@@ -981,7 +981,7 @@ async fn edit_file(
     let input = serde_json::from_value(input).unwrap();
     let answer = edit_model(&TestFileSystemAccess, input).await.unwrap();
     let said = answer.warnings.into_iter().map(|w| w.message);
-    let said = said.filter(|m| m.starts_with("XMILE export:") || m.starts_with("import:"));
+    let said = said.filter(|m| m.contains(" export: ") || m.starts_with("import:"));
     let after = std::fs::read_to_string(path).unwrap();
     let beyond = |a: &str, b: &str| {
         let others: std::collections::HashSet<&str> = b.lines().collect();
@@ -1099,5 +1099,92 @@ async fn an_edit_that_writes_a_file_anew_says_what_that_leaves_out() {
         );
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.contains("note"), dry_run);
+    }
+}
+
+/// An agent's edit of World3, which has 29 comments, 7 sliders, 3 graphs, an image and 9
+/// custom graphs and reports that Simlin does not know, changes the one equation; and a
+/// variable that a slider sets is renamed on it.
+#[tokio::test]
+async fn an_edit_of_a_vensim_file_changes_only_what_it_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wrld3-03.mdl");
+    let world3 = "/../../test/metasd/WRLD3-03/wrld3-03.mdl";
+    std::fs::copy([env!("CARGO_MANIFEST_DIR"), world3].concat(), &path).unwrap();
+    let none = Vec::<String>::new;
+
+    let opened = TestFileSystemAccess.open(&path).await.unwrap();
+    assert_eq!(
+        opened.warnings,
+        [],
+        "the file keeps what the model does not"
+    );
+
+    let factor = serde_json::json!({ "upsertAuxiliary": {
+        "name": "land yield factor 1",
+        "equation": "1.25",
+        "units": "Dmnl",
+        "documentation": "Land yield factor before policy year (LYF1#104.1).",
+    } });
+    let (said, lost, new) = edit_file(&path, false, factor).await;
+    assert_eq!(said, none());
+    assert_eq!(lost, ["land yield factor 1  = 1"]);
+    assert_eq!(new, ["land yield factor 1  = 1.25"]);
+
+    let rename = serde_json::json!({ "renameVariable": {
+        "from": "technology development delay", "to": "years to develop",
+    } });
+    let (said, _, new) = edit_file(&path, false, rename).await;
+    assert_eq!(said, none());
+    assert!(
+        new.contains(&"years to develop,1,40,1".to_string()),
+        "{new:?}"
+    );
+    // Only what a person wrote of the variable still has the old name.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let left = text
+        .lines()
+        .filter(|l| l.contains("technology development delay"));
+    let note = "\t~\t  The technology development delay (TDD#--)";
+    assert_eq!(left.collect::<Vec<_>>(), [note]);
+}
+
+/// What a macro takes is not edited in its Vensim file, which is written anew: the answer
+/// says so and what that leaves out, and a dry run says it before.
+#[tokio::test]
+async fn an_edit_that_writes_a_vensim_file_anew_says_what_that_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.mdl");
+    let text = r#"{UTF-8}
+:MACRO: DOUBLE(given)
+DOUBLE = given*2 ~~|
+:END OF MACRO:
+a = DOUBLE(1) ~~|
+\\\---/// Sketch information - do not modify anything except names
+V300  Do not put anything below this section - it will be ignored
+*View 1
+$192-192-192,0,Times New Roman|12||0-0-0|0-0-0|0-0-255|-1--1--1|-1--1--1|72,72,100,0
+10,1,a,300,200,40,20,8,3,0,0,0,0,0,0
+12,2,0,60,60,40,20,8,4,0,0,-1,0,0,0
+why it is doubled
+///---\\\
+"#;
+    std::fs::write(&path, text).unwrap();
+    for dry_run in [true, false] {
+        let edit = serde_json::json!({
+            "projectPath": path,
+            "modelName": "double",
+            "dryRun": dry_run,
+            "operations": [{ "renameVariable": { "from": "given", "to": "amount" } }],
+        });
+        let edit = serde_json::from_value(edit).unwrap();
+        let answer = edit_model(&TestFileSystemAccess, edit).await.unwrap();
+        let said: Vec<&str> = answer.warnings.iter().map(|w| &w.message[..]).collect();
+        let anew = "MDL export: the file was written anew, because the edit could not be made in \
+                    it as it stood; 1 comment in this file is not kept";
+        assert_eq!(said, [anew], "{dry_run}");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.contains("why it is doubled"), dry_run);
+        assert_eq!(text.contains("amount"), !dry_run);
     }
 }

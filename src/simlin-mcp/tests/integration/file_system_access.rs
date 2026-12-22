@@ -5,8 +5,8 @@
 //! End-to-end tests for [`simlin_mcp::access::FileSystemAccess`].
 //!
 //! These tests exercise the full open/save/create cycle the binary's
-//! stateless implementation must support, including the in-place Vensim
-//! `.mdl` write and its lossiness-warning channel.
+//! stateless implementation must support, including a save into a Vensim
+//! `.mdl` file and its lossiness-warning channel.
 
 use std::io;
 
@@ -74,10 +74,9 @@ async fn open_missing_file_returns_not_found() {
     }
 }
 
-/// `.mdl` opens as `SourceFormat::Mdl` and saves back in place as Vensim
-/// text; a Vensim-expressible model round-trips with no warnings.
+/// `.mdl` opens as `SourceFormat::Mdl`, and saved without an edit is the same bytes.
 #[tokio::test]
-async fn open_then_save_mdl_rewrites_vensim_text_in_place() {
+async fn open_then_save_mdl_leaves_the_file_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -89,7 +88,6 @@ async fn open_then_save_mdl_rewrites_vensim_text_in_place() {
     let access = FileSystemAccess::new();
     let opened = access.open(&path).await.unwrap();
     assert_eq!(opened.source_format, SourceFormat::Mdl);
-    let var_count = opened.project.models[0].variables.len();
 
     let outcome = access
         .save(&path, &opened.project, opened.source_format, None)
@@ -99,22 +97,11 @@ async fn open_then_save_mdl_rewrites_vensim_text_in_place() {
         outcome.version, 0,
         "stateless impl always returns version 0"
     );
-    assert!(
-        outcome.warnings.is_empty(),
-        "teacup.mdl is fully Vensim-expressible: {:?}",
-        outcome.warnings
+    assert_eq!(outcome.warnings, []);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        std::fs::read(fixture).unwrap()
     );
-
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("{UTF-8}"), "save must write MDL text");
-    assert!(
-        text.contains("Sketch information"),
-        "sketch must be written"
-    );
-
-    let reopened = access.open(&path).await.unwrap();
-    assert_eq!(reopened.source_format, SourceFormat::Mdl);
-    assert_eq!(reopened.project.models[0].variables.len(), var_count);
 }
 
 /// Saving a project that holds constructs Vensim cannot express (the
@@ -330,8 +317,8 @@ async fn save_sdai_json_regenerates_relationships_from_the_equations() {
 }
 
 /// A preview says what the save says, or fails as it does, and leaves the file
-/// alone: a construct Vensim lacks, a project Vensim cannot hold, and a file
-/// each format writes without a word.
+/// alone: a construct Vensim lacks, a project Vensim cannot hold, and a file that held
+/// no model, which is written anew.
 #[tokio::test]
 async fn a_preview_says_what_the_save_does_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
@@ -357,11 +344,11 @@ async fn a_preview_says_what_the_save_does_and_writes_nothing() {
 
     use SourceFormat::*;
     let rows = [
-        (&plain, Xmile, Ok(0)),
+        (&plain, Xmile, Ok(1)),
         (&plain, NativeJson, Ok(0)),
         (&plain, SdaiJson, Ok(0)),
-        (&plain, Mdl, Ok(0)),
-        (&lossy, Mdl, Ok(1)),
+        (&plain, Mdl, Ok(1)),
+        (&lossy, Mdl, Ok(2)),
         (&two_models, Mdl, Err("single model")),
     ];
     for (n, (project, format, expected)) in rows.into_iter().enumerate() {
@@ -373,9 +360,13 @@ async fn a_preview_says_what_the_save_does_and_writes_nothing() {
         match (preview, saved, expected) {
             (Ok(said), Ok(saved), Ok(count)) => {
                 assert_eq!(said, saved.warnings);
-                let of_format =
-                    |w: &&simlin_mcp_core::types::ErrorOutput| w.message.starts_with("MDL export:");
-                assert_eq!(said.iter().filter(of_format).count(), count, "{format:?}");
+                let of_file: Vec<&str> = said
+                    .iter()
+                    .filter_map(|w| Some(w.message.split_once(" export: ")?.1))
+                    .collect();
+                assert_eq!(of_file.len(), count, "{format:?}");
+                let is_anew = |said: &&str| said.starts_with("the file was written anew");
+                assert!(of_file.first().is_none_or(is_anew), "{of_file:?}");
             }
             (
                 Err(AccessError::Validation { errors }),

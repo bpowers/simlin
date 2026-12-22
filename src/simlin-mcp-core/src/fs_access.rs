@@ -23,10 +23,10 @@
 //! state to lock against; we always return `0` (the same constant
 //! [`ProjectAccess::open`] supplies).
 //!
-//! An XMILE file is read again as it is saved, and changes only where the
-//! project was edited (`save_into_xmile`).  `.mdl` files are written back in
-//! place as regenerated Vensim text (`to_mdl_with_warnings`).  Constructs
-//! Vensim cannot express are written in their closest representable form.
+//! An XMILE or Vensim file is read again as it is saved, and changes only
+//! where the project was edited (`save_into_xmile`, `save_into_mdl`).
+//! Constructs Vensim cannot express are written in their closest
+//! representable form.
 //! What became of the file otherwise than an agent would take for granted is
 //! in [`SaveOutcome::warnings`] and never fails the save.
 
@@ -35,6 +35,7 @@ use std::path::Path;
 
 use simlin_base::datamodel;
 use simlin_formats::json as ejson;
+use simlin_formats::{Saved, save_into_mdl, save_into_xmile, to_mdl_with_warnings, to_xmile};
 
 use crate::access::{OpenedProject, ProjectAccess, SaveOutcome};
 use crate::errors::AccessError;
@@ -158,8 +159,8 @@ async fn saved_over(
 }
 
 /// Serialise `project` to bytes in the requested `format`, and say what is to be
-/// said of them. `original` is the file they replace, which an XMILE project is
-/// saved into.
+/// said of them. `original` is the file they replace, which an XMILE or a Vensim
+/// project is saved into.
 ///
 /// SdaiJson outputs include a derived `relationships` field computed
 /// from the model's causal links and their polarities, and never what was on
@@ -173,43 +174,26 @@ fn serialize_project(
     original: Option<&str>,
 ) -> Result<(Vec<u8>, Vec<ErrorOutput>), AccessError> {
     match format {
-        SourceFormat::Xmile => {
-            let unwritten = |e: simlin_base::Error| {
-                AccessError::ParseError(anyhow::anyhow!(
+        SourceFormat::Xmile | SourceFormat::Mdl => {
+            let is_mdl = format == SourceFormat::Mdl;
+            let what = if is_mdl { "MDL" } else { "XMILE" };
+            let saved = saved_text(project, is_mdl, original).map_err(|e| match is_mdl {
+                // The writer's structural impossibilities (more than one non-macro
+                // model, an ordinary Module variable): the edit is refused, naming the
+                // violated invariant, because the alternative is corrupt Vensim text.
+                true => AccessError::Validation {
+                    errors: vec![mdl_export_error_to_output(project, &e)],
+                },
+                false => AccessError::ParseError(anyhow::anyhow!(
                     "failed to serialize XMILE: {}",
                     crate::errors::engine_error_text(&e)
-                ))
-            };
-            let Some(original) = original else {
-                let xml = simlin_formats::to_xmile(project).map_err(unwritten)?;
-                return Ok((xml.into_bytes(), Vec::new()));
-            };
-            let saved = simlin_formats::save_into_xmile(original, project).map_err(unwritten)?;
-            let anew = saved.written_anew.iter();
-            let mut said: Vec<ErrorOutput> = anew
-                .map(|why| export_output(project, "XMILE", why))
-                .collect();
-            said.extend(export_warnings_to_outputs(
-                project,
-                "XMILE",
-                &saved.warnings,
-            ));
-            Ok((saved.text.into_bytes(), said))
-        }
-        SourceFormat::Mdl => {
-            // Hard errors here are the writer's structural impossibilities
-            // (more than one non-macro model, an ordinary Module variable);
-            // they fail the save, naming the violated invariant, because the
-            // alternative is corrupt Vensim text.  Degraded-but-representable
-            // constructs come back as warnings and the write proceeds.
-            let written = simlin_formats::to_mdl_with_warnings(project);
-            let (text, warnings) = written.map_err(|e| AccessError::Validation {
-                errors: vec![mdl_export_error_to_output(project, &e)],
+                )),
             })?;
-            Ok((
-                text.into_bytes(),
-                export_warnings_to_outputs(project, "MDL", &warnings),
-            ))
+            let anew = saved.written_anew.iter();
+            let mut said: Vec<ErrorOutput> =
+                anew.map(|why| export_output(project, what, why)).collect();
+            said.extend(export_warnings_to_outputs(project, what, &saved.warnings));
+            Ok((saved.text.into_bytes(), said))
         }
         SourceFormat::NativeJson => {
             let json_project = ejson::Project::from(project);
@@ -240,4 +224,25 @@ fn serialize_project(
             Ok((bytes, Vec::new()))
         }
     }
+}
+
+/// `project` as the text of a Vensim or an XMILE file: `original` with the edits made in
+/// it, or the project alone where no file is there. A Vensim file is opened without the
+/// files it reads data from (`open_project`), and so is saved without them.
+fn saved_text(
+    project: &datamodel::Project,
+    is_mdl: bool,
+    original: Option<&str>,
+) -> simlin_base::Result<Saved> {
+    let (text, warnings) = match (is_mdl, original) {
+        (true, Some(original)) => return save_into_mdl(original, project, None),
+        (false, Some(original)) => return save_into_xmile(original, project),
+        (true, None) => to_mdl_with_warnings(project)?,
+        (false, None) => (to_xmile(project)?, Vec::new()),
+    };
+    Ok(Saved {
+        text,
+        warnings,
+        written_anew: None,
+    })
 }

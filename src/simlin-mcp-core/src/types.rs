@@ -18,8 +18,8 @@ use crate::errors::AccessError;
 
 /// Identifies how a model file was parsed so write-back can use the same
 /// format.  `Xmile` covers `.stmx`, `.xmile`, and `.xml`; `Mdl` is a Vensim
-/// `.mdl` file, read by the engine's MDL parser and written back in place by
-/// its MDL writer (`simlin_formats::to_mdl_with_warnings`); the JSON variants
+/// `.mdl` file.  A save changes a file of either only where the project was
+/// edited (`simlin_formats::save_into_xmile`, `save_into_mdl`); the JSON variants
 /// are distinguished by content rather than extension (`models` vs
 /// `variables` at the top level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

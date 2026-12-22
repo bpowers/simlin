@@ -15,6 +15,7 @@ use std::io::BufReader;
 use std::path::Path;
 
 use anyhow::Context as _;
+use simlin_formats::ImportWarning;
 
 use crate::errors::AccessError;
 use crate::types::{ErrorOutput, SourceFormat};
@@ -134,8 +135,7 @@ pub fn open_project(
 }
 
 /// [`open_project`], also returning what the file holds that the model does not
-/// run by, or that an edit writes the file again without, as the one warning a
-/// client is shown.
+/// run by, as the one warning a client is shown.
 pub fn open_project_with_warnings(
     path: &Path,
     contents: &str,
@@ -147,7 +147,7 @@ pub fn open_project_with_warnings(
     ),
     AccessError,
 > {
-    let mut said = None;
+    let mut read = Vec::new();
     let (mut project, format) = match format_for_extension(path) {
         Some(SourceFormat::Xmile) => {
             let mut reader = BufReader::new(contents.as_bytes());
@@ -158,8 +158,7 @@ pub fn open_project_with_warnings(
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
-            // An edit is saved into the file, which keeps the rest.
-            said = simlin_formats::ImportWarning::of_the_run(&warnings);
+            read = warnings;
             (project, SourceFormat::Xmile)
         }
         Some(SourceFormat::Mdl) => {
@@ -170,7 +169,7 @@ pub fn open_project_with_warnings(
                     crate::errors::engine_error_text(&e)
                 ))
             })?;
-            said = simlin_formats::ImportWarning::summary(&warnings);
+            read = warnings;
             (project, SourceFormat::Mdl)
         }
         Some(SourceFormat::NativeJson | SourceFormat::SdaiJson) => {
@@ -199,7 +198,8 @@ pub fn open_project_with_warnings(
     };
 
     ensure_variable_uids(&mut project);
-    let warning = said.map(|said| ErrorOutput {
+    // An edit is saved into the file, which keeps the rest.
+    let warning = ImportWarning::of_the_run(&read).map(|said| ErrorOutput {
         code: simlin_base::common::ErrorCode::Generic.to_string(),
         message: format!("import: {said}"),
         model_name: None,

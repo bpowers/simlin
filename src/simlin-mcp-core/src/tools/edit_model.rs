@@ -220,15 +220,14 @@ pub struct EditModelOutput {
     /// Non-fatal diagnostics scoped to the edited model, plus what became of the
     /// file (an MDL project holding a construct Vensim cannot express is saved
     /// in its closest representable form, with an `MDL export:` prefix; a graph
-    /// or a slider of an XMILE file that still names a deleted variable, or that
-    /// was left out because the file had to be written anew, has an `XMILE
-    /// export:` prefix), and a
+    /// or a slider that still names a deleted variable, or that was left out
+    /// because the file had to be written anew, is told with that prefix, or an
+    /// `XMILE export:` one), and a
     /// diagram sync that failed (the edit landed but the diagram still shows
     /// the model as it was; the message carries a `diagram sync:` prefix), and
     /// an upsert that could not keep what the tool has no field for (the
     /// message carries an `upsert:` prefix), and what the file holds that the
-    /// model runs otherwise than, or that this edit's rewrite of it leaves out
-    /// (an `import:` prefix).
+    /// model runs otherwise than (an `import:` prefix).
     /// A `dryRun` says what would become of the file without writing it.  Empty
     /// (and elided from JSON) when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -43,7 +43,7 @@ pub struct OpenedProject {
 /// `version` is the new post-write optimistic-lock token (always `0` for
 /// stateless impls).  `warnings` says what became of the file: a construct
 /// Vensim cannot express that was written in its closest representable form, a
-/// name in a part of an XMILE file nothing here reads that no variable has any
+/// name in a part of a file nothing here reads that no variable has any
 /// more, a file that was written anew and what that left out.  The write has
 /// succeeded whenever `save` returns `Ok`; a serialisation problem that would
 /// corrupt the file is an `Err`, never a warning.
