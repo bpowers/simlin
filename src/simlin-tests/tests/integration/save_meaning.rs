@@ -106,7 +106,7 @@ const RECIPROCAL_DT: Cause =
 const UNREADABLE: Cause = Format("MDL has no form for one of its equations");
 const SHARED_FLOW: Cause =
     Defect("a flow two stocks share reads back as an auxiliary beside a net flow of each stock");
-const MACRO_INPUT: Cause = Defect("a macro input's own equation is written back as `0`");
+const MACRO_INPUT: Cause = Format("a Vensim macro's input has no equation of its own");
 const UNPARSED_EQUATION: Cause =
     Defect("an equation that does not parse is written as another equation");
 const TABLE_INPUT: Cause = Format(
@@ -137,7 +137,6 @@ const EXPECTED: &[Expected] = &[
     row("test/conveyors/conveyor_containers.xmile", Xmile, Mdl, Refused, UNREADABLE),
     row("test/conveyors/covid19_severity.stmx", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/depreciate.stmx", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
-    row("test/conveyors/depreciate.stmx", Xmile, Xmile, Definition, MACRO_INPUT),
     row("test/conveyors/discrete_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/leaky_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
     row("test/conveyors/minimal_conveyor.xmile", Xmile, Mdl, ResultsChange, SPECIAL_STOCK),
@@ -166,7 +165,6 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/macro_multi_macros/test_macro_multi_macros.stmx", Xmile, Mdl, Definition, UNPARSED_EQUATION),
     row("test/test-models/tests/macro_stock/test_macro_stock.stmx", Xmile, Mdl, Definition, UNPARSED_EQUATION),
     row("test/test-models/tests/macro_stock/test_macro_stock.xmile", Xmile, Mdl, Definition, MACRO_INPUT),
-    row("test/test-models/tests/macro_stock/test_macro_stock.xmile", Xmile, Xmile, Definition, MACRO_INPUT),
     row("test/test-models/tests/min_max_1arg/test_min_max_1arg.xmile", Xmile, Mdl, Definition, UNPARSED_EQUATION),
     row("test/test-models/tests/non_negative_all/test_non_negative_all1.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),
     row("test/test-models/tests/non_negative_all/test_non_negative_all2.xmile", Xmile, Mdl, ResultsChange, SHARED_FLOW),

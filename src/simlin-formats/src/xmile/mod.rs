@@ -247,6 +247,16 @@ impl From<datamodel::Project> for File {
                 .any(|v| matches!(v, datamodel::Variable::Flow(f) if f.compat.overflow))
         });
 
+        let dimensions = |v: &datamodel::Variable| match v.get_equation() {
+            Some(
+                datamodel::Equation::ApplyToAll(dimensions, _)
+                | datamodel::Equation::Arrayed(dimensions, ..),
+            ) => dimensions.len(),
+            _ => 0,
+        };
+        let all = project.models.iter().flat_map(|m| m.variables.iter());
+        let most_dimensions = all.map(dimensions).max().unwrap_or(0);
+
         // Partition models: macro-marked models become top-level <macro>
         // siblings of <model>; the rest stay as ordinary <model>s.
         let (macro_models, plain_models): (Vec<_>, Vec<_>) = project
@@ -273,7 +283,9 @@ impl From<datamodel::Project> for File {
         // project contains a macro (Simlin supports neither recursive macros nor
         // option filters, so both attributes are fixed "false"); <uses_conveyor>
         // whenever the project contains a conveyor; <uses_queue> whenever it
-        // contains a queue. Emission is deterministic so the round-trip stays
+        // contains a queue; <uses_arrays> whenever a variable has a dimension,
+        // with how many one has at most; <uses_submodels> whenever there is more
+        // than one model. Emission is deterministic so the round-trip stays
         // byte-stable.
         let mut features: Vec<Feature> = Vec::new();
         if !macros.is_empty() {
@@ -292,6 +304,15 @@ impl From<datamodel::Project> for File {
             features.push(Feature::UsesQueue {
                 overflow: if has_overflow { Some(true) } else { None },
             });
+        }
+        if most_dimensions > 0 {
+            features.push(Feature::UsesArrays {
+                maximum_dimensions: Some(most_dimensions as i64),
+                invalid_index_value: None,
+            });
+        }
+        if plain_models.len() > 1 {
+            features.push(Feature::UsesSubmodels);
         }
         let options = if features.is_empty() {
             None
@@ -574,10 +595,9 @@ impl ToXml<XmlWriter> for Macro {
 impl From<datamodel::Model> for Macro {
     /// Convert a macro-marked `datamodel::Model` into an `xmile::Macro`.
     ///
-    /// The synthesized formal-parameter port variables are excluded from
-    /// `<variables>`: they are reconstructed from the `<parm>`s by
-    /// `Model::new_macro` on re-import, so emitting them in `<variables>` too
-    /// would be redundant and would break round-trip stability.
+    /// A formal parameter's port that `Model::new_macro` makes again from its
+    /// `<parm>` is left out of `<variables>`. One that says more is written: the
+    /// equation Stella gives an input is what the macro is tried out with.
     fn from(model: datamodel::Model) -> Self {
         // A macro model always has a MacroSpec (the partition in
         // `From<datamodel::Project> for File` only routes macro-marked models
@@ -594,13 +614,12 @@ impl From<datamodel::Model> for Macro {
             .map(|p| canonicalize(p).into_owned())
             .collect();
 
-        // Body variables minus the synthesized parameter ports.
-        let body: Vec<Var> = model
-            .variables
-            .into_iter()
-            .filter(|v| !parm_set.contains(canonicalize(v.get_ident()).as_ref()))
-            .map(Var::from)
-            .collect();
+        let is_port = |v: &datamodel::Variable| parm_set.contains(&*canonicalize(v.get_ident()));
+        let (ports, body): (Vec<_>, Vec<_>) = model.variables.into_iter().partition(is_port);
+        let made = datamodel::Model::new_macro(&model.name, &spec.parameters, &[], body.clone());
+        let said = |port: &datamodel::Variable| made.get_variable(port.get_ident()) != Some(port);
+        let ports = ports.into_iter().filter(said);
+        let body: Vec<Var> = body.into_iter().chain(ports).map(Var::from).collect();
 
         let parms: Vec<Parm> = spec
             .parameters
@@ -880,7 +899,8 @@ impl ToXml<XmlWriter> for Header {
         // project contains a macro; its attributes are deterministic fixed
         // "false" since Simlin supports neither recursive macros nor option
         // filters), plus <uses_conveyor> / <uses_queue> re-derived from the
-        // per-stock compat markers, keeping the byte-stable round-trip
+        // per-stock compat markers and <uses_arrays> / <uses_submodels> from the
+        // variables and the models, keeping the byte-stable round-trip
         // stable.
         if let Some(Options {
             features: Some(ref features),
@@ -946,6 +966,14 @@ impl ToXml<XmlWriter> for Feature {
                 }
                 write_tag_empty_with_attrs(writer, "uses_queue", &attrs)
             }
+            Feature::UsesArrays {
+                maximum_dimensions, ..
+            } => {
+                let most = maximum_dimensions.unwrap_or(1).to_string();
+                let attrs = &[("maximum_dimensions", most.as_str())];
+                write_tag_empty_with_attrs(writer, "uses_arrays", attrs)
+            }
+            Feature::UsesSubmodels => write_tag_empty_with_attrs(writer, "uses_submodels", &[]),
             // The other features (including tolerated-and-dropped
             // `Feature::Unknown` options, GH #888) are not emitted by the
             // writer today; the round-trip never produces them because the
