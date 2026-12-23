@@ -19,7 +19,8 @@
 //!    session last read it with `read_model`, so an agent never overwrites
 //!    work it has not seen: a write to something that changed since the read
 //!    is refused, naming it. Who made a variable and its uid are not the
-//!    variable (`changes::same_record`). An edit before any read is refused.
+//!    variable, nor is another spelling of an equation (`changes::is_as_read`).
+//!    An edit before any read is refused.
 //! 3. **The gate.** The edited project is compiled, run and
 //!    judged by a [`GatePolicy`], against the project as it is ([`gate`]):
 //!    its diagnostics, every model's, by the evidence module's identity of a
@@ -69,7 +70,10 @@ use simlin_layout::generate_best_layout as lay_out_whole;
 #[cfg(test)]
 use simlin_layout::generate_layout as lay_out_whole;
 
-use super::changes::{ChangedField, ReadSnapshot, changed_fields, effective_specs, same_record};
+use super::changes::{
+    ChangedField, LoopName, LoopVariables, ReadSnapshot, changed_fields, effective_specs,
+    is_as_read, loop_names, same_record,
+};
 use super::evidence::{Described, DiagnosticIdentity, describe, display_name};
 use super::outline::{IntegrationMethod, dimensions, dt_value, equation_text};
 use super::runs::{RunStore, Unbuilt, build_run};
@@ -85,8 +89,8 @@ pub(crate) const MAX_OPERATIONS: usize = 24;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct EditModelInput {
-    /// What the edit does and why, in a sentence: what the person whose
-    /// model it is reads of it, beside its undo.
+    /// What the edit does and why, in a sentence, for the person whose model
+    /// it is.
     pub summary: String,
     /// The operations, applied in order: each sees the ones before it. At
     /// most 24.
@@ -209,7 +213,8 @@ pub enum EditOperation {
         #[serde(default)]
         description: Option<String>,
     },
-    /// Change the run's start, stop, DT or integration method.
+    /// Change the run's start, stop, DT, integration method or units of time
+    /// (`month`; empty clears them).
     SetSimSpecs {
         #[serde(default)]
         start: Option<f64>,
@@ -219,6 +224,8 @@ pub enum EditOperation {
         dt: Option<f64>,
         #[serde(default)]
         method: Option<IntegrationMethod>,
+        #[serde(default, rename = "timeUnits")]
+        time_units: Option<String>,
     },
     /// Add a dimension with its elements, in order.
     AddDimension { name: String, elements: Vec<String> },
@@ -491,24 +498,6 @@ pub struct EditDiagnostic {
     pub reason: Option<String>,
 }
 
-/// A loop's name, as a model's loop metadata gives it.
-#[derive(Debug, Clone, PartialEq)]
-struct LoopName {
-    name: String,
-    description: String,
-    deleted: bool,
-}
-
-impl From<&datamodel::LoopMetadata> for LoopName {
-    fn from(entry: &datamodel::LoopMetadata) -> LoopName {
-        LoopName {
-            name: entry.name.clone(),
-            description: entry.description.clone(),
-            deleted: entry.deleted,
-        }
-    }
-}
-
 /// A variable's record before and after an edit (none: absent).
 #[derive(Clone)]
 struct VariableChange {
@@ -555,7 +544,8 @@ struct LoopChange {
 /// after (a rename is the old name gone and the new one there); the
 /// project's sim specs and its dimensions as they were, when the edit
 /// changes them; and every
-/// loop name it changes, by its model and its variables' uids. The answer's
+/// loop name it changes, by its model and its variables (a rename of one is
+/// the old loop unnamed and the new one named). The answer's
 /// lines are this in words (`change_lines`). Records compare by
 /// `changes::same_record`. Views and groups are no part of it: a diagram is
 /// nothing an agent reads.
@@ -564,7 +554,7 @@ pub(crate) struct Delta {
     variables: BTreeMap<(String, String), VariableChange>,
     specs: Option<datamodel::SimSpecs>,
     dimensions: Option<Vec<datamodel::Dimension>>,
-    loops: BTreeMap<(String, Vec<i32>), LoopChange>,
+    loops: BTreeMap<(String, LoopVariables), LoopChange>,
 }
 
 /// A model's variables by their canonical names.
@@ -573,19 +563,6 @@ fn by_name(model: &datamodel::Model) -> BTreeMap<String, &Variable> {
         .variables
         .iter()
         .map(|v| (simlin_base::canonicalize(v.get_ident()).into_owned(), v))
-        .collect()
-}
-
-/// A model's loop names by their variables' uids, sorted.
-fn loop_names(model: &datamodel::Model) -> BTreeMap<Vec<i32>, LoopName> {
-    model
-        .loop_metadata
-        .iter()
-        .map(|entry| {
-            let mut uids = entry.uids.clone();
-            uids.sort_unstable();
-            (uids, LoopName::from(entry))
-        })
         .collect()
 }
 
@@ -650,23 +627,18 @@ impl Delta {
                 }
             }
             let (old, new) = (loop_names(was), loop_names(is));
-            let uids: BTreeSet<&Vec<i32>> = old.keys().chain(new.keys()).collect();
-            for uids in uids {
-                let (b, a) = (old.get(uids), new.get(uids));
+            let loops: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+            for variables in loops {
+                let (b, a) = (old.get(variables), new.get(variables));
                 if b != a {
-                    let through = uids
-                        .iter()
-                        .filter_map(|uid| {
-                            is.variables
-                                .iter()
-                                .find(|v| v.get_uid() == Some(*uid))
-                                .map(|v| v.get_ident().to_string())
-                        })
-                        .collect();
+                    let spelled = |name: &String| {
+                        let of = is.get_variable(name).or_else(|| was.get_variable(name));
+                        of.map_or(name.clone(), |v| v.get_ident().to_string())
+                    };
                     delta.loops.insert(
-                        (was.name.clone(), uids.clone()),
+                        (was.name.clone(), variables.clone()),
                         LoopChange {
-                            through,
+                            through: variables.iter().map(spelled).collect(),
                             before: b.cloned(),
                             after: a.cloned(),
                         },
@@ -693,7 +665,7 @@ impl Delta {
             } else {
                 snapshot.record_in(model, name)
             };
-            if !same_record(change.before.as_ref(), read) {
+            if !is_as_read(read, change.before.as_ref()) {
                 stale.push(change.label(model, name, session_model));
             }
         }
@@ -707,13 +679,13 @@ impl Delta {
         {
             stale.push("the dimensions".to_string());
         }
-        for ((model, uids), change) in &self.loops {
+        for ((model, variables), change) in &self.loops {
             // A read holds the loop names of the session's model alone, the
             // only ones an edit names.
             let read = (model == session_model)
-                .then(|| snapshot.loop_named(uids).map(LoopName::from))
+                .then(|| snapshot.loop_name(variables))
                 .flatten();
-            if read != change.before {
+            if read != change.before.as_ref() {
                 stale.push(change.label());
             }
         }
@@ -742,16 +714,9 @@ impl Delta {
         if self.dimensions.is_some() {
             snapshot.absorb_dimensions(&edited.dimensions);
         }
-        for (model, uids) in self.loops.keys() {
-            if model == session_model
-                && let Some(model) = edited.models.iter().find(|m| m.name == *model)
-            {
-                let entry = model.loop_metadata.iter().find(|entry| {
-                    let mut entry_uids = entry.uids.clone();
-                    entry_uids.sort_unstable();
-                    entry_uids == *uids
-                });
-                snapshot.absorb_loop(uids, entry);
+        for ((model, variables), change) in &self.loops {
+            if model == session_model {
+                snapshot.absorb_loop(variables, change.after.as_ref());
             }
         }
     }
@@ -1806,7 +1771,8 @@ impl<'a> Builder<'a> {
                 stop,
                 dt,
                 method,
-            } => self.sim_specs(start, stop, dt, method),
+                time_units,
+            } => self.sim_specs(start, stop, dt, method, time_units),
             EditOperation::AddDimension { name, elements } => {
                 if self.dimension(&name).is_some() {
                     return Err(ToolError::new(format!(
@@ -2029,6 +1995,7 @@ impl<'a> Builder<'a> {
         stop: Option<f64>,
         dt: Option<f64>,
         method: Option<IntegrationMethod>,
+        time_units: Option<String>,
     ) -> Result<(), ToolError> {
         if self.model()?.sim_specs.is_some() {
             return Err(ToolError::new(
@@ -2068,6 +2035,10 @@ impl<'a> Builder<'a> {
                 IntegrationMethod::Rk2 => datamodel::SimMethod::RungeKutta2,
                 IntegrationMethod::Rk4 => datamodel::SimMethod::RungeKutta4,
             };
+        }
+        if let Some(units) = time_units {
+            let units = units.trim();
+            specs.time_units = (!units.is_empty()).then(|| units.to_string());
         }
         simlin_edit::apply_patch(
             &mut self.working,
@@ -3379,8 +3350,13 @@ fn change_lines(
             });
         }
     }
+    // A loop keeps its name when a variable of it is renamed, whose line says so.
+    let was_anothers = |name: &LoopName| {
+        let mut all = delta.loops.values();
+        all.any(|c| c.after.is_none() && c.before.as_ref() == Some(name))
+    };
     for change in delta.loops.values() {
-        if let Some(name) = &change.after {
+        if let Some(name) = change.after.as_ref().filter(|name| !was_anothers(name)) {
             changes.push(ChangeLine {
                 variable: name.name.clone(),
                 action: ChangeAction::LoopNamed,
@@ -3419,6 +3395,14 @@ fn change_lines(
                 "method {} (was {})",
                 method_name(new_specs.sim_method),
                 method_name(old_specs.sim_method)
+            ));
+        }
+        if old_specs.time_units != new_specs.time_units {
+            let named = |units: &Option<String>| units.clone().unwrap_or("none".into());
+            specs.push(format!(
+                "time units {} (was {})",
+                named(&new_specs.time_units),
+                named(&old_specs.time_units)
             ));
         }
         if !specs.is_empty() {

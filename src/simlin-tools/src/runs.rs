@@ -1061,7 +1061,7 @@ fn run_under(
 /// Why no run can be made under `specs`, or `None`: a start, stop or DT that
 /// is no finite number, what both backends refuse (`Specs::refusal`), and a DT
 /// longer than the run, which would take no step past its start.
-pub(crate) fn no_run(specs: &simlin_base::results::Specs) -> Option<String> {
+pub fn no_run(specs: &simlin_base::results::Specs) -> Option<String> {
     let number = simlin_base::results::written;
     let span = specs.stop - specs.start;
     if !(specs.start.is_finite() && specs.stop.is_finite() && specs.dt.is_finite())

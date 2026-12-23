@@ -6,11 +6,8 @@
 //
 //! MCP server binary for Simlin.
 //!
-//! Composes the rmcp `ServerHandler` from `simlin-mcp-core` with a
-//! stateless [`FileSystemAccess`] and the OUT_DIR-substituted resource
-//! content embedded at build time, then hands the result to rmcp's
-//! stdio transport.  Everything reusable lives in the library half of
-//! this crate (see [`simlin_mcp::access`]) or in `simlin-mcp-core`.
+//! Gives the library's [`SimlinMcpServer`] the texts that are embedded at build
+//! time and runs it on rmcp's stdio transport.
 //!
 //! # Usage
 //!
@@ -25,8 +22,7 @@
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use rmcp::{ServiceExt, transport::stdio};
-use simlin_mcp::access::FileSystemAccess;
-use simlin_mcp_core::server::{ResourceContent, SimlinMcpServer};
+use simlin_mcp::server::{ResourceContent, SimlinMcpServer};
 
 /// Instructions content embedded at build time.  `build.rs` substitutes
 /// `{PYSIMLIN_VERSION}` from `pysimlin.version` into the source
@@ -88,7 +84,6 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let server = SimlinMcpServer::new(
-        FileSystemAccess::new(),
         INSTRUCTIONS.to_string(),
         build_resources(),
         env!("CARGO_PKG_VERSION").to_string(),
@@ -106,26 +101,32 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use serde_json::{Value, json};
+    use simlin_base::ast::Expr0;
+    use simlin_base::datamodel::Equation;
+
     const INSTRUCTIONS: &str = include_str!(concat!(env!("OUT_DIR"), "/instructions.md"));
 
-    // mcp-publish-ready.AC4.2: instructions mention core tools and concepts
+    /// The instructions say when to use each tool that there is, and name none that
+    /// there is not.
     #[test]
-    fn instructions_mention_core_tools() {
-        for keyword in ["ReadModel", "EditModel", "CreateModel", ".mdl", "pysimlin"] {
-            assert!(
-                INSTRUCTIONS.contains(keyword),
-                "instructions.md must mention '{keyword}'"
-            );
+    fn the_instructions_are_of_the_tools_there_are() {
+        let tools: Vec<&str> = simlin_mcp::tools::TOOLS.iter().map(|t| &*t.name).collect();
+        for tool in &tools {
+            assert!(INSTRUCTIONS.contains(&format!("`{tool}`")), "{tool}");
         }
-    }
-
-    // mcp-publish-ready.AC4.3: instructions include SetLoopName guidance
-    #[test]
-    fn instructions_include_set_loop_name() {
-        assert!(
-            INSTRUCTIONS.contains("setLoopName"),
-            "instructions.md must mention setLoopName"
-        );
+        let named = INSTRUCTIONS.split('`').skip(1).step_by(2);
+        let is_a_tools = |word: &&str| {
+            let verbs = [
+                "read_", "find_", "run_", "list_", "analyze_", "edit_", "create_", "verify_",
+            ];
+            verbs.iter().any(|verb| word.starts_with(verb))
+        };
+        for word in named.filter(is_a_tools) {
+            assert!(tools.contains(&word), "there is no tool {word}");
+        }
     }
 
     /// What the tag guard does with what `git tag --list` printed.
@@ -232,5 +233,126 @@ mod tests {
             pysimlin_basics.contains(version),
             "pysimlin-basics.md must contain pysimlin version {version} (placeholder may be missing)"
         );
+    }
+
+    /// What `model`, a model in a file named `name`, has wrong with it as an agent is
+    /// told, once it is known to run where that is nothing.
+    fn problems(name: &str, model: &str) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(name);
+        std::fs::write(&path, model).unwrap();
+        let models = simlin_mcp::models::Models::default();
+        let call = |tool: &str| {
+            let arguments = json!({"projectPath": path}).as_object().unwrap().clone();
+            models.call(tool, arguments, &|| false).unwrap()
+        };
+        let read = call("read_model").value;
+        let is_right = read["counts"]["errors"] == 0;
+        assert_eq!(!call("analyze_loops").is_error, is_right);
+        read.get("diagnostics").cloned().unwrap_or_default()
+    }
+
+    /// The texts in backticks in the cells of the tables of a text, by their rows.
+    fn rows_of_code(text: &str) -> impl Iterator<Item = Vec<&str>> {
+        let rows = text.lines().filter(|line| line.starts_with("| `"));
+        rows.map(|row| row.split('`').skip(1).step_by(2).collect())
+    }
+
+    /// The names in equations that stand for a number.
+    fn parameters<'a>(equations: &[&'a str], arrays: &[&str]) -> BTreeSet<&'a str> {
+        let words = equations
+            .iter()
+            .flat_map(|text| text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'));
+        let is_name = |word: &&str| word.starts_with(|c: char| c.is_ascii_lowercase());
+        let names = words.filter(is_name);
+        names.filter(|name| !arrays.contains(name)).collect()
+    }
+
+    /// Every equation of the table of functions simulates, each with its parameters for
+    /// variables: an agent writes what the table says.
+    #[test]
+    fn the_functions_the_instructions_tell_of_simulate() {
+        let table = INSTRUCTIONS.split("## Equation syntax").nth(1).unwrap();
+        let functions = table
+            .lines()
+            .filter(|line| line.starts_with("| `"))
+            .map(|row| row.split('|').nth(1).unwrap());
+        let examples: Vec<&str> = functions
+            .flat_map(|cell| cell.split('`').skip(1).step_by(2))
+            .collect();
+        assert!(examples.len() > 25, "{examples:?}");
+
+        let constants = parameters(&examples, &["array", "dimension"]);
+        let constants = constants
+            .iter()
+            .map(|name| json!({"name": name, "equation": "2"}));
+        let array = json!({"name": "array", "arrayedEquation":
+            {"dimensions": ["dimension"], "equation": "2"}});
+        let equations = examples.iter().enumerate().map(|(i, example)| {
+            let equation = example.replace("(array)", "(array[*])");
+            json!({"name": format!("example_{i}"), "equation": equation})
+        });
+        let project = json!({
+            "name": "examples",
+            "simSpecs": {"startTime": 0, "endTime": 5, "dt": "1", "method": "euler"},
+            "dimensions": [{"name": "dimension", "elements": ["one", "two"]}],
+            "models": [{
+                "name": "main",
+                "auxiliaries": constants.chain([array]).chain(equations).collect::<Vec<_>>(),
+            }],
+        });
+        let problems = problems("examples.sd.json", &project.to_string());
+        assert_eq!(problems, Value::Null);
+    }
+
+    /// Each Vensim equation of the guide's tables opens as the one beside it and
+    /// simulates, and each of those that have none beside them is an error.
+    #[test]
+    fn the_vensim_guide_says_what_becomes_of_each_function() {
+        let guide = include_str!("skills/vensim-equation-syntax.md");
+        let rows: Vec<Vec<&str>> = rows_of_code(guide).collect();
+        let (read, unread): (Vec<_>, Vec<_>) = rows.into_iter().partition(|row| row.len() > 1);
+        assert!(read.len() > 35 && unread.len() > 3, "{read:?} {unread:?}");
+
+        let vensim = |equations: &[&str]| {
+            let names = parameters(equations, &["arr", "one", "table"]);
+            let constants = names.iter().map(|name| format!("{name} = 2 ~~|\n"));
+            let examples = equations.iter().enumerate().map(|(i, equation)| {
+                let over = if equation.contains("arr[") && !equation.contains("Dim!") {
+                    "[Dim]"
+                } else {
+                    ""
+                };
+                format!("example {i}{over} = {equation} ~~|\n")
+            });
+            let of_all = "Dim: one, two ~~|\narr[Dim] = 1, 2 ~~|\ntable((0, 0), (5, 1)) ~~|\n\
+                 INITIAL TIME = 0 ~~|\nFINAL TIME = 5 ~~|\nTIME STEP = 1 ~~|\n\
+                 SAVEPER = 1 ~~|\n";
+            constants.chain(examples).collect::<String>() + of_all
+        };
+        let texts: Vec<&str> = read.iter().map(|row| row[0]).collect();
+        let model = vensim(&texts);
+        assert_eq!(problems("examples.mdl", &model), Value::Null);
+        let project = simlin_formats::open_vensim(&model).unwrap();
+        let canonical = |text: &str| {
+            let equation = Expr0::new(text).unwrap();
+            equation.map(|equation| equation.canonical(&|_| false))
+        };
+        for (i, row) in read.iter().enumerate() {
+            let example = project.models[0].get_variable(&format!("example_{i}"));
+            let (Equation::Scalar(is) | Equation::ApplyToAll(_, is)) =
+                example.unwrap().get_equation().unwrap()
+            else {
+                panic!("{row:?} is of each element");
+            };
+            assert_eq!(canonical(is), canonical(row[1]), "{row:?} is {is}");
+        }
+        for row in unread {
+            let problems = problems("example.mdl", &vensim(&row));
+            assert_eq!(
+                problems[0]["code"], "unknown_builtin",
+                "{row:?}: {problems}"
+            );
+        }
     }
 }

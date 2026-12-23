@@ -461,6 +461,35 @@ fn the_sim_specs_change_as_the_edit_says() {
     );
 }
 
+/// The units of time are stored trimmed, empty text clears them, and what else
+/// the specs have stays.
+#[test]
+fn the_units_of_time_change_as_the_edit_says() {
+    let project = TestProject::new("plain")
+        .with_sim_time(0.0, 20.0, 1.0)
+        .with_time_units("month")
+        .stock("level", "1", &["filling"], &[], None)
+        .flow("filling", "2", None);
+    let mut host = Host::from_test_project(&project);
+    let mut session = Session::new("main");
+    read(&mut host, &mut session);
+    for (given, stored, detail) in [
+        (" month ", Some("month"), None),
+        ("  ", None, Some("time units none (was month)")),
+        ("week", Some("week"), Some("time units week (was none)")),
+    ] {
+        let output = edit(
+            &mut host,
+            &mut session,
+            operations(json!([{"op": "set_sim_specs", "timeUnits": given}])),
+        );
+        let specs = &host.project.sim_specs;
+        assert_eq!(specs.time_units.as_deref(), stored);
+        assert_eq!(specs.stop, 20.0);
+        assert_eq!(output["changes"][0]["detail"].as_str(), detail, "{output}");
+    }
+}
+
 #[test]
 fn an_operation_that_cannot_apply_is_refused_naming_it() {
     let mut host = Host::from_test_project(&inventory());

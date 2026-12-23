@@ -5,7 +5,8 @@
 //! The agent tool surface: the tools an agent uses to read, run, analyze and
 //! edit a model, with their semantics stated once so every host that mounts
 //! them answers alike. libsimlin mounts them for native hosts
-//! (`simlin_tool_session_*`), and pysimlin through it.
+//! (`simlin_tool_session_*`), and pysimlin through it; `simlin-mcp` mounts them
+//! for MCP clients.
 //!
 //! A host calls a tool by name with JSON input through a [`Session`] bound to
 //! one model and gets JSON back ([`ToolOutput`]); [`catalog_json`] describes
@@ -98,7 +99,7 @@ pub use outline::{
     StockOutline, VariableOutline,
 };
 pub use runs::{
-    ListRunsInput, ListRunsOutput, ListedChange, ListedElement, RunListing, SpecsChange,
+    ListRunsInput, ListRunsOutput, ListedChange, ListedElement, RunListing, SpecsChange, no_run,
 };
 pub use series::{
     LeftOut, OmittedElements, Point, ReadBehaviorInput, ReadBehaviorOutput, SeriesCore,

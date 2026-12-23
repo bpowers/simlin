@@ -534,15 +534,6 @@ fn canonicalize_module_references(module: &mut datamodel::Module) {
     }
 }
 
-fn set_uid(var: &mut Variable, uid: Option<i32>) {
-    match var {
-        Variable::Stock(s) => s.uid = uid,
-        Variable::Flow(f) => f.uid = uid,
-        Variable::Aux(a) => a.uid = uid,
-        Variable::Module(m) => m.uid = uid,
-    }
-}
-
 /// The next UID safe to assign in `model`: one past the maximum over both
 /// variable UIDs and view element UIDs.  Considering view UIDs too avoids
 /// collisions when variables lack UIDs but views already carry them (view
@@ -590,7 +581,7 @@ fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
         // View elements reference variables by UID, so preserve the existing
         // UID when the replacement doesn't specify one.
         if variable.get_uid().is_none() {
-            set_uid(&mut variable, model.variables[index].get_uid());
+            *variable.uid_mut() = model.variables[index].get_uid();
         }
         release_from_its_file(&mut variable, &model.variables[index]);
         // An upsert of the variable as it is changes nothing, so the model
@@ -600,11 +591,11 @@ fn upsert_variable(model: &mut datamodel::Model, mut variable: Variable) {
             model.variables.replace(index, variable);
         }
     } else {
-        // New variables created via patch (e.g., from MCP EditModel) may arrive
+        // New variables created via patch (e.g., from the agent tools) may arrive
         // without a UID. Assign one so that SetLoopName can later reference them
         // by UID.
         if variable.get_uid().is_none() {
-            set_uid(&mut variable, Some(next_available_uid(model)));
+            *variable.uid_mut() = Some(next_available_uid(model));
         }
         model.variables.push(variable);
     }
@@ -735,10 +726,9 @@ fn apply_set_loop_name(
         ));
     }
 
-    // ReadModel returns loops with the first variable repeated at the end to
+    // A client may give a loop with its first variable repeated at the end to
     // close the cycle (e.g., ["a", "b", "a"]). Deduplicate before resolving
-    // UIDs so that a client passing the ReadModel output directly doesn't
-    // produce duplicate entries in the sorted UID list.
+    // UIDs so that it doesn't produce duplicate entries in the sorted UID list.
     let mut seen = HashSet::new();
     let unique_vars: Vec<&String> = variables
         .iter()
@@ -767,7 +757,7 @@ fn apply_set_loop_name(
             None => {
                 let minted = next_uid;
                 if let Some(var) = model.variables.get_mut(index) {
-                    set_uid(var, Some(minted));
+                    *var.uid_mut() = Some(minted);
                 }
                 next_uid += 1;
                 minted
@@ -4479,9 +4469,9 @@ mod tests {
 
     #[test]
     fn set_loop_name_with_duplicate_variable_names_deduplicates() {
-        // ReadModel returns loops with the first variable repeated at the end
-        // (e.g., ["population", "births", "population"]). When the client passes
-        // that list directly to SetLoopName, the duplicate must be stripped.
+        // A client may give a loop with the first variable repeated at the end
+        // (e.g., ["population", "births", "population"]): the duplicate must be
+        // stripped.
         let mut project = TestProject::new("test")
             .aux("x", "1", None)
             .aux("y", "x", None)
@@ -4828,7 +4818,7 @@ mod tests {
         let model = project.get_model_mut(model_name).unwrap();
         for (ident, uid) in uids {
             let var = model.get_variable_mut(ident).unwrap();
-            set_uid(var, Some(*uid));
+            *var.uid_mut() = Some(*uid);
         }
     }
 

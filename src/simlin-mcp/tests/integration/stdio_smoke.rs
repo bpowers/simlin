@@ -146,8 +146,8 @@ fn initialize_returns_expected_server_info_and_capabilities() {
         .expect("instructions must be a string");
     assert!(!instructions.is_empty(), "instructions must be non-empty");
     assert!(
-        instructions.contains("ReadModel"),
-        "instructions should mention ReadModel: {instructions:?}"
+        instructions.contains("read_model"),
+        "instructions should mention read_model: {instructions:?}"
     );
 
     // Complete the handshake.
@@ -160,7 +160,6 @@ fn initialize_returns_expected_server_info_and_capabilities() {
         .expect("failed to write initialized notification");
     stdin.flush().expect("flush");
 
-    // tools/list: assert exactly three PascalCase tool names.
     let tools_req = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 2,
@@ -180,8 +179,19 @@ fn initialize_returns_expected_server_info_and_capabilities() {
     tool_names.sort_unstable();
     assert_eq!(
         tool_names,
-        vec!["CreateModel", "EditModel", "ReadModel"],
-        "tools/list must return exactly three PascalCase tool names"
+        [
+            "analyze_loops",
+            "create_model",
+            "edit_model",
+            "find_variables",
+            "list_runs",
+            "read_behavior",
+            "read_model",
+            "read_variables",
+            "run_experiment",
+            "run_tests",
+            "verify_findings",
+        ]
     );
 
     // resources/list: assert exactly four skill URIs.

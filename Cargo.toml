@@ -12,7 +12,6 @@ members = [
     "src/simlin-formats",
     "src/simlin-layout",
     "src/simlin-mcp",
-    "src/simlin-mcp-core",
     "src/simlin-save-check",
     "src/simlin-tests",
     "src/simlin-tools",

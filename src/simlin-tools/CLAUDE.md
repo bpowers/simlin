@@ -1,13 +1,13 @@
 # simlin-tools
 
 The agent tool surface: a session per model that answers an agent's tool calls with JSON.
-It is built on every other engine crate, and libsimlin's `agent_tools` feature is what depends on it.
+It is built on every other engine crate; the MCP server and libsimlin's `agent_tools` feature depend on it.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 
 ## Agent tools
 
 This crate is the agent tool surface ([design plan](/docs/design-plans/2026-09-20-agent-tool-surface.md)): the tools an agent uses to read, run, analyze and edit a model, stated once so every host that mounts them answers alike.
-It is behind the `agent_tools` feature (default on; libsimlin's browser bundle leaves it out). libsimlin mounts them for native hosts (`simlin_tool_session_*`), and pysimlin through it (`simlin.ToolSession`); the plan's hosts phase mounts them in the MCP servers.
+It is behind the `agent_tools` feature (default on; libsimlin's browser bundle leaves it out). libsimlin mounts them for native hosts (`simlin_tool_session_*`), and pysimlin through it (`simlin.ToolSession`); `simlin-mcp` mounts them for MCP clients, over models in files.
 
 - `Session` is one agent's work on one model: `call(Workspace, tool, input_json)` answers a tool with JSON (`ToolOutput`, whose `is_error` marks a refusal for the agent to read and repair; only a tool the catalog does not list is an `Err`).
   A `Workspace` is the project, the host's revision, which must be equal exactly when the contents are, and `waiting`, how the host says other work waits for the call to end: a call checks it between units of its work (`Workspace::yield_point`) and stops with a refusal marked `interrupted` that kept nothing.

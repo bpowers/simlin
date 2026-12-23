@@ -700,6 +700,15 @@ impl Variable {
         }
     }
 
+    pub fn uid_mut(&mut self) -> &mut Option<i32> {
+        match self {
+            Variable::Stock(stock) => &mut stock.uid,
+            Variable::Flow(flow) => &mut flow.uid,
+            Variable::Aux(aux) => &mut aux.uid,
+            Variable::Module(module) => &mut module.uid,
+        }
+    }
+
     pub fn set_ident(&mut self, ident: String) {
         match self {
             Variable::Stock(stock) => stock.ident = ident,

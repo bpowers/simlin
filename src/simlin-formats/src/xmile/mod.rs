@@ -385,9 +385,11 @@ impl From<datamodel::Project> for File {
                     // (cluster vars removed) converts via the ordinary
                     // per-model bridge. Both empty when the project has no
                     // multi-output macros, so non-macro projects are
-                    // unaffected.
+                    // unaffected. A loop can have a variable of a cluster.
+                    let loops = model::named_loops(&m);
                     let (residual, invocations) = model::extract_macro_invocations(m, &macro_specs);
                     let mut xmile_model = Model::from(residual);
+                    xmile_model.loop_metadata = loops;
                     if !invocations.is_empty() {
                         xmile_model.macro_invocations = Some(invocations);
                     }
@@ -530,7 +532,7 @@ pub struct Macro {
 /// additional output ports. Serialized as
 /// `<simlin:additional-outputs names="minval,maxval"/>` -- a comma-separated
 /// `names` attribute in declaration order (mirrors `XmileLoopMetadata`'s
-/// comma-joined `uids_text`). Emitted only when a macro has additional
+/// comma-joined `variables`). Emitted only when a macro has additional
 /// outputs (single-output macros stay standards-clean -- AC4.5).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MacroAdditionalOutputs {
@@ -2069,92 +2071,70 @@ fn test_xmile_roundtrips_data_source() {
     }
 }
 
+/// XMILE has no uids, so a loop is in a file by the names of its variables, and gets the
+/// uids that they are given once it is read. One of a variable the model has not got is
+/// no loop.
 #[test]
-fn test_xmile_roundtrips_loop_metadata() {
-    use simlin_base::datamodel::{Dt, LoopMetadata, SimMethod, SimSpecs};
-    use std::io::BufReader;
-
-    let project = datamodel::Project {
-        name: "test".to_string(),
-        sim_specs: SimSpecs {
-            start: 0.0,
-            stop: 10.0,
-            dt: Dt::Dt(1.0),
-            save_step: None,
-            sim_method: SimMethod::Euler,
-            time_units: None,
-        },
-        dimensions: vec![],
-        units: vec![],
-        models: vec![datamodel::Model {
-            name: "main".to_string(),
-            sim_specs: None,
-            variables: vec![].into(),
-            views: vec![],
-            loop_metadata: vec![
-                LoopMetadata {
-                    uids: vec![1, 2, 3],
-                    deleted: false,
-                    name: "growth loop".to_string(),
-                    // Free text in an attribute: the raw newline is written
-                    // as the XMILE escape and must decode back on read.
-                    description: "a reinforcing loop\nspanning two lines".to_string(),
-                },
-                LoopMetadata {
-                    uids: vec![4, 5],
-                    deleted: true,
-                    name: "decay loop".to_string(),
-                    description: String::new(),
-                },
-            ],
-            groups: vec![],
-            macro_spec: None,
-        }],
-        source: Default::default(),
-        ai_information: None,
+fn a_loop_is_kept_by_the_names_of_its_variables() {
+    let aux = |name: &str, uid: Option<i32>| {
+        datamodel::Variable::Aux(datamodel::Aux {
+            ident: name.to_string(),
+            equation: datamodel::Equation::Scalar("1".to_string()),
+            documentation: String::new(),
+            units: None,
+            gf: None,
+            ai_state: None,
+            uid,
+            compat: datamodel::Compat::default(),
+        })
     };
+    let entry =
+        |uids: &[i32], name: &str, deleted: bool, description: &str| datamodel::LoopMetadata {
+            uids: uids.to_vec(),
+            deleted,
+            name: name.to_string(),
+            description: description.to_string(),
+        };
+    let mut project = simlin_engine::test_common::TestProject::new("test").build_datamodel();
+    project.models[0].variables = vec![
+        aux("a", Some(9)),
+        aux("Birth Rate", Some(5)),
+        aux("cost, net", Some(7)),
+        aux("d", None),
+    ]
+    .into();
+    // Free text in an attribute: a newline is written as the XMILE escape, and a
+    // literal backslash is escaped (section 4.1).
+    let text = "a reinforcing loop\nof two lines; path C:\\new; ends in \\";
+    project.models[0].loop_metadata = vec![
+        entry(&[5, 7], "growth", false, text),
+        entry(&[7, 9], "decay", true, ""),
+        entry(&[5, 42], "of a variable that was deleted", false, ""),
+    ];
 
     let xml = project_to_xmile(&project).unwrap();
     assert!(
-        xml.contains(r#"description="a reinforcing loop\nspanning two lines""#),
+        xml.contains(">Birth_Rate,&quot;cost,_net&quot;</simlin:loop-metadata>"),
         "{xml}"
     );
-    let roundtripped = project_from_reader(&mut BufReader::new(xml.as_bytes())).unwrap();
-
-    assert_eq!(
-        roundtripped.models[0].loop_metadata.len(),
-        2,
-        "loop_metadata must survive XMILE round-trip"
-    );
-    let lm0 = &roundtripped.models[0].loop_metadata[0];
-    assert_eq!(lm0.uids, vec![1, 2, 3]);
-    assert_eq!(lm0.name, "growth loop");
-    assert_eq!(lm0.description, "a reinforcing loop\nspanning two lines");
-    assert!(!lm0.deleted);
-
-    let lm1 = &roundtripped.models[0].loop_metadata[1];
-    assert_eq!(lm1.uids, vec![4, 5]);
-    assert_eq!(lm1.name, "decay loop");
-    assert!(lm1.deleted);
-    assert!(lm1.description.is_empty());
-
-    // The description is free text: a literal `\n` and a trailing backslash
-    // survive (the backslash is escaped on write, spec 4.1), and the second
-    // round trip is byte-stable.
-    let mut project = project;
-    project.models[0].loop_metadata[0].description =
-        "literal \\n stays; path C:\\new; ends in \\".to_string();
-    let xml = project_to_xmile(&project).unwrap();
     assert!(
-        xml.contains(r#"description="literal \\n stays; path C:\\new; ends in \\""#),
+        xml.contains(r#"description="a reinforcing loop\nof two lines; path C:\\new; ends in \\""#),
         "{xml}"
     );
-    let rt = project_from_reader(&mut BufReader::new(xml.as_bytes())).unwrap();
+    let read = |xml: &str| project_from_reader(&mut std::io::BufReader::new(xml.as_bytes()));
+    let again = read(&xml).unwrap();
+    let model = &again.models[0];
+    let uid = |name: &str| model.get_variable(name).unwrap().get_uid();
+    let [a, birth_rate, cost] = ["a", "birth_rate", "cost,_net"].map(|n| uid(n).unwrap());
+    assert_eq!(uid("d"), None);
     assert_eq!(
-        rt.models[0].loop_metadata[0].description,
-        project.models[0].loop_metadata[0].description
+        model.loop_metadata,
+        [
+            entry(&[birth_rate, cost], "growth", false, text),
+            entry(&[cost, a], "decay", true, ""),
+        ]
     );
-    assert_eq!(project_to_xmile(&rt).unwrap(), xml, "byte-stable");
+    assert_eq!(project_to_xmile(&again).unwrap(), xml);
 }
 
 /// The free-text escape pair over every arm of the decoder: `\\` and `\n`

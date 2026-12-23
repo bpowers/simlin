@@ -8,11 +8,11 @@ Every place that maps a path or a byte payload to a model format --
 are how a file becomes loadable but unsavable (or the reverse), so new
 consumers must call these functions rather than re-deriving the mapping.
 
-The suffix table mirrors simlin-mcp-core's ``open::format_for_extension``
+The suffix table mirrors simlin-mcp's ``files::Format::named_by``
 (``.stmx``/``.xmile``/``.xml`` -> XMILE, ``.mdl`` -> Vensim, everything else
 JSON by content) and adds what pysimlin's own readers accept (``.vpm``,
 protobuf suffixes).  JSON payloads are sniffed on
-their top-level key exactly as ``simlin-mcp-core::open::open_project`` does:
+their top-level key exactly as simlin-mcp's ``files::parse`` does:
 ``models`` is native Simlin JSON, ``variables`` is SD-AI JSON.  ``.sd.json``
 is the *write* default for native JSON; on read it is sniffed like any other
 JSON suffix, because SD-AI payloads exist under that suffix too
@@ -25,7 +25,7 @@ protobuf *input*; writing a binary blob under it would mislead).  Saving to
 either raises unless an explicit ``format`` is given.
 
 Known divergence from the other hosts, so nobody re-derives it as a bug:
-simlin-mcp-core recomputes the SD-AI ``relationships`` field on every save
+simlin-mcp recomputes the SD-AI ``relationships`` field on every save
 while pysimlin's SD-AI writer emits what the engine serializes (no
 regenerated relationships) -- a known limitation of the SD-AI write path
 here.  (``.mdl`` is written in place by every host, pysimlin included.)
