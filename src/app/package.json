@@ -60,6 +60,5 @@
     "last 2 Firefox versions",
     "last 1 Safari versions",
     "last 1 ios_saf versions"
-  ],
-  "proxy": "http://localhost:3030"
+  ]
 }

@@ -16,9 +16,7 @@ node_modules
 /.github/
 /src/app/public
 /src/app/build*
-/examples
 /website
-/src/jupyter
 /src/server/public
 /src/server/config
 /src/app/firebase.json

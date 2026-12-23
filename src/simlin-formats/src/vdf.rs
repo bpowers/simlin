@@ -240,7 +240,7 @@ pub fn is_owner_ot_class_code(code: u8) -> bool {
 /// and medium fixtures have one header per dot-prefix view marker, but that 1:1
 /// relationship is not universal -- edited files can retain orphan headers, and
 /// `Ref.vdf`'s nested modules surface sub-group dot names without dedicated
-/// header records. Exposed via [`VdfRecord::is_view_header`].
+/// header records.
 pub const VDF_RECORD_VIEW_HEADER_CLASS: u32 = 138;
 
 /// Size of a VDF section header in bytes (magic + 5 u32 fields).
@@ -428,18 +428,6 @@ impl VdfRecord {
     pub fn has_sentinel(&self) -> bool {
         self.fields[8] == VDF_SENTINEL && self.fields[9] == VDF_SENTINEL
     }
-
-    /// Whether this record is a **view header** marker (`field[1] == 138`).
-    ///
-    /// View header records mark boundaries between Vensim sketch views in
-    /// file order. The run of records between two consecutive view headers
-    /// (or between the file start and the first view header, or between
-    /// the last view header and the end of the record region) corresponds
-    /// to one view's worth of variable records. See
-    /// [`VDF_RECORD_VIEW_HEADER_CLASS`] for the validation evidence.
-    pub fn is_view_header(&self) -> bool {
-        self.fields[1] == VDF_RECORD_VIEW_HEADER_CLASS
-    }
 }
 
 /// Variable-length list entry used by section-5/section-6 decoded streams.
@@ -546,11 +534,6 @@ impl VdfSection4Entry {
     /// High 16 bits of the packed header word.
     pub fn count_hi(&self) -> u16 {
         (self.packed_word >> 16) as u16
-    }
-
-    /// Ref count implied by the packed word.
-    pub fn packed_ref_count(&self) -> usize {
-        self.count_lo() as usize + self.count_hi() as usize
     }
 
     /// Trailing index-like value carried by the entry.
@@ -1206,12 +1189,6 @@ impl VdfFile {
         offset >= self.first_data_block && offset < self.data.len()
     }
 
-    /// Get the string table section (always at section index 1).
-    /// Its field4 value varies across VDF versions (2, 42, etc.).
-    pub fn slot_section(&self) -> Option<&Section> {
-        self.sections.get(1)
-    }
-
     fn section_ref_stream_with_skip(
         &self,
         section_idx: usize,
@@ -1565,17 +1542,6 @@ impl VdfFile {
             });
         }
         Some(out)
-    }
-
-    /// Return the section-6 OT class code for a single OT index.
-    pub fn section6_ot_class_code(&self, ot_index: usize) -> Option<u8> {
-        let codes = self.section6_ot_class_codes()?;
-        codes.get(ot_index).copied()
-    }
-
-    /// Whether the section-6 OT class code marks this OT entry as stock-backed.
-    pub fn section6_ot_is_stock(&self, ot_index: usize) -> Option<bool> {
-        Some(self.section6_ot_class_code(ot_index)? == VDF_SECTION6_OT_CODE_STOCK)
     }
 
     /// Parse section-5 set entries seen in array-heavy files.

@@ -77,6 +77,7 @@ struct Expected {
     from: SaveFormat,
     to: SaveFormat,
     verdict: Verdict,
+    /// For whoever reads the table: no test reads it.
     #[allow(dead_code)]
     cause: Cause,
 }

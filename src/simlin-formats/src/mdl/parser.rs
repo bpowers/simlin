@@ -1335,8 +1335,8 @@ impl<'input, 'tokens> Parser<'input, 'tokens> {
                 // The normalizer has no macro-registry awareness, so a call
                 // site `SSHAPE(a, b : lo, hi)` tokenizes `SSHAPE` as
                 // `Token::Function` (it is an MDL builtin) even though a
-                // `:MACRO: SSHAPE(...)` defined it as a macro (design
-                // macros.AC5.4). No Vensim builtin uses `:` call syntax, so a
+                // `:MACRO: SSHAPE(...)` defined it as a macro.
+                // No Vensim builtin uses `:` call syntax, so a
                 // `:` is unambiguous: parse the output bindings exactly as the
                 // Symbol branch does, and re-tag the call as
                 // `CallKind::Symbol` so the multi-output materializer / macro
@@ -2631,7 +2631,7 @@ mod tests {
     fn test_parse_multi_output_macro_call_whose_name_shadows_a_builtin() {
         use crate::mdl::normalizer::TokenNormalizer;
 
-        // A macro may shadow a builtin (design macros.AC5.4; `:MACRO:`
+        // A macro may shadow a builtin (`:MACRO:`
         // headers parse such names via `expect_symbol_or_function`). The
         // normalizer has no macro-registry awareness, so a *call site*
         // `SSHAPE(...)` tokenizes `SSHAPE` as `Token::Function` (it is an

@@ -96,7 +96,7 @@ function Home(props: HomeProps): React.JSX.Element {
     void getProjects();
   };
 
-  // Mount / unmount effect (formerly componentDidMount / componentWillUnmount).
+  // Mount / unmount effect.
   // The deferred getProjects() is scheduled here, not during render: a render
   // side effect also runs for StrictMode's discarded render-phase instance.
   // The cleanup cancels the pending timer and latches `unmounted` so a fetch

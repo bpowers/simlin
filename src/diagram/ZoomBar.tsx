@@ -52,9 +52,8 @@ function findNext(zoom: number, dir: 'out' | 'in'): number | undefined {
 
 // Memoized: the Editor re-renders on every pan/momentum frame (optimistic view
 // updates replace the controller snapshot wholesale). During a plain pan the
-// `zoom` prop is unchanged and `onChangeZoom` is a stable bound handler, so
-// React.memo restores the old PureComponent shallow-prop bailout and avoids a
-// per-frame re-render. (A pinch-zoom does change `zoom`, which correctly
+// `zoom` prop is unchanged and `onChangeZoom` is a stable handler, so it need
+// not re-render every frame. (A pinch-zoom does change `zoom`, which correctly
 // re-renders.)
 export const ZoomBar = React.memo(function ZoomBar({ zoom: zoomProp, onChangeZoom }: ZoomBarProps): React.ReactElement {
   const handleZoomOut = (): void => {

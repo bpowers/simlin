@@ -49,7 +49,7 @@ use crate::mdl::view::{self, VensimView};
 use std::collections::{HashMap, HashSet};
 
 use crate::import_losses::ImportWarning;
-use simlin_base::datamodel::{Dimension, Project, SimMethod, Unit};
+use simlin_base::datamodel::{Dimension, Project, Unit};
 
 use crate::mdl::ast::{Equation as MdlEquation, MdlItem, SubscriptElement};
 
@@ -91,9 +91,6 @@ pub(crate) struct ConversionContext<'input> {
     equivalence_original_names: HashMap<String, String>,
     /// SimSpecs builder
     sim_specs: SimSpecsBuilder,
-    /// Integration method (to be used in Phase 10 for settings parsing)
-    #[allow(dead_code)]
-    integration_method: SimMethod,
     /// Unit equivalences
     unit_equivs: Vec<Unit>,
     /// Expression formatter
@@ -181,7 +178,6 @@ impl<'input> ConversionContext<'input> {
                 sim_method: Some(settings.integration_method),
                 ..SimSpecsBuilder::default()
             },
-            settings.integration_method,
             settings.unit_equivs,
             views,
             settings.file_aliases,
@@ -199,9 +195,9 @@ impl<'input> ConversionContext<'input> {
     /// `data_provider`, and `formatter` (the macro body defines no dimensions of
     /// its own, and the formatter's subrange-name state must match the parent's
     /// so body-equation formatting is identical). The remaining settings-derived
-    /// inputs (`sim_specs`, `integration_method`, `unit_equivs`, `views`,
-    /// `file_aliases`) are irrelevant to a macro body, which the caller signals
-    /// by passing defaults/empties.
+    /// inputs (`sim_specs`, `unit_equivs`, `views`, `file_aliases`) are
+    /// irrelevant to a macro body, which the caller signals by passing
+    /// defaults/empties.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::mdl::convert) fn new_from_items(
         items: Vec<MdlItem<'input>>,
@@ -209,7 +205,6 @@ impl<'input> ConversionContext<'input> {
         formatter: XmileFormatter,
         data_provider: Option<&'input dyn crate::data_provider::DataProvider>,
         sim_specs: SimSpecsBuilder,
-        integration_method: SimMethod,
         unit_equivs: Vec<Unit>,
         views: Vec<VensimView>,
         file_aliases: HashMap<String, String>,
@@ -223,7 +218,6 @@ impl<'input> ConversionContext<'input> {
             equivalences: HashMap::new(),
             equivalence_original_names: HashMap::new(),
             sim_specs,
-            integration_method,
             unit_equivs,
             formatter,
             synthetic_flows: Vec::new(),
@@ -539,7 +533,7 @@ pub(crate) fn convert_mdl_reporting(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use simlin_base::datamodel::{Dt, Equation, Variable};
+    use simlin_base::datamodel::{Dt, Equation, SimMethod, Variable};
 
     #[test]
     fn test_simple_conversion() {
@@ -1166,7 +1160,7 @@ $font
 
     #[test]
     fn test_macro_imports_as_macro_marked_model() {
-        // macros.AC1.1: a :MACRO: block imports as a macro-marked Model whose
+        // A :MACRO: block imports as a macro-marked Model whose
         // MacroSpec.parameters matches the header input list, with body
         // variables matching the body equations; the "main" model is
         // unaffected and the invocation is preserved as equation text.
@@ -1244,13 +1238,12 @@ macro parameter = 1.1
 
     #[test]
     fn test_macro_with_output_list_imports_additional_outputs() {
-        // macros.AC1.2: a :MACRO: header with a `:` output list imports with
+        // A :MACRO: header with a `:` output list imports with
         // MacroSpec.additional_outputs populated in order; the additional
         // outputs are NOT synthesized as ports (they are body-computed).
         // The macro is defined but not invoked: a multi-output *invocation*
-        // (`y = add3(p, q, r : lo, hi)`) is materialized only in Phase 4, so
-        // exercising it here would trip the Phase-1 text-formatter assertion.
-        // The `:`-header import (additional_outputs) is what AC1.2 verifies.
+        // (`y = add3(p, q, r : lo, hi)`) is `multi_output.rs`' to
+        // materialize, and its tests are in `macro_tests.rs`.
         let mdl = ":MACRO: add3(a, b, c : minval, maxval)
 add3 = a + b + c
 ~ ~|
@@ -1302,7 +1295,7 @@ x = 5
 
     #[test]
     fn test_uninvoked_macro_is_preserved() {
-        // macros.AC1.7: a macro defined but never invoked still imports as a
+        // A macro defined but never invoked still imports as a
         // valid macro-marked model with the correct MacroSpec and ports.
         let mdl = ":MACRO: INIT(value)
 INIT = value
@@ -1404,7 +1397,7 @@ macro parameter = 1.1
 
     #[test]
     fn test_macro_body_dollar_time_translated() {
-        // macros.AC1.5: `$`-suffixed time references in a macro body import as
+        // `$`-suffixed time references in a macro body import as
         // the canonical engine time identifiers (not `Time$` / `TIME STEP$`).
         let mdl = ":MACRO: MYMACRO(input)
 MYMACRO = input * Time$ / TIME STEP$

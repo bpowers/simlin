@@ -203,25 +203,3 @@ export function readFloat64Array(ptr: Ptr, count: number): Float64Array {
   }
   return result;
 }
-
-/**
- * Read a uint16 value from WASM memory.
- * @param ptr Pointer to the uint16
- * @returns The uint16 value
- */
-export function readU16(ptr: Ptr): number {
-  const memory = getMemory();
-  const view = new Uint16Array(memory.buffer, ptr, 1);
-  return view[0];
-}
-
-/**
- * Read a uint32 value from WASM memory.
- * @param ptr Pointer to the uint32
- * @returns The uint32 value
- */
-export function readU32(ptr: Ptr): number {
-  const memory = getMemory();
-  const view = new Uint32Array(memory.buffer, ptr, 1);
-  return view[0];
-}

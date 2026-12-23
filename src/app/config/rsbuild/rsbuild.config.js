@@ -50,10 +50,6 @@ module.exports = mergeRsbuildConfig(
             runtimeChunk: shouldInlineRuntimeChunk ? false : 'single',
             splitChunks: config.optimization?.splitChunks,
           },
-          plugins: [
-            // Add any additional plugins needed for main app
-            // Note: Many webpack plugins are not needed in Rsbuild as they're built-in
-          ],
         });
       },
     },

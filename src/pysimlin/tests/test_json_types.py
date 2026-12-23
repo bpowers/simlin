@@ -293,7 +293,7 @@ class TestJsonRoundtrip:
 
 
 class TestMacroSpecRoundtrip:
-    """Verifies macros.AC1.4 (Python half): a macro-bearing Model with a
+    """The Python half: a macro-bearing Model with a
     populated MacroSpec round-trips losslessly through the json_converter,
     using camelCase keys."""
 

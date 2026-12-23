@@ -13,9 +13,8 @@ interface StatusProps {
 
 // Memoized: the Editor re-renders on every pan/momentum frame (optimistic view
 // updates replace the controller snapshot wholesale), but Status's props are
-// stable during a pan. React.memo restores the old PureComponent shallow-prop
-// bailout so it does not re-render every frame. The Editor's `onClick` is a
-// stable bound handler, so the memo holds.
+// stable during a pan, so it need not re-render every frame. The Editor's
+// `onClick` is a stable handler, so the memo holds.
 // Mirror the theme status tokens (theme.css): success green for a healthy
 // model, error RED -- not the warning orange the dot previously used, which
 // read a hard model error as a soft advisory -- and a medium grey (rather than

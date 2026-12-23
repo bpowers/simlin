@@ -495,7 +495,7 @@ pub struct Parm {
 /// A top-level XMILE `<macro>` element (a sibling of `<model>`). See
 /// `docs/reference/xmile-v1.0.html` §4.8. The XMILE handling is asymmetric:
 /// this type is deserialized via serde derives and serialized via a
-/// hand-written `ToXml` impl (Task 2). `Eq` is deliberately *not* derived --
+/// hand-written `ToXml` impl. `Eq` is deliberately *not* derived --
 /// the `variables`/`sim_specs` fields transitively contain `f64`.
 ///
 /// Deliberately *no* `views` field: the xmutil-emitted `<macro>` carries a
@@ -533,7 +533,7 @@ pub struct Macro {
 /// `<simlin:additional-outputs names="minval,maxval"/>` -- a comma-separated
 /// `names` attribute in declaration order (mirrors `XmileLoopMetadata`'s
 /// comma-joined `variables`). Emitted only when a macro has additional
-/// outputs (single-output macros stay standards-clean -- AC4.5).
+/// outputs (single-output macros stay standards-clean).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct MacroAdditionalOutputs {
     #[serde(rename = "@names", default)]
@@ -583,9 +583,9 @@ impl ToXml<XmlWriter> for Macro {
             write_tag(writer, "doc", doc)?;
         }
 
-        // simlin: additional-outputs extension (Task 3): present only for a
+        // simlin: additional-outputs extension: present only for a
         // multi-output macro. A single-output macro leaves this `None`, so a
-        // single-output-only project stays standards-clean (AC4.5).
+        // single-output-only project stays standards-clean.
         if let Some(ref ao) = self.additional_outputs {
             ao.write_xml(writer)?;
         }
@@ -634,7 +634,7 @@ impl From<datamodel::Model> for Macro {
 
         // The simlin: additional-outputs extension is emitted ONLY for a
         // multi-output macro (non-empty additional_outputs); a single-output
-        // macro stays standards-clean (AC4.5).
+        // macro stays standards-clean.
         let additional_outputs = if spec.additional_outputs.is_empty() {
             None
         } else {
@@ -2197,7 +2197,7 @@ mod macro_tests {
         }
     }
 
-    /// macros.AC1.3: an expression-form `<macro>` (no `<variables>`) imports
+    /// An expression-form `<macro>` (no `<variables>`) imports
     /// as a macro-marked model whose `<eqn>` is normalized into a
     /// macro-named body variable, with synthesized parameter ports.
     #[test]
@@ -2261,7 +2261,7 @@ mod macro_tests {
         }
     }
 
-    /// macros.AC1.3: a `<macro>` with a `<variables>` body imports with the
+    /// A `<macro>` with a `<variables>` body imports with the
     /// `<variables>` as the body and the `<eqn>`-named variable as
     /// `primary_output`.
     #[test]
@@ -2463,7 +2463,7 @@ mod macro_tests {
         }
     }
 
-    /// macros.AC4.2: a single-output macro-marked model serializes to a
+    /// A single-output macro-marked model serializes to a
     /// `<macro name>` element with its `<parm>`s and body, and the
     /// `<uses_macros recursive_macros="false" option_filters="false"/>`
     /// header option is emitted.
@@ -2506,7 +2506,7 @@ mod macro_tests {
         );
     }
 
-    /// macros.AC4.5: a single-output-only macro project exports as
+    /// A single-output-only macro project exports as
     /// standards-clean XMILE with no `simlin:` macro-extension element.
     #[test]
     fn single_output_macro_emits_no_simlin_macro_extension() {
@@ -2527,7 +2527,7 @@ mod macro_tests {
         );
     }
 
-    /// macros.AC4.2: `to_xmile` -> `open_xmile` preserves the macro-marked
+    /// `to_xmile` -> `open_xmile` preserves the macro-marked
     /// model with the same `MacroSpec` and body.
     #[test]
     fn single_output_macro_to_xmile_open_xmile_round_trips() {
@@ -2574,7 +2574,7 @@ mod macro_tests {
     use simlin_base::datamodel::{Module, ModuleReference};
 
     /// A project with a multi-output macro `add3(a,b,c : minval, maxval)` and
-    /// the Phase-4-materialized invocation cluster
+    /// the materialized invocation cluster
     /// `total = add3(in1,in2,in3 : the min, the max)`.
     fn multi_output_macro_project() -> datamodel::Project {
         let macro_model = Model::new_macro(
@@ -2670,7 +2670,7 @@ mod macro_tests {
         mods[0]
     }
 
-    /// macros.AC4.5: a multi-output macro triggers BOTH simlin: extensions
+    /// A multi-output macro triggers BOTH simlin: extensions
     /// (the additional-outputs on the <macro> and the multi-output
     /// invocation), and a single-output project triggers NEITHER.
     #[test]
@@ -2697,7 +2697,7 @@ mod macro_tests {
         assert!(!single.contains("simlin:macro-invocation"));
     }
 
-    /// macros.AC4.2: a multi-output macro project round-trips through the
+    /// A multi-output macro project round-trips through the
     /// simlin: extensions -- same MacroSpec.additional_outputs, same
     /// materialized Variable::Module + binding Aux-es, and a second
     /// serialization is byte-identical.
@@ -2875,7 +2875,7 @@ mod macro_tests {
         assert_eq!(project_to_xmile(&rt2).unwrap(), xml2, "byte-stable");
     }
 
-    /// macros.AC4.4: a multi-output `:`-form `.mdl` survives a cross-format
+    /// A multi-output `:`-form `.mdl` survives a cross-format
     /// conversion `.mdl` -> datamodel -> `.xmile` -> datamodel.
     #[test]
     fn multi_output_cross_format_mdl_to_xmile_round_trips() {

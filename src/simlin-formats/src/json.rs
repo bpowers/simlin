@@ -3229,7 +3229,7 @@ mod tests {
         assert_eq!(json_model3.auxiliaries[0].name, "aux1");
     }
 
-    /// Verifies macros.AC1.4 (JSON half): a macro-bearing `Model` round-trips
+    /// The JSON half: a macro-bearing `Model` round-trips
     /// losslessly through `json::Model` -> `datamodel::Model` -> `json::Model`
     /// -> serialized JSON string -> `json::Model`. Exercises a populated
     /// `MacroSpec` (non-empty `parameters`, non-empty `primary_output`,

@@ -123,19 +123,21 @@ The allowed dependency graph is enforced by `scripts/check-deps.py` reading from
   ^
   |
 @simlin/core
-  ^
+  ^       ^
+  |       |
+  |   @simlin/server
   |
 @simlin/diagram
-  ^       ^         ^
-  |       |         |
-@simlin/app   @simlin/server   simlin-site   @simlin/notebook-widget
+  ^            ^             ^
+  |            |             |
+@simlin/app   simlin-site   @simlin/notebook-widget
 ```
 
 - `@simlin/engine` -> (none)
 - `@simlin/core` -> `@simlin/engine`
 - `@simlin/diagram` -> `@simlin/core`, `@simlin/engine`
 - `@simlin/app` -> `@simlin/core`, `@simlin/diagram`, `@simlin/engine`
-- `@simlin/server` -> `@simlin/core`, `@simlin/diagram`, `@simlin/engine`
+- `@simlin/server` -> `@simlin/core`, `@simlin/engine`
 - `@simlin/notebook-widget` -> `@simlin/diagram`, `@simlin/engine`
 - `simlin-site` -> `@simlin/diagram` (embeds live model diagrams on the website)
 

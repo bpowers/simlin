@@ -560,5 +560,5 @@ tests, hashed snapshot), iterate, commit.
    `group-movement.ts`, `flow-attach.ts` removed; harness fidelity; gesture and
    Editor+engine tests.
 6. Engine import/layout fixes (parallel worktree), merged before the corpus test.
-7. Docs (`LAYOUT.md`, `src/diagram/CLAUDE.md` invariants), browser journey, removal of
+7. Docs (`src/diagram/CLAUDE.md` invariants), browser journey, removal of
    audit scratch files and logs, PR.

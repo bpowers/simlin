@@ -11,6 +11,16 @@ use simlin_base::datamodel::{
     Rect, SimMethod, Stock, StockFlow, Unit, Variable, view_element,
 };
 
+/// `expr` as Vensim writes it, in an equation of `ctx`'s model.
+fn expr0_to_mdl_ctx(expr: &Expr0, ctx: &WriterContext) -> String {
+    expr0_to_mdl_noting(expr, &Lhs::over("", &[]), ctx).0
+}
+
+/// [`expr0_to_mdl_ctx`] where the model has nothing to say of the names.
+fn expr0_to_mdl(expr: &Expr0) -> String {
+    expr0_to_mdl_ctx(expr, &WriterContext::default())
+}
+
 /// Parse XMILE equation text to Expr0, then convert to MDL and assert.
 fn assert_mdl(xmile_eqn: &str, expected_mdl: &str) {
     let ast = Expr0::new(xmile_eqn)
@@ -1367,7 +1377,7 @@ fn module_variable_produces_no_output() {
     assert!(buf.is_empty());
 }
 
-// ---- Phase 4 Task 1: Validation ----
+// ---- Validation ----
 
 pub(super) fn make_project(models: Vec<datamodel::Model>) -> datamodel::Project {
     datamodel::Project {
@@ -1401,7 +1411,7 @@ pub(super) fn make_model(variables: Vec<Variable>) -> datamodel::Model {
 }
 
 /// Build a macro-marked `Model` with a `MacroSpec` and synthesized port
-/// variables, exactly as the MDL importer (Phase 2) produces: each formal
+/// variables, exactly as the MDL importer produces: each formal
 /// parameter is a body `Variable` whose ident equals the parameter name and
 /// whose `compat.can_be_module_input` is `true`. `body` provides the
 /// non-port body equations (e.g. the primary-output equation).
@@ -1512,7 +1522,7 @@ fn project_to_mdl_succeeds_single_model() {
     assert!(mdl.contains("\\\\\\---///"));
 }
 
-// ---- Phase 6 Task 1: :MACRO: block emission ----
+// ---- :MACRO: block emission ----
 
 #[test]
 fn macro_block_emitted_before_main_model_and_control() {
@@ -1698,14 +1708,14 @@ fn multiple_macro_blocks_emitted_in_project_models_order() {
     );
 }
 
-// ---- Phase 6 Task 2: multi-output invocation reconstruction ----
+// ---- multi-output invocation reconstruction ----
 
-/// Build the Phase-4-materialized multi-output cluster for
+/// Build the materialized multi-output cluster for
 /// `<lhs> = <macro>(<args> : <output bindings>)`: an input-only
 /// `Variable::Module` plus a primary-output binding aux and one
 /// additional-output binding aux per `:`-list entry.
 ///
-/// `refs` lets a test control the `datamodel::ModuleReference` order (Phase 4
+/// `refs` lets a test control the `datamodel::ModuleReference` order (the import
 /// does not guarantee it is positional, so reconstruction must match each
 /// `dst`'s post-`.` segment against `MacroSpec.parameters`); the call
 /// arguments themselves ride on `refs.src`.
@@ -1792,7 +1802,7 @@ fn project_to_mdl_rejects_ordinary_module_variable() {
 #[test]
 fn project_to_mdl_accepts_macro_module_variable() {
     // A Variable::Module whose model_name resolves to a macro-marked
-    // model is a Phase-4 materialized macro-module: accepted and
+    // model is a materialized macro-module: accepted and
     // reconstructed as a `:` invocation.
     let spec = datamodel::MacroSpec {
         parameters: vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
@@ -1838,7 +1848,7 @@ fn project_to_mdl_accepts_macro_module_variable() {
 }
 
 /// Shared valid fixture for the malformed-cluster rejection tests: a
-/// well-formed Phase-4 multi-output cluster (`total = add3(in1, in2, in3 :
+/// well-formed multi-output cluster (`total = add3(in1, in2, in3 :
 /// the_min, the_max)`) plus its macro model. Each rejection test breaks
 /// exactly one structural coupling and asserts `project_to_mdl` fails fast
 /// instead of silently dropping the invocation.
@@ -2093,7 +2103,7 @@ fn multi_output_reconstruction_suppresses_module_and_binding_auxes() {
 
 #[test]
 fn multi_output_reconstruction_handles_expression_hoisted_arg() {
-    // Phase 4 hoists an expression-valued argument into its own aux
+    // The import hoists an expression-valued argument into its own aux
     // (`{module}_arg{i}`); that aux is a normal variable and the
     // reconstruction simply references it by name as the argument.
     let spec = datamodel::MacroSpec {
@@ -2140,7 +2150,7 @@ fn multi_output_reconstruction_handles_expression_hoisted_arg() {
     );
 }
 
-// ---- Phase 4 Task 2: Sim spec emission ----
+// ---- Sim spec emission ----
 
 #[test]
 fn sim_specs_emission() {
@@ -2222,7 +2232,7 @@ fn sim_specs_reciprocal_dt() {
     );
 }
 
-// ---- Phase 4 Task 3: Equations section assembly ----
+// ---- Equations section assembly ----
 
 #[test]
 fn equations_section_full_assembly() {
@@ -3072,7 +3082,7 @@ fn compute_control_point_arc_off_center() {
     assert_ne!(cy, 100, "arc control point should be off the straight line");
 }
 
-// ---- Phase 6 Task 1: Settings section ----
+// ---- Settings section ----
 
 #[test]
 fn settings_section_starts_with_marker() {
@@ -3256,7 +3266,7 @@ fn settings_roundtrip_unit_equivalences() {
     assert_eq!(settings.unit_equivs[1].aliases, vec!["Hours", "Hr"]);
 }
 
-// ---- Phase 6 Task 2: Full file assembly ----
+// ---- Full file assembly ----
 
 #[test]
 fn full_assembly_has_all_three_sections() {
@@ -3328,7 +3338,7 @@ fn full_assembly_has_all_three_sections() {
     );
 }
 
-// ---- Phase 6 Task 3: compat wrapper ----
+// ---- compat wrapper ----
 
 #[test]
 fn compat_to_mdl_matches_project_to_mdl() {
@@ -3772,7 +3782,7 @@ fn compat_get_direct_equation_does_not_produce_backslash_escapes() {
     );
 }
 
-// ---- Multi-view split tests (Phase 3, Tasks 1-2) ----
+// ---- Multi-view split tests ----
 
 fn make_view_aux(name: &str, uid: i32) -> ViewElement {
     ViewElement::Aux(view_element::Aux {
@@ -4720,7 +4730,7 @@ fn alias_without_compat_sizes_multiline_ghosted_name() {
     );
 }
 
-// ---- Phase 4 Task 3/4: Equation LHS casing from view element names ----
+// ---- Equation LHS casing from view element names ----
 
 #[test]
 fn build_display_name_map_extracts_view_element_names() {
@@ -4919,7 +4929,7 @@ fn equation_lhs_casing_in_full_project_roundtrip() {
     );
 }
 
-// ---- Phase 5 Subcomponent C: Variable ordering ----
+// ---- Variable ordering ----
 
 #[test]
 fn ungrouped_variables_sorted_alphabetically() {

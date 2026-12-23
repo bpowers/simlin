@@ -382,10 +382,7 @@ probably the right initial approach.
 
 Same issue as variables: `StockFlow.elements` is a `SharedVec<ViewElement>`, a
 positional list.
-For CRDT purposes, it should be keyed by `uid`.
-The existing
-`get_variable_name` method already searches by uid, confirming the
-semantic-map nature.
+For CRDT purposes, it should be keyed by `uid`, which is how the engine already looks elements up.
 
 #### 3. Equation Conflict Semantics (Design Decision Needed)
 
@@ -465,12 +462,7 @@ These improve the codebase independent of CRDT choice:
    Resolving this makes the CRDT layer
    easier to place in the dependency graph.
 
-2. **TypeScript test coverage** (tech-debt item #14): Collaborative editing
-   will need extensive testing of sync scenarios.
-   Starting from near-zero test
-   coverage in app/core makes this harder.
-
-3. **`unwrap()` in libsimlin FFI** (tech-debt item #8): Panicking across FFI ends
+2. **`unwrap()` in libsimlin FFI** (tech-debt item #8): Panicking across FFI ends
    the host's process.
    CRDT integration adds more code paths through the FFI that need proper
    error handling.

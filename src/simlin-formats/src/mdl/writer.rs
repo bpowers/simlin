@@ -2064,23 +2064,7 @@ impl Visitor<String> for MdlPrintVisitor<'_> {
     }
 }
 
-/// Convert an `Expr0` AST to MDL-format equation text, without model context.
-///
-/// Back-compat entry point (re-exported from `mdl/mod.rs`): equivalent to
-/// [`expr0_to_mdl_ctx`] with an empty [`WriterContext`], so wildcard subscripts
-/// fall back to a bare `*` and no identifier shadows a builtin. Production
-/// emission threads a real context via `expr0_to_mdl_ctx`.
-pub fn expr0_to_mdl(expr: &Expr0) -> String {
-    expr0_to_mdl_ctx(expr, &WriterContext::default())
-}
-
-/// Convert an `Expr0` AST to MDL-format equation text using model context for
-/// wildcard-subscript recovery and builtin/variable disambiguation.
-pub fn expr0_to_mdl_ctx(expr: &Expr0, ctx: &WriterContext) -> String {
-    expr0_to_mdl_noting(expr, &Lhs::over("", &[]), ctx).0
-}
-
-/// [`expr0_to_mdl_ctx`] in an equation under `lhs`, with what the text spells
+/// `expr` as Vensim writes it, in an equation under `lhs`, with what the text spells
 /// inexactly.
 fn expr0_to_mdl_noting(expr: &Expr0, lhs: &Lhs<'_>, ctx: &WriterContext) -> (String, Inexact) {
     let mut visitor = MdlPrintVisitor {
@@ -3125,7 +3109,7 @@ impl UngroupedEntry<'_> {
     }
 }
 
-/// The result of detecting Phase-4-materialized multi-output clusters in a
+/// The result of detecting materialized multi-output clusters in a
 /// model: the idents to suppress from normal per-variable emission (each
 /// `Variable::Module` plus its binding auxes) and the reconstructed
 /// `<lhs> = <macro>(...)` entries to emit instead, paired with their LHS
@@ -3148,7 +3132,7 @@ struct MultiOutputReconstruction {
     failed: Vec<String>,
 }
 
-/// Detect every Phase-4-materialized multi-output invocation cluster in
+/// Detect every materialized multi-output invocation cluster in
 /// `model` and reconstruct it into the Vensim `:` call syntax.
 ///
 /// A cluster is a `Variable::Module` whose `model_name` resolves to a
@@ -3157,13 +3141,13 @@ struct MultiOutputReconstruction {
 ///
 /// - **Arguments** are recovered positionally: each `ModuleReference.dst`
 ///   is `"{module_ident}.{param}"`; the bare `{param}` is matched against
-///   `MacroSpec.parameters[i]` to get the call position (Phase 4 does NOT
-///   guarantee `Module.references` is in positional order), and `src` is
+///   `MacroSpec.parameters[i]` to get the call position (nothing
+///   guarantees that `Module.references` is in positional order), and `src` is
 ///   the argument's name. A reference whose param does not appear in the
 ///   spec is skipped defensively.
 /// - **Binding auxes** are the main-model `Variable::Aux`es whose `Scalar`
 ///   equation is exactly `"{module_ident}.{output}"` (an ASCII period --
-///   Phase 4's materialized binding-aux equation text is the datamodel
+///   a materialized binding aux's equation text is the datamodel
 ///   `.` form, not the canonical `·`, since `project_to_mdl` operates on
 ///   datamodel equation strings). The aux reading
 ///   `{module_ident}.{primary_output}` is the LHS variable; the auxes
@@ -3173,7 +3157,7 @@ struct MultiOutputReconstruction {
 ///   <addbind1>, ..., <addbindM>)` plus the standard `~ units ~ doc |`
 ///   trailer, using the primary-output binding aux's units/documentation
 ///   (its `~`-doc is the original invocation's comment, preserved by
-///   Phase 4).
+///   the import).
 ///
 /// A module whose `model_name` is *not* a macro is genuinely none of this
 /// function's business and is skipped silently (ordinary submodules are
@@ -3216,7 +3200,7 @@ fn build_multi_output_reconstructions(
     // alias pair -- not two bindings of the same module). The first-wins
     // choice is retained anyway to intentionally mirror the documented
     // first-wins behavior of `crate::xmile::model::extract_macro_invocations`
-    // (the Phase-5 XMILE sibling path): under aliasing only the
+    // (the XMILE sibling path): under aliasing only the
     // first-encountered aux becomes the binding; any alias stays an
     // ordinary aux that references the regenerated module output by name
     // and still round-trips.
@@ -4856,7 +4840,7 @@ impl MdlWriter {
 
         refuse_what_can_be_two_elements(model, &ctx)?;
 
-        // Reconstruct each Phase-4-materialized multi-output cluster
+        // Reconstruct each materialized multi-output cluster
         // (`<lhs> = <macro>(<args> : <bindings>)`) and collect the idents
         // that must be suppressed from the normal per-variable emission
         // (the Variable::Module plus its binding auxes). The reconstructed

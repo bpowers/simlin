@@ -371,15 +371,6 @@ impl<'input> ConversionContext<'input> {
         }
     }
 
-    /// Resolve an element subscript to its owning dimension.
-    /// Returns the canonical dimension name if found.
-    #[allow(dead_code)]
-    pub(super) fn resolve_element_to_dimension(&self, element: &str) -> Option<&str> {
-        self.element_owners
-            .get(&canonical_name(element))
-            .map(|s| s.as_str())
-    }
-
     /// Get the elements of a dimension, or just the element itself if it's already an element.
     /// Returns (formatted_dimension_name, list_of_elements).
     pub(super) fn expand_subscript(&self, sub_name: &str) -> Option<(String, Vec<String>)> {
@@ -716,21 +707,26 @@ x = 1
         ctx.collect_symbols();
         ctx.build_dimensions().unwrap();
 
+        let owner = |element| {
+            ctx.expand_subscript(element)
+                .map(|(dimension, _)| dimension)
+        };
+
         // Element 'a' should be owned by DimLarge (larger dimension)
         assert_eq!(
-            ctx.resolve_element_to_dimension("a"),
-            Some("dimlarge"),
+            owner("a"),
+            Some("DimLarge".to_string()),
             "Element 'a' should be owned by the larger dimension"
         );
         assert_eq!(
-            ctx.resolve_element_to_dimension("b"),
-            Some("dimlarge"),
+            owner("b"),
+            Some("DimLarge".to_string()),
             "Element 'b' should be owned by the larger dimension"
         );
         // Elements only in DimLarge should still be owned by DimLarge
         assert_eq!(
-            ctx.resolve_element_to_dimension("c"),
-            Some("dimlarge"),
+            owner("c"),
+            Some("DimLarge".to_string()),
             "Element 'c' should be owned by DimLarge"
         );
     }

@@ -126,7 +126,6 @@ impl<'input> ConversionContext<'input> {
             self.formatter.clone(),
             self.data_provider,
             super::types::SimSpecsBuilder::default(),
-            simlin_base::datamodel::SimMethod::default(),
             Vec::new(),
             Vec::new(),
             std::collections::HashMap::new(),

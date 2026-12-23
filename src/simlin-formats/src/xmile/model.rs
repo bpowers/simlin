@@ -135,7 +135,7 @@ pub struct MacroInvocationOutput {
 
 /// Vendor extension recording a Vensim multi-output (`:`-list) macro
 /// invocation. Standard XMILE `<module>` references a `<model>`, not a
-/// `<macro>`, and has no multi-output-call concept, so the Phase-4
+/// `<macro>`, and has no multi-output-call concept, so the
 /// materialized cluster -- an input-only `Variable::Module` plus the LHS
 /// primary-output binding `Aux` and one `Aux` per additional `:`-output --
 /// round-trips through this single element instead of standard
@@ -223,7 +223,7 @@ impl ToXml<XmlWriter> for MacroInvocation {
 
 /// A scalar binding `Aux` reading a module output. The module-output
 /// reference uses an ASCII period at the datamodel layer (the authoritative
-/// Phase-4 Separator convention -- `canonicalize()` converts it to U+00B7
+/// separator convention -- `canonicalize()` converts it to U+00B7
 /// only at compile-time parse).
 fn binding_aux(
     ident: String,
@@ -244,7 +244,7 @@ fn binding_aux(
     })
 }
 
-/// Reconstruct the Phase-4-materialized multi-output invocation cluster from
+/// Reconstruct the materialized multi-output invocation cluster from
 /// a `simlin:macro-invocation` extension: the input-only `Variable::Module`,
 /// the primary-output binding `Aux` (the call-site LHS), and one `Aux` per
 /// additional `:`-output. This is the exact inverse of what the writer extracts
@@ -262,7 +262,7 @@ fn reconstruct_macro_invocation(inv: &MacroInvocation) -> Vec<datamodel::Variabl
         })
         .collect();
 
-    // Lockstep with the Phase-4 materializer
+    // Lockstep with the materializer
     // (`src/simlin-formats/src/mdl/convert/multi_output.rs`): that materializer
     // is the *only* producer of multi-output clusters, and it emits the
     // reconstructed module with default `documentation`/`units`/`compat`
@@ -315,7 +315,7 @@ fn reconstruct_macro_invocation(inv: &MacroInvocation) -> Vec<datamodel::Variabl
     out
 }
 
-/// Extract every Phase-4-materialized multi-output invocation cluster from a
+/// Extract every materialized multi-output invocation cluster from a
 /// `datamodel::Model`, given the project's macro registry
 /// (canonical-macro-model-name -> its `MacroSpec`). Returns the residual
 /// `datamodel::Model` (the cluster variables removed) plus the extracted
@@ -490,7 +490,7 @@ pub struct Model {
     #[serde(rename = "loop-metadata", default)]
     pub loop_metadata: Option<Vec<XmileLoopMetadata>>,
     /// Vendor extension: Vensim multi-output (`:`-list) macro invocations.
-    /// Each records a Phase-4-materialized cluster (an input-only
+    /// Each records a materialized cluster (an input-only
     /// `Variable::Module` + binding `Aux`es) so it round-trips faithfully.
     /// Serde rename uses the local name without prefix (quick-xml strips
     /// namespace prefixes).

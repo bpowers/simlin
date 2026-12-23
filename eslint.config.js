@@ -9,9 +9,6 @@ module.exports = createConfig({
     'lib/',
     'lib.browser/',
     'lib.module/',
-    'src/engine-v2/',
-    'src/system-dynamics-engine/',
-    'src/schemas/',
     // Rust target directories
     'target/',
     // Generated files

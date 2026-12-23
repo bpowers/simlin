@@ -154,15 +154,12 @@ function makeInitialState(): AppState {
 // listener passed to the mocked onAuthStateChanged -- rather than any
 // component-internal hook.
 //
-// Converted from React.PureComponent to a function component. InnerApp takes no
-// render-affecting props ({} in the class), so React.memo would never bail out
-// on anything and is pointless -- a plain function is the right shape. AppState
-// is one useState object with a class-parity merging setState helper.
+// AppState is one useState object with a merging setState helper, so a handler
+// that sets state several times in one turn loses none of it.
 export function InnerApp(): React.JSX.Element {
   const [state, setStateRaw] = React.useState<AppState>(makeInitialState);
 
-  // Class-parity setState: merges a partial patch onto the previous state,
-  // exactly like React.Component's setState.
+  // Merges a partial patch onto the previous state.
   const setState = React.useCallback((patch: Partial<AppState>): void => {
     setStateRaw((prev) => ({ ...prev, ...patch }));
   }, []);
@@ -364,7 +361,7 @@ export function InnerApp(): React.JSX.Element {
     }
   }, [setState, signUserOut]);
 
-  // Mount / unmount effect (formerly componentDidMount / componentWillUnmount).
+  // Mount / unmount effect.
   // React 18 StrictMode (dev) double-invokes the render phase (so a second
   // InnerApp render is performed and discarded -- this effect never runs for
   // it) and, on the committed fiber, runs the mount effect -> its cleanup ->

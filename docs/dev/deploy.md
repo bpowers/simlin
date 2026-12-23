@@ -126,7 +126,7 @@ Keep the canary host authorized only while you are testing it -- leaving stale a
 
 ## What gets uploaded, and what runs on the instance
 
-`gcloud app deploy` uploads the whole repo except `.gcloudignore` entries: `node_modules`, `target/`, `test/`, `/build*`, `scripts/`, `.github/`, `website/`, `examples/`, `src/jupyter/`, `src/app/public`, `src/app/build*`, `src/server/public`, `src/server/config`, `src/app/firebase.json`, and `.app.prod.yaml` itself.
+`gcloud app deploy` uploads the whole repo except `.gcloudignore` entries: `node_modules`, `target/`, `test/`, `/build*`, `scripts/`, `.github/`, `website/`, `src/app/public`, `src/app/build*`, `src/server/public`, `src/server/config`, `src/app/firebase.json`, and `.app.prod.yaml` itself.
 Not excluded, and load-bearing:
 
 - `src/server/lib/`, `src/core/lib/`, `src/engine/lib/`, `src/engine/lib.browser/`, `src/engine/core/libsimlin.wasm` -- the compiled output of `pnpm build`.
@@ -226,7 +226,7 @@ gcloud app versions list --service=default
 gcloud app services set-traffic default --splits=<known-good-version>=1
 ```
 
-Instant, no rebuild -- but **lossy** for any model a user edited via the new app: the new engine writes protobuf fields the old engine doesn't recognize, and the old engine drops them on the next save.
+Instant, no rebuild -- but **lossy** for any model a user has edited since where the newer version writes protobuf fields that the older one does not know: the older one drops them on its next save.
 The Firestore document envelopes (`user`, `project`, `file`, `preview` schemas in `src/server/schemas/`) are unchanged, so the documents themselves stay readable both ways; only the model content inside `File.projectContents` is at risk.
 If GAE no longer holds a good version, roll forward from the deployed commit instead.
 

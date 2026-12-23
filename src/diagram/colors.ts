@@ -15,5 +15,3 @@ export const Dark2 = [
   '#a6761d', // brown
   '#666666', // gray
 ] as const;
-
-export type Dark2Color = (typeof Dark2)[number];

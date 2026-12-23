@@ -2,7 +2,6 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-import { getApps, initializeApp } from 'firebase-admin/app';
 import { Firestore, getFirestore } from 'firebase-admin/firestore';
 
 import { File } from '../schemas/file_pb';
@@ -57,14 +56,6 @@ export class FirestoreDatabase implements Database {
 }
 
 export async function createFirestoreDatabase(_opts: DatabaseOptions): Promise<Database> {
-  // getFirestore() resolves against the default Firebase app and throws
-  // `app/no-app` if none has been initialized. App bootstrap calls
-  // initializeApp() before building the DB, but standalone callers (e.g.
-  // scripts/debug-import.mjs) do not -- so initialize on demand when no app
-  // exists yet.
-  if (getApps().length === 0) {
-    initializeApp();
-  }
   const client = getFirestore();
   const db = new FirestoreDatabase(client);
   await db.init();

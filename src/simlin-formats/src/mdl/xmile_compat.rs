@@ -14,7 +14,7 @@
 use simlin_base::function::Function;
 use std::collections::{HashMap, HashSet};
 
-use crate::mdl::ast::{BinaryOp, CallKind, Expr, LookupTable, Subscript, UnaryOp};
+use crate::mdl::ast::{BinaryOp, CallKind, Expr, Subscript, UnaryOp};
 use crate::mdl::builtins::{eq_lower_space, to_lower_space};
 
 /// Context for per-element equation substitution.
@@ -230,7 +230,7 @@ impl XmileFormatter {
             Expr::App(name, subscripts, args, kind, output_bindings, _) => {
                 debug_assert!(
                     output_bindings.is_empty(),
-                    "multi-output macro invocations must be materialized by the converter before formatting -- see Phase 4"
+                    "multi-output macro invocations must be materialized by the converter (convert/multi_output.rs) before formatting"
                 );
                 self.format_call_ctx(name, subscripts, args, *kind, ctx)
             }
@@ -468,7 +468,7 @@ impl XmileFormatter {
     ) -> String {
         let canonical = to_lower_space(name);
 
-        // Macro-shadowing audit (clearn-residual.AC2.5).
+        // A macro may shadow a builtin that is rewritten here.
         //
         // Some arms below *restructure* a builtin-named call into a different
         // expression at import time (e.g. `PULSE(s, w)` -> a comparison,
@@ -938,12 +938,6 @@ impl XmileFormatter {
         };
 
         format!("{}{}{}", left_str, op_str, right_str)
-    }
-
-    /// Format a lookup table to XMILE graphical function points.
-    #[allow(dead_code)]
-    pub(crate) fn format_lookup_table(&self, table: &LookupTable) -> (Vec<f64>, Vec<f64>) {
-        (table.x_vals.clone(), table.y_vals.clone())
     }
 }
 

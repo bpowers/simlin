@@ -1,4 +1,3 @@
-/model-service/public
 
 /.app.prod.yaml
 
@@ -33,15 +32,10 @@ node_modules
 /coverage
 /test-results
 /playwright-report
-/ui-tests/visual/**/*.png
-!/ui-tests/visual/**/*-expected.png
-!/ui-tests/visual/**/*-visual-*.png
 
 # production
 /build
 /build-component
-/build-rsbuild
-/build-component-rsbuild
 /src/app/build
 /src/app/build-component
 /src/app/test-results
@@ -62,20 +56,15 @@ yarn-error.log*
 /.vscode
 /*.iml
 
-/build-rt
-
 /test/*.js
 
 /lcov.info
 
-/website/.docusaurus
-/website/.cache-loader
 /website/build
 /website/rspress.config.js
 /website/tsconfig.tsbuildinfo
 /website/docs/components/*.js
 
-/src/app/ui-debug.log
 
 # Python virtualenvs and artifacts
 .venv*

@@ -1,14 +1,10 @@
 'use strict';
 
-process.env.BABEL_ENV = 'development';
 process.env.NODE_ENV = 'development';
 
 process.on('unhandledRejection', err => {
   throw err;
 });
-
-// Ensure environment variables are read.
-require('../config/env');
 
 const pc = require('picocolors');
 const { createRsbuild } = require('@rsbuild/core');

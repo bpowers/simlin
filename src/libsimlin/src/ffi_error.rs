@@ -178,16 +178,8 @@ impl SimlinError {
         self
     }
 
-    pub fn clear_message(&mut self) {
-        self.message = None;
-    }
-
     pub fn set_message(&mut self, message: Option<String>) {
         self.message = message.map(sanitize_for_c);
-    }
-
-    pub fn push_detail(&mut self, detail: ErrorDetail) {
-        self.details.push(OwnedDetail::from(detail));
     }
 
     pub fn extend_details<I>(&mut self, details: I)
@@ -265,19 +257,6 @@ impl FfiError {
 
     pub fn with_message(mut self, message: impl Into<String>) -> Self {
         self.message = Some(message.into());
-        self
-    }
-
-    pub fn with_detail(mut self, detail: ErrorDetail) -> Self {
-        self.details.push(detail);
-        self
-    }
-
-    pub fn with_details<I>(mut self, details: I) -> Self
-    where
-        I: IntoIterator<Item = ErrorDetail>,
-    {
-        self.details.extend(details);
         self
     }
 

@@ -27,16 +27,11 @@ off2[DimA] = 0, 1, 2 ~~|
 
 ctl elem[DimA] = VECTOR ELM MAP(x[three], (DimA - 1))
 	~	~	CONTROL, spelled byte-identically to vector.mdl's y: expected
-		3,4,5. Simlin cannot compile this one THROUGH MDL IMPORT -- the
-		importer turns an apply-to-all arrayed equation into per-element
-		slots, where `DimA - 1` has no active dimension to resolve against.
-		The same equation via XMILE gives 3,4,5. Vensim is unaffected; the
-		row is kept because it is the literal ground-truth spelling. |
+		3,4,5. |
 
 ctl elem off[DimA] = VECTOR ELM MAP(x[three], off2[DimA])
 	~	~	CONTROL, same expected 3,4,5, with the offset supplied by a
-		variable so it compiles on both sides. This is the control to read
-		if `ctl elem` errors. |
+		variable. This is the control to read if `ctl elem` errors. |
 
 probe helper elem[DimA,DimB] = VECTOR ELM MAP(helper[A1], off[DimA])
 	~	~	The whole helper addressed from its FIRST element. Base 0 for
@@ -47,8 +42,8 @@ probe helper slice[DimA,DimB] = VECTOR ELM MAP(helper[DimA], off[DimA])
 		If the base comes from the reference, result element (Ai,*) reads
 		helper[i + off[Ai]] and A3 runs off the end -> 1,1,3,3,:NA:,:NA:.
 		If the whole-variable spelling collapses to base 0 it is the same as
-		probe helper elem -> 1,1,2,2,2,2. Simlin prints the latter; nothing
-		in vector.dat covers this spelling. |
+		probe helper elem -> 1,1,2,2,2,2. Simlin prints the
+		former; nothing in vector.dat covers this spelling. |
 
 INITIAL TIME  = 0 ~~|
 FINAL TIME  = 1 ~~|

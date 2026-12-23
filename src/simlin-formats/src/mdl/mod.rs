@@ -134,8 +134,8 @@ pub fn project_to_mdl_with_warnings(project: &Project) -> Result<(String, Vec<Ex
     let model = main_model(project).expect(MAIN_MODEL_EXPECT);
     for var in &model.variables {
         if let Variable::Module(m) = var {
-            // A macro-module instance (Phase 4's materialized multi-output
-            // cluster) is reconstructed into the `:` call syntax by the
+            // A macro-module instance (the cluster that importing a
+            // multi-output invocation makes) is reconstructed into the `:` call syntax by the
             // writer, so it passes this coarse gate. This is only a
             // pre-filter on `model_name`: it cannot see whether the
             // cluster's binding auxes / argument wiring are intact (a

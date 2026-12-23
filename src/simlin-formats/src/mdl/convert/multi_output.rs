@@ -10,8 +10,7 @@
 //! (`total = add3(a, b, c : minv, maxv)`) cannot be expressed as plain text
 //! (a call returns several named values at once), so it is materialized here,
 //! at MDL import, **before** `build_equation` / the XMILE formatter ever sees
-//! it (the formatter has a `debug_assert!(output_bindings.is_empty())` -- see
-//! Phase 4).
+//! it (the formatter has a `debug_assert!(output_bindings.is_empty())`).
 //!
 //! A multi-output call is valid only as the *entire* right-hand side of an
 //! equation -- that is the sole position with a well-defined
@@ -122,7 +121,7 @@ impl<'input> ConversionContext<'input> {
             // here, with an actionable diagnostic; otherwise it would slip
             // past `detect_multi_output_call` (which only matches a
             // whole-RHS `App`) and reach the XMILE formatter, where it
-            // PANICS on the Phase-2 `debug_assert!(output_bindings
+            // PANICS on the `debug_assert!(output_bindings
             // .is_empty())` in a debug build and SILENTLY drops the
             // `:`-list outputs in a release build.
             //
@@ -492,7 +491,7 @@ fn subscripted_lhs_multi_output_call<'a>(eq: &'a MdlEquation<'_>) -> Option<&'a 
 /// lo, hi)`): the inner `App` retains its `output_bindings`. This guard
 /// enforces the whole-RHS-only rule that `detect_multi_output_call`'s doc
 /// describes, turning what would otherwise be a debug-build panic (the
-/// Phase-2 `debug_assert!(output_bindings.is_empty())` in the XMILE
+/// `debug_assert!(output_bindings.is_empty())` in the XMILE
 /// formatter) / release-build silent `:`-output loss into a clean
 /// `ConvertError`.
 ///

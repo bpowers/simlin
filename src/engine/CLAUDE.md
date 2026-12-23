@@ -60,7 +60,6 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 
 - `JsonProjectOperation` is a union type: `SetSimSpecsOp | AddModelOp`.
   The `AddModelOp` (`type: 'addModel'`) creates a new empty model in the project.
-  Type guards `isSetSimSpecs` and `isAddModel` are provided.
 - The engine processes `projectOps` before model-level `ops` in a patch, so `AddModel` can be combined with `upsertModule` in a single patch to atomically create a model and reference it.
 
 ### Generated code

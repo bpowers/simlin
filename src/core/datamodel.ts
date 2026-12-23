@@ -1101,19 +1101,6 @@ export function moduleToJson(mod: Module): JsonModule {
   return result;
 }
 
-function variableToJson(v: Variable): JsonStock | JsonFlow | JsonAuxiliary | JsonModule {
-  switch (v.type) {
-    case 'stock':
-      return stockToJson(v);
-    case 'flow':
-      return flowToJson(v);
-    case 'aux':
-      return auxToJson(v);
-    case 'module':
-      return moduleToJson(v);
-  }
-}
-
 // View types
 
 export type LabelSide = 'top' | 'left' | 'center' | 'bottom' | 'right';
@@ -1249,12 +1236,6 @@ export type NamedViewElement = AuxViewElement | StockViewElement | ModuleViewEle
 
 export function isNamedViewElement(el: ViewElement): el is NamedViewElement {
   return el.type === 'stock' || el.type === 'aux' || el.type === 'module' || el.type === 'flow';
-}
-
-export function viewElementType(
-  element: ViewElement,
-): 'aux' | 'stock' | 'flow' | 'link' | 'module' | 'alias' | 'cloud' | 'group' {
-  return element.type;
 }
 
 // View element fromJson functions
@@ -1735,20 +1716,6 @@ export function loopMetadataFromJson(json: JsonLoopMetadata): LoopMetadata {
   };
 }
 
-export function loopMetadataToJson(lm: LoopMetadata): JsonLoopMetadata {
-  const result: JsonLoopMetadata = {
-    uids: [...lm.uids],
-    name: lm.name,
-  };
-  if (lm.deleted) {
-    result.deleted = lm.deleted;
-  }
-  if (lm.description) {
-    result.description = lm.description;
-  }
-  return result;
-}
-
 // MacroSpec
 
 export interface MacroSpec {
@@ -1763,17 +1730,6 @@ export function macroSpecFromJson(json: JsonMacroSpec): MacroSpec {
     primaryOutput: json.primaryOutput,
     additionalOutputs: json.additionalOutputs ?? [],
   };
-}
-
-export function macroSpecToJson(spec: MacroSpec): JsonMacroSpec {
-  const result: JsonMacroSpec = {
-    parameters: [...spec.parameters],
-    primaryOutput: spec.primaryOutput,
-  };
-  if (spec.additionalOutputs.length > 0) {
-    result.additionalOutputs = [...spec.additionalOutputs];
-  }
-  return result;
 }
 
 // ModelGroup
@@ -1794,23 +1750,6 @@ export function modelGroupFromJson(json: JsonModelGroup): ModelGroup {
     members: json.members ?? [],
     runEnabled: json.runEnabled ?? false,
   };
-}
-
-export function modelGroupToJson(group: ModelGroup): JsonModelGroup {
-  const result: JsonModelGroup = {
-    name: group.name,
-    members: [...group.members],
-  };
-  if (group.doc) {
-    result.doc = group.doc;
-  }
-  if (group.parent) {
-    result.parent = group.parent;
-  }
-  if (group.runEnabled) {
-    result.runEnabled = group.runEnabled;
-  }
-  return result;
 }
 
 // Model
@@ -1844,56 +1783,6 @@ export function modelFromJson(json: JsonModel): Model {
   };
 }
 
-export function modelToJson(model: Model): JsonModel {
-  const stocks: JsonStock[] = [];
-  const flows: JsonFlow[] = [];
-  const auxiliaries: JsonAuxiliary[] = [];
-  const modules: JsonModule[] = [];
-
-  for (const variable of model.variables.values()) {
-    const json = variableToJson(variable);
-    switch (variable.type) {
-      case 'stock':
-        stocks.push(json as JsonStock);
-        break;
-      case 'flow':
-        flows.push(json as JsonFlow);
-        break;
-      case 'aux':
-        auxiliaries.push(json as JsonAuxiliary);
-        break;
-      case 'module':
-        modules.push(json as JsonModule);
-        break;
-    }
-  }
-
-  const result: JsonModel = {
-    name: model.name,
-    stocks,
-    flows,
-    auxiliaries,
-  };
-
-  if (modules.length > 0) {
-    result.modules = modules;
-  }
-  if (model.views.length > 0) {
-    result.views = model.views.map((v: StockFlowView) => stockFlowViewToJson(v));
-  }
-  if (model.loopMetadata.length > 0) {
-    result.loopMetadata = model.loopMetadata.map((lm: LoopMetadata) => loopMetadataToJson(lm));
-  }
-  if (model.groups.length > 0) {
-    result.groups = model.groups.map((g: ModelGroup) => modelGroupToJson(g));
-  }
-  if (model.macroSpec) {
-    result.macroSpec = macroSpecToJson(model.macroSpec);
-  }
-
-  return result;
-}
-
 // Dt
 
 export interface Dt {
@@ -1907,17 +1796,6 @@ export function dtFromJson(dt: string): Dt {
     return { value, isReciprocal: true };
   }
   return { value: parseFloat(dt), isReciprocal: false };
-}
-
-export function dtToJson(dt: Dt): string {
-  if (dt.isReciprocal) {
-    return `1/${dt.value}`;
-  }
-  return String(dt.value);
-}
-
-export function dtDefault(): Dt {
-  return { value: 1, isReciprocal: false };
 }
 
 // SimSpecs
@@ -1944,35 +1822,6 @@ export function simSpecsFromJson(json: JsonSimSpecs): SimSpecs {
   };
 }
 
-export function simSpecsToJson(specs: SimSpecs): JsonSimSpecs {
-  const result: JsonSimSpecs = {
-    startTime: specs.start,
-    endTime: specs.stop,
-    dt: dtToJson(specs.dt),
-  };
-  if (specs.saveStep) {
-    result.saveStep = specs.saveStep.isReciprocal ? 1 / specs.saveStep.value : specs.saveStep.value;
-  }
-  if (specs.simMethod && specs.simMethod !== 'euler') {
-    result.method = specs.simMethod;
-  }
-  if (specs.timeUnits) {
-    result.timeUnits = specs.timeUnits;
-  }
-  return result;
-}
-
-export function simSpecsDefault(): SimSpecs {
-  return {
-    start: 0,
-    stop: 10,
-    dt: dtDefault(),
-    saveStep: undefined,
-    simMethod: 'euler',
-    timeUnits: undefined,
-  };
-}
-
 // Dimension
 
 export interface Dimension {
@@ -1985,16 +1834,6 @@ export function dimensionFromJson(json: JsonDimension): Dimension {
     name: json.name,
     subscripts: json.elements ?? [],
   };
-}
-
-export function dimensionToJson(dim: Dimension): JsonDimension {
-  const result: JsonDimension = {
-    name: dim.name,
-  };
-  if (dim.subscripts.length > 0) {
-    result.elements = [...dim.subscripts];
-  }
-  return result;
 }
 
 // Source
@@ -2021,17 +1860,6 @@ export function sourceFromJson(json: JsonSource): Source {
   };
 }
 
-export function sourceToJson(source: Source): JsonSource {
-  const result: JsonSource = {};
-  if (source.extension) {
-    result.extension = source.extension;
-  }
-  if (source.content) {
-    result.content = source.content;
-  }
-  return result;
-}
-
 // Project
 
 export interface Project {
@@ -2056,21 +1884,6 @@ export function projectFromJson(json: JsonProject): Project {
     hasNoEquations: false,
     source: json.source ? sourceFromJson(json.source) : undefined,
   };
-}
-
-export function projectToJson(project: Project): JsonProject {
-  const result: JsonProject = {
-    name: project.name,
-    simSpecs: simSpecsToJson(project.simSpecs),
-    models: [...project.models.values()].map((m: Model) => modelToJson(m)),
-  };
-  if (project.dimensions.size > 0) {
-    result.dimensions = [...project.dimensions.values()].map((d: Dimension) => dimensionToJson(d));
-  }
-  if (project.source) {
-    result.source = sourceToJson(project.source);
-  }
-  return result;
 }
 
 /**

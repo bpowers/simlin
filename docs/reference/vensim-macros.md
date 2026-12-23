@@ -1,11 +1,7 @@
-# Vensim Macros: Implementation Reference
+# Vensim Macros: Reference
 
-Status: reference document for designing and implementing Vensim macro support in
-`simlin-engine`. The engine currently *parses* `:MACRO:` blocks but discards them
-(`src/simlin-formats/src/mdl/convert/mod.rs:248`). This document collects what a
-Vensim macro is, how it is written, and -- most importantly -- its precise
-runtime semantics, so an implementation design can be grounded in fact rather
-than guesswork.
+What a Vensim macro is, how it is written, and its precise runtime semantics, each with its source.
+Section 8 says what Simlin does with one.
 
 Authoritative sources used (cited inline throughout):
 
@@ -106,9 +102,7 @@ A macro definition is introduced by a `:MACRO:` line and closed by a
   `EXPRESSION MACRO` or `RAMP FROM TO` (both appear in the local fixtures and
   the C-LEARN model). A macro name *may shadow a built-in function name* -- the
   C-LEARN model defines a macro literally named `SSHAPE`, which is also a Vensim
-  built-in; the engine's parser already accommodates this by accepting either a
-  `Symbol` or a `Function` token for the macro name
-  (`src/simlin-formats/src/mdl/parser.rs:521-523`).
+  built-in.
 
 - **Input argument list** -- "any number" of arguments, each "any valid
   unquoted name." Arguments are positional. "The arguments cannot be
@@ -187,10 +181,7 @@ also retrieve (see section 4.5).
 ### 2.4 Placement, ordering, and scope in a `.mdl` file
 
 - A macro definition is a top-level block in the `.mdl` file's equation
-  section, peer to ordinary variable equations and group (`****`) markers. The
-  engine models this directly: the MDL reader produces `MdlItem::Macro` as a
-  sibling of `MdlItem::Equation` and `MdlItem::Group`
-  (`src/simlin-formats/src/mdl/ast.rs:498-506`).
+  section, peer to ordinary variable equations and group (`****`) markers.
 
 - **Ordering rule.** "The macro definition must occur before the macro is
   referenced. This is the only equation ordering rule in the Vensim modeling
@@ -207,8 +198,7 @@ also retrieve (see section 4.5).
   *third-party* tools that produced the fixture (and the SD community's
   expectations) tolerate a trailing definition even though the Vensim manual
   forbids it. Treat the "definition before use" rule as Vensim's stated
-  contract, but be aware real-world files and other tools may not enforce it,
-  and the engine should decide deliberately whether to be strict or lenient.
+  contract, but be aware real-world files and other tools may not enforce it.
 
 - **Multiple macros.** A file may define any number of macros. The fixtures
   `macro_multi_macros/` (two independent macros) and `macro_cross_reference/`
@@ -225,10 +215,7 @@ also retrieve (see section 4.5).
 `:END OF MACRO:` closes the most recently opened `:MACRO:` block. There is no
 nesting of `:MACRO: ... :END OF MACRO:` blocks themselves -- nesting of macros
 is achieved by *calling* one macro from inside another (section 5.5), not by
-lexically embedding one definition inside another. The engine treats an
-unmatched `:END OF MACRO:` and an end-of-file inside an open macro as errors
-(`ReaderError::UnmatchedMacroEnd`, `ReaderError::EofInsideMacro` in
-`src/simlin-formats/src/mdl/reader.rs:27-30`).
+lexically embedding one definition inside another.
 
 ---
 
@@ -302,12 +289,9 @@ the *model's* (the caller's) corresponding variable. This is a Pro/DSS-only
 feature (https://www.vensim.com/documentation/function_changes.html). The `$`
 escape is restricted to *unsubscripted* model variables.
 
-This `$`-suffixed reference is a real, load-bearing piece of syntax that the
-engine's MDL lexer/parser must handle for the C-LEARN hero model -- e.g.
+C-LEARN depends on it, e.g.
 `SAMPLE UNTIL = INTEG( (1-STEP(1,lastTime))*(input-SAMPLE UNTIL)/TIME STEP$,
-initval)`. The implementation must decide how a macro-body `$` reference maps
-onto whatever representation a macro becomes (e.g. an implicit module input
-wired to the caller's `time_step`).
+initval)`.
 
 ### 3.2 Units inside a macro body
 
@@ -337,13 +321,8 @@ macro output = EXPRESSION MACRO(macro input, macro parameter)
 
 (from `test/test-models/tests/macro_expression/test_macro_expression.mdl`). The
 syntax is `MACRONAME(arg1, arg2, ...)` -- syntactically indistinguishable from a
-function call or a lookup invocation. The engine's MDL parser does not even
-recognize it as a macro call at parse time: a multi-argument call on a `Symbol`
-token is parsed as `Expr::App` with `CallKind::Symbol` and described in the AST
-as "unknown function (could be macro or error)"
-(`src/simlin-formats/src/mdl/ast.rs:97,106,127`). Resolution of "is this name a
-macro?" therefore has to happen *after* parsing, against the table of collected
-macro definitions.
+function call or a lookup invocation, so whether a name is a macro is settled
+after parsing, against the macros the file defines.
 
 ### 4.2 Can arguments be arbitrary expressions?
 
@@ -361,20 +340,12 @@ fixtures show:
 - **Arbitrary sub-expressions** -- C-LEARN's macro-function calls receive
   compound expressions (e.g. `STEP(1, lastTime)` is itself nested inside the
   macro body, but at the model level functions-implemented-as-macros such as
-  `SMOOTH`/`DELAY3` routinely receive full expressions as arguments). The MDL
-  grammar both in `xmutil` and in the engine parses macro-call arguments as a
-  general `exprlist` (`xmutil:Vensim/VYacc.y:99`,
-  `src/simlin-formats/src/mdl/parser.rs:528`), so *syntactically* any expression
-  is accepted.
+  `SMOOTH`/`DELAY3` routinely receive full expressions as arguments).
+  `xmutil`'s grammar parses macro-call arguments as a general `exprlist`
+  (`xmutil:Vensim/VYacc.y:99`), so *syntactically* any expression is accepted.
 
-The engine's AST documentation flags the tension: the grammar "parses macro
-arguments as `exprlist`, which allows arbitrary expressions. In valid macros,
-these should be simple variable references"
-(`src/simlin-formats/src/mdl/ast.rs:478-482`). That comment is about the
-*definition header* (where args must be plain names); at the *call site*,
-expression-valued arguments are normal and expected (think `SMOOTH(a + b, t)`).
-This is an important asymmetry: header argument list = plain names only;
-call-site argument list = arbitrary expressions.
+The two argument lists differ: a definition header's holds plain names only, and
+a call's holds arbitrary expressions (think `SMOOTH(a + b, t)`).
 
 ### 4.3 Can a macro call be nested inside a larger expression?
 
@@ -384,17 +355,11 @@ is one operand of a `+` (https://www.vensim.com/documentation/22150.html). Since
 `SMOOTH` is itself a macro, this is direct evidence that a macro invocation can
 appear as a sub-expression of a larger RHS, not only as the entire RHS.
 
-The local fixtures, by contrast, only ever use a macro call as the *entire*
-RHS of `macro output = MACRONAME(...)`. So the engine's existing fixtures do
-not cover the nested-in-expression case, even though Vensim clearly supports it.
-
 ### 4.4 Can the same macro be invoked multiple times?
 
 Yes -- "you can use it any number of times"
 (https://www.vensim.com/documentation/22150.html). Each use is an independent
-expansion (section 5.1). The local fixtures invoke each macro only once;
-multiple-invocation behavior is the headline correctness concern for any
-implementation and is not directly pinned by a local fixture.
+expansion (section 5.1).
 
 ### 4.5 How are multiple outputs accessed at a call site?
 
@@ -425,36 +390,8 @@ return by named binding*: the input list yields the macro-named output assigned
 to the LHS, and the colon-separated output list yields additional model
 variables named by the caller.
 
-### 4.6 Important parser gap: the `:` separator is not handled today
-
-Both `xmutil` and the engine's current MDL parser handle only the *no-output*
-form of the macro header and call. Specifically:
-
-- `xmutil`'s grammar rule for a macro header is
-  `VPTT_macro VPTT_symbol '(' exprlist ')'`
-  (`xmutil:Vensim/VYacc.y:99`), and `exprlist` only
-  permits `,` and `;` as separators (`VYacc.y:203-207`). There is no production
-  that consumes a `:` between an input list and an output list. `xmutil`
-  therefore supports only macros whose sole output is the macro-named variable.
-
-- The engine's MDL parser does the same: `parse_expr_list`
-  (`src/simlin-formats/src/mdl/parser.rs:1361-1399`) continues only on `Comma`
-  or `Semicolon` and stops at a `Colon`. The macro-header parse then calls
-  `expect(TokenKind::RParen, "')'")`
-  (`src/simlin-formats/src/mdl/parser.rs:530`), so a header like
-  `:MACRO: add3(a, b : c)` would fail with an "expected ')'" error at the `:`.
-  (The reader's raw-token scan tracks parentheses and *would* read through a
-  `:` -- `src/simlin-formats/src/mdl/reader.rs:211-227` -- but the structured
-  parser sub-step rejects it.)
-
-  The engine's lexer *does* have a `Colon` token
-  (`src/simlin-formats/src/mdl/lexer.rs:44`), so adding output-list support is a
-  parser change, not a lexer change.
-
-Implication: macros with explicit output lists are (a) discouraged by Vensim,
-(b) absent from every local fixture, and (c) unparseable by both converters
-today. An implementation must decide whether to support them at all; if it
-does, parser work is required on both the header and the call-site grammar.
+`xmutil` reads only macros without an output list: its grammar has no `:` in a
+macro's header or call (`xmutil:Vensim/VYacc.y:99,203-207`).
 
 ---
 
@@ -662,10 +599,7 @@ macro expansion; this case must be validated against Vensim itself if needed.
   (directly or indirectly)") and `option_filters="true|false"` ("Defines option
   filters") (XMILE 1.0 section 2.2.1, and section 4.8: "OPTIONALLY, they can
   also be recursive... In this case, the recursive_macros option must be set to
-  true in the `<uses_macros>` tag"). This is the `recursive_macros` field that
-  the engine's XMILE serde already models: `Feature::UsesMacros {
-  recursive_macros: Option<bool>, option_filters: Option<bool> }`
-  (`src/simlin-formats/src/xmile/mod.rs:510-513`). It is purely a declaration /
+  true in the `<uses_macros>` tag"). It is purely a declaration /
   capability flag in the file header -- it tells a reader "this file contains
   macros that recurse, so don't assume macro expansion terminates by simple
   inlining." It does not itself change macro semantics; it is a hint that naive
@@ -817,25 +751,6 @@ them in via `<includes><include resource="..."/></includes>` inside `<header>`
 (XMILE 1.0 sections 2.10, 2.11). "A vendor may create a common library of
 macros with specific functionality used by all whole-models produced by that
 vendor's software" (XMILE 1.0 section 2.10).
-
-### 6.5 What the engine's XMILE serde currently models
-
-- `xmile::Project` has `#[serde(rename = "macro")] pub macros: Vec<Macro>`
-  (`src/simlin-formats/src/xmile/mod.rs:75-76,244`) -- so the `<macro>` elements
-  are collected at the project level, as the spec requires.
-- `xmile::Macro` is a **stub**: the struct body is literally `// TODO`
-  (`src/simlin-formats/src/xmile/mod.rs:334-338`). No `name`, no `<parm>`, no
-  `<eqn>`, no `<variables>`. So XMILE macro contents are currently *parsed into
-  an empty struct and effectively dropped*, even though the count of macros is
-  preserved.
-- `Feature::UsesMacros { recursive_macros: Option<bool>, option_filters:
-  Option<bool> }` (`src/simlin-formats/src/xmile/mod.rs:510-513`) models the
-  header `<uses_macros>` declaration faithfully.
-
-So on the XMILE side, implementing macros means (at minimum) fleshing out
-`xmile::Macro` to carry `name`, `parm`s, `eqn`, `variables`, and optionally
-`sim_specs`/`views`/`namespace`, and then giving it meaning in the
-datamodel/compiler.
 
 ---
 
@@ -993,203 +908,30 @@ by its underscored name.
 - It does **not** carry `<sim_specs>` on the macro (Vensim `:MACRO:` syntax has
   no per-macro sim specs to begin with; that is an XMILE-only feature).
 
-### 7.5 What the engine's *native* MDL parser does today
-
-The engine's pure-Rust MDL parser (`src/simlin-formats/src/mdl/`) *parses*
-macros into a `MacroDef { name, args: Vec<Expr>, equations: Vec<FullEquation>,
-loc }`
-(`src/simlin-formats/src/mdl/ast.rs:483-493`), assembled by the reader's
-`MacroState` machine (`src/simlin-formats/src/mdl/reader.rs:59-70,300-330`). But
-the AST-to-datamodel conversion **discards** it: `MdlItem::Macro(_)` is matched
-and ignored (`src/simlin-formats/src/mdl/convert/mod.rs:248`, with a test
-`test_mdl_group_variables_after_macro` at `convert/mod.rs:616` that only checks
-the macro doesn't corrupt *group* membership). The engine's own MDL parser
-CLAUDE.md lists this as a known gap: "Macro expansion/inlining (parsing
-complete, conversion not implemented). C-LEARN model requires this to
-simulate" (`src/simlin-formats/src/mdl/CLAUDE.md`). So the implementation task,
-on the Vensim-import side, is *conversion*, not parsing.
-
 ---
 
-## 8. Implications for implementation
+## 8. What Simlin does with a macro
 
-This section lays out -- *neutrally* -- the evidence bearing on one candidate
-representation: **modeling a Vensim macro as a reusable sub-model (module),
-instantiated once per call site, with the macro's input arguments wired as
-module inputs and its output(s) read by auxiliary variables.** It does not pick
-a design; it catalogs which facts make that mapping clean and which make it
-hard.
+A macro is a model of the project that carries a `MacroSpec`: its parameters, its output, and its additional outputs.
+Both readers make it with `Model::new_macro`: `src/simlin-formats/src/mdl/convert/` from a `:MACRO:` block, `src/simlin-formats/src/xmile/mod.rs` from a `<macro>`.
+A call stays equation text, and the compiler gives each call its own copy of the body, stocks included.
 
-### 8.1 Facts that fit a "module instantiated per call site" mapping well
-
-- **The macro body already *is* a little model.** XMILE says so directly:
-  macros with variables "are, in fact, independent models that run to
-  completion each time they are invoked" (XMILE 1.0 section 3.6.1), and
-  `xmutil` literally renders the macro body with the *same code path* it uses
-  for the main model (`generateModelAsSectors`,
-  `XMILEGenerator.cpp:76`). A module/sub-model is the natural home for "a
-  variable block that looks like a model."
-
-- **Per-invocation state is exactly module-instance semantics.** The XMILE
-  requirement that "any stocks that are defined within a macro MUST have their
-  own instances for each use of that macro and these instances MUST persist
-  across the length of the simulation" (XMILE 1.0 section 4.8.2) is precisely
-  what a module instance gives you: each instantiation has its own stock
-  storage that persists for the run. The `macro_stock` fixture's expected
-  trajectory confirms the runtime behavior a module instance would have to
-  reproduce.
-
-- **Locality maps onto a module namespace.** Macro-internal names are local and
-  cannot conflict with the model or other macros
-  (https://www.vensim.com/documentation/22150.html, XMILE 1.0 section 3.6.1) --
-  the same isolation a module/sub-model namespace provides. `xmutil` already
-  enforces this with a per-macro symbol table
-  (`VensimParse.cpp:679-694`).
-
-- **Positional input binding maps onto module inputs.** Arguments bind by
-  position (XMILE 1.0 section 4.8); a module with an ordered input port list is
-  the same shape. The macro's primary output (the macro-named variable) is a
-  designated output of the module that the call-site LHS reads.
-
-- **Definition/parsing is done.** Both `xmutil` and the engine's native parser
-  already capture the macro's name, ordered parameter list, and body equations
-  (`MacroDef` / `MacroFunction`). The XMILE serde already collects `<macro>`
-  elements into `project.macros`. The hard part left is *instantiation +
-  wiring*, not lexing.
-
-- **The `recursive_macros` flag already has a home.** The engine's XMILE serde
-  models `Feature::UsesMacros { recursive_macros, option_filters }`
-  (`xmile/mod.rs:510-513`), so a design can detect "this file claims recursive
-  macros" up front and choose a strategy.
-
-### 8.2 Facts that make the mapping hard or that need explicit decisions
-
-- **Multiple call sites of the same macro.** A module typically has a single
-  declared instance with a name; a macro can be called arbitrarily many times
-  (https://www.vensim.com/documentation/22150.html), each needing its *own*
-  instance with its *own* stock storage and its *own* expanded variable names.
-  Vensim's own answer is name-mangling: expanded variables are wrapped in
-  `#...#` and prefixed by the call-site LHS variable name -- the post-5.8 form
-  is `#lhs>macroname>macrovar#` (e.g. `#smoothed income>smooth#`)
-  (https://www.vensim.com/documentation/macros.html,
-  https://www.vensim.com/documentation/version_5_8___-___.html). Any
-  module-instantiation design has to synthesize one instance (and a unique
-  instance name) per call site, and decide how those instances are named and
-  surfaced.
-
-- **Macros nested inside larger expressions.** Vensim allows
-  `diddle = daddle + SMOOTH(tadum, 20)` -- the macro call is a *sub-expression*
-  (https://www.vensim.com/documentation/22150.html). A module instance produces
-  a *variable*, not an expression value, so a nested call has to be lifted: the
-  call site must be rewritten to introduce a synthesized variable that reads
-  the instance's output, and the original expression must reference that
-  synthesized variable. (This is the same shape as the engine's existing
-  builtins handling, e.g. `PREVIOUS`/`INIT` desugaring through synthesized
-  helper auxes -- see `simlin-engine`'s `builtins_visitor.rs` -- so there is
-  precedent, but it is non-trivial work.) The local fixtures never exercise
-  the nested case, so there is no ground-truth output for it.
-
-- **Expression-valued arguments.** Call-site arguments can be arbitrary
-  expressions (`SMOOTH(a + b, t)`; section 4.2). A module input port is fed by
-  *a variable* or an expression-input; the design must decide whether to (a)
-  pass an expression directly as a module input, or (b) synthesize a helper aux
-  per non-trivial argument and wire that. Either is workable; it must be
-  chosen. Note the asymmetry: *definition*-header parameters are plain names,
-  but *call-site* arguments are full expressions.
-
-- **Multiple outputs (the `:` output list).** Vensim's discouraged-but-legal
-  output list (`add3(... : minval, maxval)`) returns extra named variables to
-  the caller (section 4.5). Neither converter parses it today (section 4.6). A
-  module can have multiple outputs, so the *representation* is fine, but: the
-  parser must be extended (header *and* call site), and the call-site binding
-  semantics ("the caller names these; they become model variables") must be
-  implemented. Given Vensim discourages it and no fixture uses it, an
-  implementation could legitimately defer or reject this -- but that is a
-  decision to make explicitly.
-
-- **Per-instance stock state vs. how the engine instantiates modules.** The
-  design has to confirm that the engine's module mechanism actually gives each
-  instance independent, persistent stock storage (the XMILE MUST in section
-  4.8.2) and independent initialization. If module instances currently share
-  any storage or are deduplicated, that breaks macros with stocks.
-
-- **The `$` model-variable escape.** Macro bodies reach `Time$`, `TIME STEP$`,
-  etc. -- references *out* of the macro to the caller's control variables
-  (section 3.1), and this is load-bearing for the C-LEARN hero model. A module
-  is normally a closed namespace fed only through its input ports. The design
-  must decide how a `$` reference becomes an (implicit) module input wired to
-  the caller's `time`/`time_step`/etc. -- and remember it is restricted to
-  *unsubscripted* model variables.
-
-- **Subscript inheritance from the call-site LHS.** Vensim macro bodies are
-  authored as scalar; on expansion every created variable inherits the
-  subscripts of the call-site LHS
-  (https://www.vensim.com/documentation/macros.html). A module instantiation
-  design must replicate "stamp the call-site LHS's dimensions onto the whole
-  instance" -- which is a different operation from the usual "module has its
-  own fixed dimensions." (XMILE diverges here -- it allows arrays *in* the
-  macro body -- so the design must also decide which semantics to honor for
-  XMILE-sourced vs. Vensim-sourced macros.) No local fixture covers arrayed
-  macros, so this path is unverified by the test corpus.
-
-- **Recursion.** XMILE permits self-recursive and mutually-recursive macros
-  (section 5.7); a per-call-site *inline instantiation* strategy does not
-  terminate for a genuinely recursive macro. The `recursive_macros` flag is the
-  warning sign. Vensim's standard `:MACRO:` syntax cannot express direct
-  self-recursion ("definition before use" + the macro name not being defined in
-  its own body), so for the *Vensim-import* path this may be a non-issue in
-  practice -- but an XMILE-import path, or a strict reading, has to decide what
-  to do (support bounded recursion, reject, etc.). XMILE's own hint is that
-  *tail*-recursive macros can be turned into loops (section 4.8.1).
-
-- **Definition-order rule.** Vensim's "definition must precede use" is the only
-  ordering rule in the language (https://www.vensim.com/documentation/22145.html),
-  yet the local `macro_trailing_definition` fixture deliberately violates it and
-  is still treated as a valid, simulating model. The implementation must decide
-  whether to enforce Vensim's stated rule (and error on trailing definitions)
-  or be lenient (collect all macro definitions before resolving any call,
-  regardless of order). The engine's parser already collects all top-level
-  items before conversion, so leniency is the lower-effort path -- but it is a
-  conscious deviation from Vensim's documented contract.
-
-- **Mismatch between XMILE `<macro>` and a module.** An XMILE `<macro>` can
-  carry its *own* `<sim_specs>` (its own `start`/`stop`/`dt`/`method`, possibly
-  parameterized by arguments) and "run to completion each time it is invoked"
-  (XMILE 1.0 sections 3.6.1, 4.8, 4.8.3). That is *not* how a normal sub-model/
-  module behaves -- a module steps in lockstep with its parent. A macro with
-  its own sim specs is closer to "call a whole nested simulation per time
-  step." The local Vensim fixtures never hit this (Vensim `:MACRO:` has no
-  per-macro sim specs), but an XMILE-import path or a faithful XMILE-export
-  would have to confront it. For the *Vensim* hero use case this can likely be
-  ignored; for full XMILE-macro support it cannot.
-
-### 8.3 Summary of where the corpus does and does not give ground truth
-
-| Macro feature | Pinned by a local fixture? |
+| What a file can say | What Simlin does |
 | --- | --- |
-| Stockless macro, single call, scalar | Yes -- `macro_expression`, `macro_multi_expression` |
-| Stock-bearing macro, single call, scalar | Yes -- `macro_stock` (full 11-step trajectory) |
-| Multiple distinct macros in one file | Yes -- `macro_multi_macros`, `macro_cross_reference` |
-| One macro calling another (nesting) | Yes -- `macro_cross_reference` |
-| Macro defined *after* use | Yes -- `macro_trailing_definition` (and treated as valid) |
-| Same macro invoked at multiple call sites | No |
-| Macro call nested inside a larger expression | No |
-| Expression-valued call arguments | No (fixtures pass only plain identifiers) |
-| `:`-separated output list (multiple outputs) | No (and unparseable today) |
-| Subscripted / arrayed macros | No |
-| `$` model-variable escape (`Time$`, `TIME STEP$`) | Not in `macro_*` fixtures, but used by the C-LEARN hero model |
-| Recursive macro | No |
-| Per-macro `<sim_specs>` (XMILE) | No |
+| Several calls of one macro, a call inside a larger expression, expressions as arguments | Each call has its own values and stocks |
+| A call for each element of a subscript | Each element is a call of its own |
+| A definition after its use | Read as if it came first, which Vensim's manual forbids (section 2.4) |
+| A macro named like a built-in function | The macro is called |
+| `Time$`, `TIME STEP$`, `INITIAL TIME$`, `FINAL TIME$` | The run's own clock names |
+| `$` after any other name | Refused, though Vensim allows any unsubscripted variable (section 3.1) |
+| An output list, the call being the whole right-hand side | The call becomes a module and one auxiliary per output (`mdl/convert/multi_output.rs`); a save to Vensim writes the call again |
+| A call with an output list inside a larger expression | Refused |
+| A macro that calls itself, directly or through another | Refused: each call has its own copy of the body, so there would be no end of copies. XMILE allows it (section 5.7) |
+| A `<macro>` with its own `<sim_specs>` | Refused: a call runs in step with its caller, not as a run of its own at each step (section 6) |
 
-The C-LEARN hero model (`test/xmutil_test_models/C-LEARN v77 for Vensim.mdl`)
-defines four macros -- `SAMPLE UNTIL` (contains a stock and uses `TIME STEP$`),
-`SSHAPE` (stockless, two body equations, *shadows a built-in name*),
-`RAMP FROM TO` (stockless, five parameters, six internal auxes, uses `Time$`
-and `TIME STEP$`), and `INIT` (stockless, wraps `INITIAL`) -- so it stresses
-multi-equation bodies, the `$` escape, a stock-in-macro, and a builtin-shadowing
-name, but (as written) it invokes each macro in a relatively simple way. It is
-the realistic target; the table above shows which of its features have
-*isolated* fixture coverage and which do not.
+The tests are the `macro` ones in `src/simlin-tests/tests/integration/simulate.rs`, `src/simlin-formats/src/mdl/convert/macro_tests.rs` and `src/simlin-formats/src/xmile/mod.rs`, and `src/simlin-compiler/src/tests/models.rs` for calls without end.
+
+Of the fixtures in `test/test-models/tests/`, `macro_multi_output`, `macro_arrayed` and the `macro_clearn_*` ones have expected values worked out by hand, not by Vensim.
 
 ---
 
@@ -1215,9 +957,7 @@ the realistic target; the table above shows which of its features have
   Vensim's position is, at best, implied.
 
 - **How Vensim resolves a macro name that shadows a built-in at a *call site*.**
-  C-LEARN names a macro `SSHAPE`, which is also a Vensim built-in. The engine's
-  parser disambiguates the *definition header* (accepts a `Function` token as
-  the macro name). What is not pinned by an authoritative source is the
+  C-LEARN names a macro `SSHAPE`, which is also a Vensim built-in. What is not pinned by an authoritative source is the
   precedence rule at the *call site* once such a macro is in scope -- does the
   user macro shadow the built-in for the rest of the file? The "definition
   before use" rule and the per-file macro table strongly imply yes, but it is

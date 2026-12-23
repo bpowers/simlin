@@ -12,7 +12,6 @@ export type SimlinSimPtr = number;
 export type SimlinErrorPtr = number;
 export type SimlinLoopsPtr = number;
 export type SimlinLinksPtr = number;
-export type SimlinErrorDetailPtr = number;
 
 // Error codes for the C API
 export enum SimlinErrorCode {
