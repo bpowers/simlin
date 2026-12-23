@@ -884,7 +884,6 @@ warning unit_mismatch main.recovering at 0..19: the equation computes to units '
 == test/test-models/samples/SIR/SIR_legacy.stmx
 warning unit_mismatch main.recovering at 0..19: the equation computes to units 'person/day', but the variable's specified units are 'person/time'
 == test/test-models/samples/Workforce/workforce.mdl
-warning unit_mismatch main.departure at 0..24: the equation computes to units 'person', but the variable's specified units are 'person/week'
 warning unit_mismatch main.expert_task_completion at 0..54: the equation computes to units '1/week', but the variable's specified units are 'tasks/week'
 warning unit_mismatch main.expert-hours_spent_on_rookie_supervision_per_week at 0..59: the equation computes to units 'hour*person', but the variable's specified units are 'hour*person/week'
 warning unit_mismatch main.rookie_task_completion at 0..54: the equation computes to units '1/week', but the variable's specified units are 'tasks/week'
@@ -906,7 +905,6 @@ warning save_step_off_the_step_grid : the save step 0.1 is not a whole number of
 warning unit_mismatch main.angular_component_of_gravity at 0..40: the equation computes to units 'kilograms*meters*radians/second^2', but the variable's specified units are 'kilograms*meters/second^2'
 warning unit_mismatch main.change_in_angular_position at 0..16: the equation computes to units 'kilograms*meters/kilogram/meter/second', but elsewhere in the model it has 'radians/second'
 warning unit_mismatch main.force_of_gravity at 0..46: the equation computes to units 'kilogram*meters/second^2', but the variable's specified units are 'kilograms*meters/second^2'
-warning unit_mismatch main.torque at 0..90: the terms of a difference should have the same units, but have 'kilograms*meter*meters/second^2' and 'kilograms*meters/kilogram/meter/second'
 == test/test-models/samples/teacup/teacup.stmx
 warning unit_mismatch main.heat_loss_to_room at 1..57: the equation computes to units 'degrees/minutes', but the variable's specified units are 'degrees/time'
 == test/test-models/samples/teacup/teacup_legacy.stmx
@@ -1043,7 +1041,6 @@ warning missing_element_equation main.my_var[b]: it has no equation for 'b', and
 == test/test-models/tests/smooth/test_smooth.mdl
 error not_simulatable main.smooth_n_output at 0..60: SMTHN's order has to be a number
 == test/test-models/tests/smooth_and_stock/test_smooth_and_stock.mdl
-warning unit_mismatch main.smoothed_input at 0..28: the equation computes to units 'issues', but the variable's specified units are 'dmnl'
 warning unit_mismatch main.smoothed_input at 13..27: the argument 'delay_time' of smth1 has units 'meetings', but smth1 needs 'minute'
 == test/test-models/tests/smooth_and_stock/test_smooth_and_stock.stmx
 warning unit_mismatch main.saveper at 0..9: the equation computes to units 'month', but the variable's specified units are 'minute'
