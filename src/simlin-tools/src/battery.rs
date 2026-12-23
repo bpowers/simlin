@@ -2094,10 +2094,9 @@ fn beyond(value: f64, high: f64) -> f64 {
     if high > value { high } else { value }
 }
 
-/// The builtin `name` calls, by its canonical name (`BuiltinSig::by_name`,
-/// which knows the aliases).
+/// The builtin `name` calls, by the first of its names (`Function::meaning`).
 fn builtin_called(name: &str) -> Option<&'static str> {
-    simlin_base::builtins::BuiltinSig::by_name(&name.to_lowercase()).map(|sig| sig.name)
+    simlin_base::function::Function::named(name).map(|f| f.meaning().name())
 }
 
 /// The variable `expr` is a bare reference to.

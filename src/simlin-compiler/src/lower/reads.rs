@@ -12,13 +12,14 @@
 
 use super::models::{ModelVar, VarKind};
 use super::{Lower, library};
-use crate::dims::{DimId, NONE, Pairing};
 use crate::finding::Limits;
-use crate::function::Function;
 use crate::ir::Axis;
-use crate::names::{HIDDEN, Map, PATH, Sym};
-use crate::parse::{List, Node, NodeId, names_in, parse};
+use crate::names::HIDDEN;
 use crate::project::{ConveyorOption, Kind, Project, Spread};
+use simlin_base::dimensions::{DimId, NONE, Pairing};
+use simlin_base::function::Function;
+use simlin_base::names::{Map, PATH, Sym};
+use simlin_base::parse::{List, Node, NodeId, names_in, parse};
 
 /// What a variable reads.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -370,7 +371,11 @@ impl Reader<'_> {
                 let is_position = dims.named(name).is_some_and(|d| {
                     at.through || dims.pair(&[d], at.dims, Pairing::Direct)[0].is_some()
                 });
-                if is_position || dims.qualified(name, &self.lower.names).is_some() {
+                if is_position
+                    || dims
+                        .qualified(self.lower.names.str(name), &self.lower.names)
+                        .is_some()
+                {
                     return;
                 }
                 let own = at.lagged.filter(|_| self.lower.names.str(name) == "self");

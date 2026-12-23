@@ -4819,7 +4819,7 @@ fn each_occurrence_of_a_repeated_active_dimension_reads_its_own_axis() {
 /// element's ORDINAL WITHIN `lower` instead -- 0, 1, 2 indexing `Layers` raw --
 /// gives `1, 2, 3`, which is what this engine returned until every
 /// dimension-named subscript went through the one mapped-read rule
-/// (`DimensionsContext::resolve_mapped_read`: the element's own name on the
+/// (`dimensions::Dims::read`: the element's own name on the
 /// source axis first).
 ///
 /// `upper values[upper]` over `upper: Layer1, Layer2, Layer3` is the control

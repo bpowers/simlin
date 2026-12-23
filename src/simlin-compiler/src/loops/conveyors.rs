@@ -23,8 +23,8 @@ use super::split::Role;
 use crate::belt::Part;
 use crate::ir::{ExprId, Op, Reducer, VarId};
 use crate::lower::{Equation, Flat};
-use crate::names::Map;
 use crate::project::ConveyorOption;
+use simlin_base::names::Map;
 
 /// What a link that has no score goes by.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

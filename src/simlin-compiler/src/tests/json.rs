@@ -8,11 +8,10 @@
 
 use super::many_conveyors::Maker;
 use super::*;
-use crate::project::{
-    At, Clause, Conveyor, Elements, Kind, Model, Outflow, Project, Spread, Variable,
-};
+use crate::project::{At, Clause, Conveyor, Kind, Model, Outflow, Project, Spread, Variable};
 use crate::run::Method;
 use crate::table::Mode;
+use simlin_base::datamodel::DimensionElements;
 
 /// How many there are, of any kind and of those that are around conveyors.
 const MODELS: u64 = 10_000;
@@ -204,15 +203,15 @@ fn model(m: &Model) -> String {
 fn project(project: &Project, specs: &Specs) -> String {
     let dimensions = project.dimensions.iter().map(|d| {
         let elements = match &d.elements {
-            Elements::Count(n) => format!(r#""size":{n}"#),
-            Elements::Names(names) => format!(r#""elements":{}"#, texts(names)),
+            DimensionElements::Indexed(n) => format!(r#""size":{n}"#),
+            DimensionElements::Named(names) => format!(r#""elements":{}"#, texts(names)),
         };
         let parent = d
             .parent
             .as_deref()
             .map(|p| format!(r#","parent":{}"#, quoted(p)));
         let parent = parent.unwrap_or_default();
-        let maps = d.maps.iter().map(|m| {
+        let maps = d.mappings.iter().map(|m| {
             let pair = |(source, target): &(String, String)| {
                 format!(
                     r#"{{"source":{},"target":{}}}"#,
@@ -220,7 +219,7 @@ fn project(project: &Project, specs: &Specs) -> String {
                     quoted(target)
                 )
             };
-            let pairs = list(m.pairs.iter().map(pair));
+            let pairs = list(m.element_map.iter().map(pair));
             format!(r#"{{"target":{},"elementMap":{pairs}}}"#, quoted(&m.target))
         });
         let maps = list(maps);

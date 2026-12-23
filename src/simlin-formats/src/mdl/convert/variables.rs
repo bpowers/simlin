@@ -885,8 +885,8 @@ impl<'input> ConversionContext<'input> {
         element_parts: &[String],
     ) -> crate::mdl::xmile_compat::ElementContext {
         use crate::mdl::xmile_compat::ElementContext;
-        use simlin_base::common::CanonicalDimensionName;
         use simlin_base::common::CanonicalElementName;
+        use simlin_base::dimensions::DimId;
 
         debug_assert_eq!(
             lhs_subscripts.len(),
@@ -927,38 +927,30 @@ impl<'input> ConversionContext<'input> {
         // mappings, and the result never depends on the order a hash map
         // yields the dimensions in.
         let dims_ctx = self.dimensions_context();
-        let mut resolved: Vec<(CanonicalDimensionName, CanonicalElementName)> = lhs_dims
+        let mut resolved: Vec<(DimId, CanonicalElementName)> = lhs_dims
             .iter()
-            .map(|dim| {
-                (
-                    CanonicalDimensionName::from_raw(dim),
-                    CanonicalElementName::from_raw(&substitutions[dim]),
-                )
+            .filter_map(|dim| {
+                let element = CanonicalElementName::from_raw(&substitutions[dim]);
+                Some((dims_ctx.named(dim)?, element))
             })
             .collect();
-        let mut pending: Vec<(&String, CanonicalDimensionName)> = self
+        let mut pending: Vec<(&String, DimId)> = self
             .dimension_elements
             .keys()
             .filter(|dim| {
                 !substitutions.contains_key(*dim) && !subrange_mappings.contains_key(*dim)
             })
-            .map(|dim| (dim, CanonicalDimensionName::from_raw(dim)))
+            .filter_map(|dim| Some((dim, dims_ctx.named(dim)?)))
             .collect();
         loop {
-            let mut round: Vec<(&String, CanonicalDimensionName, CanonicalElementName)> =
-                Vec::new();
+            let mut round: Vec<(&String, DimId, CanonicalElementName)> = Vec::new();
             pending.retain(|(dim_canonical, dim_name)| {
                 let mapped = resolved.iter().find_map(|(from_name, from_elem)| {
-                    if !dims_ctx.has_mapping_to(dim_name, from_name)
-                        && !dims_ctx.has_mapping_to(from_name, dim_name)
-                    {
-                        return None;
-                    }
-                    dims_ctx.translate_via_mapping(dim_name, from_name, from_elem)
+                    dims_ctx.translate(*dim_name, *from_name, from_elem.as_str())
                 });
                 match mapped {
                     Some(elem) => {
-                        round.push((dim_canonical, dim_name.clone(), elem));
+                        round.push((dim_canonical, *dim_name, elem));
                         false
                     }
                     None => true,

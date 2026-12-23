@@ -17,8 +17,8 @@ use std::fmt::Write as _;
 use crate::finding::Limits;
 use crate::ir::{Access, Axis, AxisId, AxisSet, ExprId, Index, Op, VarId, bits};
 use crate::lower::{Class, Flat, Models, Target};
-use crate::names::Map;
 use crate::project::Project;
+use simlin_base::names::Map;
 
 /// A model whose variables can be asked what their equations come to.
 pub struct Meanings {

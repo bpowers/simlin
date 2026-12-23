@@ -4212,11 +4212,10 @@ stock_a +> subrange_vals 0.990099
 categories +> switching_in 0.990099
 categories +> switching_out 0.990099
 categories +> total 0
-categories_net_flow +> categories 0.990099
 gain +> switching_in 0
 gain +> switching_out 0
-switching_in +> categories_net_flow 0.317432
-switching_out -> categories_net_flow 0.672667
+switching_in +> categories 0.317432
+switching_out -> categories 0.672667
 transition_matrix +> switching_in 0
 transition_matrix +> switching_out 0
 == test/test-models/tests/subscript_switching/subscript_switching.xmile

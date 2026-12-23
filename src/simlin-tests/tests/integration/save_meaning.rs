@@ -115,12 +115,6 @@ const TABLE_INPUT: Cause = Format(
 const PULSE_SPELLED: Cause = Format(
     "Vensim's PULSE is another function, so an XMILE PULSE is written as the comparison it makes",
 );
-// The engine refuses the model as it stands. An XMILE stock names its flows
-// without subscripts; a save writes the ones Vensim needs, and the reader takes a
-// rate that reads a flow so for a net flow.
-const FLOW_OF_THE_SAME_ELEMENTS: Cause = Format(
-    "a flow over another dimension of its stock's elements is written as Vensim runs it, by element, so the save simulates where the model does not",
-);
 const FUNCTION_AS_TABLE: Cause = Defect(
     "the XMILE reader takes a call of a function the engine lacks (VMAX, COSH) for a table, and the save writes the call",
 );
@@ -178,7 +172,6 @@ const EXPECTED: &[Expected] = &[
     row("test/test-models/tests/subscript_multiples/test_multiple_subscripts.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscript_subranges/test_subscript_subrange.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscript_subranges_equal/test_subscript_subrange_equal.stmx", Xmile, Mdl, Refused, UNREADABLE),
-    row("test/test-models/tests/subscript_switching/subscript_switching.xmile", Xmile, Mdl, ResultsChange, FLOW_OF_THE_SAME_ELEMENTS),
     row("test/test-models/tests/subscript_updimensioning/test_subscript_updimensioning.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscripted_flows/test_subscripted_flows.stmx", Xmile, Mdl, Refused, UNREADABLE),
     row("test/test-models/tests/subscripted_trig/test_subscripted_trig.xmile", Xmile, Mdl, ResultsChange, FUNCTION_AS_TABLE),

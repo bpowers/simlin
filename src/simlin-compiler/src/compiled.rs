@@ -7,17 +7,17 @@
 use std::collections::BTreeSet;
 
 use crate::belt::{Belts, Stopped, Why};
-use crate::dims::NONE;
 use crate::emit::emit;
 use crate::finding::{Finding, FindingKind, Limits};
 use crate::ir::VarId;
 use crate::lower::{Class, Flat, Lowering, Models, Var, element_name, in_order, too_large};
 use crate::machine::held;
-use crate::names::{Map, PATH};
 use crate::order::{Plan, Unordered, order};
 use crate::program::Program;
 use crate::project::Project;
 use crate::units::Units;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::{Map, PATH};
 
 /// A project ready to run, any number of times and at any times.
 #[derive(Clone, Debug)]

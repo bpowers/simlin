@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::conveyors::{self, Conveyors, Unscored};
 use super::split::{Role, Terms};
 use crate::belt;
-use crate::dims::NONE;
 use crate::emit::Again;
 use crate::ir::{
     AXES, Access, ArrayFunction, AxisId, AxisSet, Binary, ExprId, Index, Op, Reducer, VarId, bits,
@@ -23,6 +22,7 @@ use crate::ir::{
 use crate::lower::{Class, Equation, Flat, set_of};
 use crate::order::groups;
 use crate::program::{Code, Instruction, Program};
+use simlin_base::dimensions::NONE;
 
 /// One place read by the equation of another.
 #[derive(Clone, Copy, PartialEq, Debug)]

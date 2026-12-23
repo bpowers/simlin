@@ -18,8 +18,8 @@ use crate::ir::{
     Access, ArrayFunction, Axis, Binary, ExprId, Index, Op, Reducer, Ternary, Unary, VarId, points,
 };
 use crate::lower::{Class, Flat};
-use crate::names::Map;
 use crate::project::Variable;
+use simlin_base::names::Map;
 
 /// What a claim says are the same.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

@@ -12,9 +12,9 @@ use super::check::{At, Checker, Why};
 use crate::finding::{Finding, FindingKind, Place};
 use crate::ir::{Binary, ExprId, Op, Ternary, VarId};
 use crate::lower::{Class, Target, Text, listed};
-use crate::names::PATH;
-use crate::parse::Span;
 use crate::project;
+use simlin_base::names::PATH;
+use simlin_base::parse::Span;
 
 /// Whose a false claim is.
 struct Whose {

@@ -20,7 +20,7 @@ use super::lexer::{RawLexer, RawToken};
 use simlin_base::ast::{
     BinaryOp, Expr0, IndexExpr0, NodeShape, UnaryOp, Visitor, paren_if_necessary,
 };
-use simlin_base::builtins::{ArgKind, BuiltinSig, UntypedBuiltinFn};
+use simlin_base::builtins::UntypedBuiltinFn;
 use simlin_base::common::{
     CanonicalDimensionName, CanonicalElementName, Error, ErrorCode, ErrorKind, Result,
 };
@@ -28,7 +28,8 @@ use simlin_base::datamodel::view_element::{self, LinkPolarity, LinkShape};
 use simlin_base::datamodel::{
     self, DimensionElements, Equation, GraphicalFunction, View, ViewElement,
 };
-use simlin_base::dimensions::Dimension;
+use simlin_base::dimensions::DimId;
+use simlin_base::function::{ArgKind, Function};
 use unicode_xid::UnicodeXID;
 
 /// Replace underscores with spaces -- the reverse of `space_to_underbar()`.
@@ -611,23 +612,6 @@ pub(super) fn written_subscripts(subscripts: &[(LhsSubscript, String)]) -> Strin
         .join(",")
 }
 
-/// What the argument at `position` of a call of `function`, one of `arity`, is
-/// to it: an array it takes in as one, as `SUM` does, or what is around the call
-/// decides (`around`).
-fn argument_kind(function: &str, arity: usize, position: usize, around: ArgKind) -> ArgKind {
-    let Some(signature) = BuiltinSig::by_name(function) else {
-        return around;
-    };
-    if signature.unary_reduces && arity == 1 {
-        return ArgKind::Array { whole: false };
-    }
-    let kinds = signature.arg_kinds;
-    match kinds.get(position).or(kinds.last()) {
-        Some(kind @ ArgKind::Array { .. }) => *kind,
-        _ => around,
-    }
-}
-
 /// The name an indexed dimension's element at `position` (1-based) is
 /// written under. Vensim's subscript elements are names, so a dimension that
 /// is only a size is written as the range of these.
@@ -731,7 +715,7 @@ pub struct WriterContext {
     /// The project's dimensions, in declared order.
     dimensions: Vec<datamodel::Dimension>,
     /// The same dimensions as the compiler resolves them, for a read across
-    /// a mapping ([`simlin_base::dimensions::DimensionsContext::resolve_mapped_read`]).
+    /// a mapping ([`simlin_base::dimensions::DimensionsContext::read`]).
     pub(super) dims: simlin_base::dimensions::DimensionsContext,
     /// Each variable of the model, by canonical name, with the name as its
     /// definition is written ([`WriterContext::reference`]).
@@ -849,9 +833,8 @@ impl WriterContext {
         if self.dimension(ident).is_some() || of_an_element {
             return None;
         }
-        let known = |names: &[String]| -> Option<Vec<Dimension>> {
-            let dim = |name: &String| self.dims.get(&CanonicalDimensionName::from_raw(name));
-            names.iter().map(|name| dim(name).cloned()).collect()
+        let known = |names: &[String]| -> Option<Vec<DimId>> {
+            names.iter().map(|name| self.dims.named(name)).collect()
         };
         let named: Vec<LhsSubscript> = lhs.subscripts.iter().map(|(s, _)| s.clone()).collect();
         let (source, over) = (known(own)?, known(lhs.dims)?);
@@ -1030,19 +1013,16 @@ impl WriterContext {
         let along =
             super::convert::numbered_along(declared, &self.dimensions, &self.element_owners)
                 .unwrap_or(declared);
-        let named = |dim: &datamodel::Dimension| {
-            self.dims.get(&CanonicalDimensionName::from_raw(&dim.name))
-        };
-        let (own, along_dim) = (named(declared)?, named(along)?);
+        let own = self.dims.named(&declared.name)?;
+        let along_dim = self.dims.named(&along.name)?;
         let DimensionElements::Named(elements) = &declared.elements else {
             return None;
         };
         elements
             .iter()
-            .map(|element| CanonicalElementName::from_raw(element))
             .any(|element| {
-                self.dims.position_as_a_value(own, &element, None)
-                    != along_dim.get_offset(&element).map(|offset| offset + 1)
+                self.dims.position_as_a_value(own, element, None)
+                    != self.dims.position(along_dim, element).map(|at| at + 1)
             })
             .then_some(along.name.as_str())
     }
@@ -1754,10 +1734,17 @@ impl MdlPrintVisitor<'_> {
         let (around, as_written) = (self.argument, self.as_written);
         // A smooth or a delay is a model of its own, which `Dim!` cannot be
         // handed to: inside a call that sums over it, its arrays are as written.
-        self.as_written |= around != ArgKind::Scalar && BuiltinSig::by_name(function).is_none();
+        let function = Function::named(function);
+        let has_its_own_state = function.is_none_or(|f| f == Function::Delay);
+        self.as_written |= around != ArgKind::Scalar && has_its_own_state;
         let mut written = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
-            self.argument = argument_kind(function, args.len(), position, around);
+            // An array it takes in as one, as `SUM` does, or what is around the call
+            // decides.
+            self.argument = match function.map(|f| f.takes(position, args.len())) {
+                Some(kind @ ArgKind::Array { .. }) => kind,
+                _ => around,
+            };
             written.push(self.walk(arg));
         }
         (self.argument, self.as_written) = (around, as_written);

@@ -8,14 +8,15 @@
 use super::*;
 use crate::compiled::check;
 use crate::finding::{Misread, Place};
-use crate::function::Function as F;
 use crate::lower::Models;
-use crate::project::{At, Elements, Kind};
+use crate::project::{At, Kind};
 use FindingKind::{
     Arguments, Dimensions, Duplicate, NoElement, NoEquation, NoPoints, NoPort, OneValue, PastEnd,
     Subscript, Syntax, Table, Unfinished, UnknownDimension, UnknownFunction, UnknownModel,
     UnknownVariable, Unsupported,
 };
+use simlin_base::datamodel::DimensionElements;
+use simlin_base::function::Function as F;
 
 /// Each finding as `model.variable kind clause[initial] start..end`.
 fn told(text: &str) -> Vec<String> {
@@ -510,7 +511,7 @@ fn a_variable_with_the_name_of_a_dimension_is_refused() {
         };
         assert_eq!((&one.message[..], &one.model[..]), (says, model), "{text}");
         let named = one.variable.as_deref().unwrap_or_default();
-        assert_eq!(crate::names::canonicalize(named), "other", "{text}");
+        assert_eq!(simlin_base::common::canonicalize(named), "other", "{text}");
     }
     // Its elements' names are another matter, and so are the names in a trend.
     let text =
@@ -747,7 +748,7 @@ fn an_element_by_its_name_alone_is_no_value() {
     ] {
         let mut project = text::read(&of(equation)).0;
         // As a person names one.
-        if let Elements::Names(names) = &mut project.dimensions[0].elements {
+        if let DimensionElements::Named(names) = &mut project.dimensions[0].elements {
             names[0] = "North East".to_string();
         }
         let found = check(&project).findings;

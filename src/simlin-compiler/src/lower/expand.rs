@@ -12,12 +12,13 @@ use super::{
     Class, DEEPEST, Equation, Fault, Lower, Lowered, Scope, TABLE, Target, VAR, Var,
     equation::Context, fault, library, set_of,
 };
-use crate::dims::Pairing;
 use crate::finding::FindingKind;
 use crate::ir::{AXES, Axis, AxisId, ExprId, Index, Op, Renumber, VarId, bits, points};
-use crate::names::{HIDDEN, PATH, Sym, hidden};
-use crate::parse::{NodeId, Span};
+use crate::names::{HIDDEN, hidden};
 use crate::table::Table;
+use simlin_base::dimensions::Pairing;
+use simlin_base::names::{PATH, Sym};
+use simlin_base::parse::{NodeId, Span};
 
 impl Lower<'_> {
     /// Makes the variables of one use of a model, and gives its scope: `outer`

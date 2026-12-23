@@ -331,7 +331,8 @@ fn two_dimensions_are_row_major() {
 fn a_text_that_does_not_parse_and_byte_offsets() {
     let broken = view(TestProject::new("view").aux("x", "1 +", None), "x");
     assert_eq!(broken["every"]["tree"], Value::Null);
-    assert_eq!(broken["every"]["error"]["span"], json!([3, 4]));
+    // What nothing follows.
+    assert_eq!(broken["every"]["error"]["span"], json!([2, 3]));
     assert!(
         !broken["every"]["error"]["reason"]
             .as_str()

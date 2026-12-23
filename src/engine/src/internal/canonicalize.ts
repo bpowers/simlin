@@ -31,7 +31,7 @@ const OUTER_WHITESPACE = /^\p{White_Space}+|\p{White_Space}+$/gu;
  * surrounding quotes so the caller can detect it. Escaped quotes (`\"`) inside
  * a quoted section do not close it.
  *
- * Faithful port of Rust's `IdentifierPartIterator` (simlin-base/src/common.rs):
+ * The parts that Rust's `canonicalize` (simlin-base/src/common.rs) goes through:
  * matches the regex `[^"]+|"((\\")|[^"])*"`.
  */
 function splitIdentifierParts(s: string): Array<string> {

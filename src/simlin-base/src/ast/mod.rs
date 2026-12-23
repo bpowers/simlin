@@ -6,7 +6,8 @@ pub use crate::builtins::Loc;
 
 use crate::builtins::UntypedBuiltinFn;
 use crate::common::canonicalize;
-use unicode_xid::UnicodeXID;
+use crate::function::Function;
+use crate::parse::{is_keyword, is_word};
 
 mod canonical;
 mod expr0;
@@ -16,7 +17,7 @@ mod literal;
 #[cfg(any(test, feature = "test-support"))]
 pub use canonical::constant_for_call;
 pub use canonical::{CanonicalEqn, operator_for_call};
-pub use expr0::{BinaryOp, Expr0, IndexExpr0, UnaryOp};
+pub use expr0::{BinaryOp, Expr0, IndexExpr0, TALLEST, UnaryOp};
 pub use latex::equation_to_latex;
 pub use literal::Literal;
 
@@ -157,24 +158,21 @@ impl Expr0 {
 /// * a FIRST character that is not `XID_Start`, even when every character is
 ///   alphanumeric (`1stock`, a legal quoted XMILE name: bare, the lexer reads
 ///   the number `1` then the identifier `stock`);
-/// * a name the lexer resolves to a KEYWORD instead of an identifier
-///   ([`crate::lexer::is_reserved_word`] -- `if`, `mod`, `nan`, ...).  XMILE
+/// * a name the parser takes for a KEYWORD
+///   ([`is_keyword`] -- `if`, `mod`, `nan`, ...).  XMILE
 ///   lets a modeler quote any name, so `"if"` is a legal variable and
 ///   canonicalization keeps it as `if`; printed bare it re-parses as the `if`
 ///   of a conditional (`nan` re-parses as the NaN *literal*), which is how a
 ///   `patch` rename silently rewrote a valid model into an unparseable one
-///   (GH #976).  The predicate delegates to the lexer's own table rather than
-///   restating it, so printer and lexer cannot disagree about what a keyword
-///   is;
-/// * a name `Expr0::new` reads as a zero-argument BUILTIN'S CALL
-///   ([`crate::builtins::is_0_arity_builtin_fn_ci`] -- `pi`, `inf`, `time`,
-///   `dt`, ...).  The lexer reads the bare word as an identifier, but
-///   `Expr0::reify_0_arity_builtins` then turns that reference into the call,
-///   while the quoted spelling stays a reference to the VARIABLE of that name
+///   (GH #976).  The predicate asks the parser rather than restating its list,
+///   so printer and parser cannot disagree about what a keyword is;
+/// * a name the parser takes for a zero-argument BUILTIN'S CALL
+///   ([`Function::is_bare`] -- `pi`, `inf`, `time`, `dt`, ...), while the quoted
+///   spelling is a reference to the VARIABLE of that name
 ///   (`"pi" * r` reads the model's `pi`, `pi * r` the constant).  Printed bare,
 ///   a reference to such a variable re-parses as the builtin: a rename that
 ///   reprints `"pi" * r` would silently replace the variable's value with the
-///   constant.  The predicate asks the same function the reification asks.
+///   constant.
 ///
 ///   "Bare is the builtin, quoted is the variable that the model has" is
 ///   Simlin's own rule, and simlin-compiler's too. XMILE 1.0 has no such variable:
@@ -191,17 +189,14 @@ impl Expr0 {
 /// drifts: a name that begins with a digit is letters and digits all the same.
 pub fn needs_quoting(canonical: &str) -> bool {
     !has_plain_letters(canonical)
-        || crate::lexer::is_reserved_word(canonical)
-        || crate::builtins::is_0_arity_builtin_fn_ci(canonical)
+        || is_keyword(canonical)
+        || Function::named(canonical).is_some_and(Function::is_bare)
 }
 
 /// Whether a name is made of what a name can be made of without quotation marks,
 /// whether or not it is a word that means something else in an equation.
 pub fn has_plain_letters(canonical: &str) -> bool {
-    let mut chars = canonical.chars();
-    let starts = |c: char| UnicodeXID::is_xid_start(c) || c == '_';
-    let goes_on = |c: char| UnicodeXID::is_xid_continue(c) || c == '_';
-    chars.next().is_some_and(starts) && chars.all(goes_on)
+    is_word(canonical) && !canonical.contains('.')
 }
 
 /// Canonicalize an identifier for display, re-quoting if the canonical form

@@ -5,8 +5,8 @@
 //! Values of one number: operators, functions, the clock and what has a state.
 
 use super::*;
-use crate::names::Names;
-use crate::parse::{Ast, DEEPEST, parse};
+use simlin_base::names::Names;
+use simlin_base::parse::{Ast, DEEPEST, parse};
 
 #[test]
 fn arithmetic() {

@@ -5,7 +5,7 @@
 //! Units as products of powers of base units, each different one known by a
 //! number.
 
-use crate::names::{Map, Names, Sym};
+use simlin_base::names::{Map, Names, Sym};
 
 /// A unit. Two are equal when their numbers are.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

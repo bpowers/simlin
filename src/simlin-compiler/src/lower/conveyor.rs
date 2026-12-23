@@ -25,13 +25,13 @@ use super::reference::Read;
 use super::{Class, Failed, Fault, Flat, Lower, Lowered, Var};
 use crate::arithmetic::STEP_TOLERANCE;
 use crate::belt::{Leak, Part, Place, ROUNDING, Shape};
-use crate::dims::{DimId, Pairing};
 use crate::finding::FindingKind;
-use crate::function::Function;
 use crate::ir::{Binary, Clock, ExprId, Op, Unary, VarId};
-use crate::names::Map;
-use crate::parse::{Node, NodeId, Span, parse};
 use crate::project::{self, ConveyorOption, Kind, Spread};
+use simlin_base::dimensions::{DimId, Pairing};
+use simlin_base::function::Function;
+use simlin_base::names::Map;
+use simlin_base::parse::{Node, NodeId, Span, parse};
 
 /// The conveyors of a model and their flows, each by its index in the model.
 #[derive(Default)]

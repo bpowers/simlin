@@ -12,8 +12,8 @@
 use simlin_base::canonicalize;
 use simlin_base::datamodel::{self, STDLIB_PREFIX, SpreadFlow};
 use simlin_compiler::{
-    At, Call, Clause, Connection, Conveyor, Dimension, Elements, Inflow, Kind, Leak, Mapping, Mode,
-    Model, Outflow, Project, Spread, Table, UnitDefinition, Variable,
+    At, Call, Clause, Connection, Conveyor, Inflow, Kind, Leak, Mode, Model, Outflow, Project,
+    Spread, Table, UnitDefinition, Variable,
 };
 
 /// `project`, to run its model `main`.
@@ -51,7 +51,7 @@ pub fn project(project: &datamodel::Project, main: &str) -> Project {
     }
     Project {
         main: datamodel::canonical_model_name(main).into_owned(),
-        dimensions: project.dimensions.iter().map(dimension).collect(),
+        dimensions: project.dimensions.clone(),
         units: project.units.iter().map(unit).collect(),
         time_units: project.sim_specs.time_units.clone(),
         models,
@@ -63,22 +63,6 @@ pub fn unit(u: &datamodel::Unit) -> UnitDefinition {
         name: u.name.clone(),
         equation: u.equation.clone(),
         aliases: u.aliases.clone(),
-    }
-}
-
-fn dimension(d: &datamodel::Dimension) -> Dimension {
-    let mapping = |m: &datamodel::DimensionMapping| Mapping {
-        target: m.target.clone(),
-        pairs: m.element_map.clone(),
-    };
-    Dimension {
-        name: d.name.clone(),
-        elements: match &d.elements {
-            datamodel::DimensionElements::Indexed(n) => Elements::Count(*n),
-            datamodel::DimensionElements::Named(names) => Elements::Names(names.clone()),
-        },
-        maps: d.mappings.iter().map(mapping).collect(),
-        parent: d.parent.clone(),
     }
 }
 

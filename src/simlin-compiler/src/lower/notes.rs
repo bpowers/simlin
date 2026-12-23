@@ -8,11 +8,11 @@
 
 use super::models::{Model, ModelVar, VarKind};
 use super::{Lower, listed, point, set_of};
-use crate::dims::NONE;
 use crate::finding::{Finding, FindingKind};
 use crate::ir::{Axis, points};
-use crate::parse::{Node, NodeId};
 use crate::project::{self, At, Kind};
+use simlin_base::dimensions::NONE;
+use simlin_base::parse::{Node, NodeId};
 
 /// Which elements an equation that is not written yet is for.
 enum Unwritten {
@@ -207,8 +207,8 @@ impl Lower<'_> {
 
 /// The names of an element of a variable over some dimensions, one for each.
 pub fn element_names(
-    all: &crate::dims::Dims,
-    names: &crate::names::Names,
+    all: &simlin_base::dimensions::Dims,
+    names: &simlin_base::names::Names,
     at: u32,
     dims: &[Axis],
 ) -> Vec<String> {
@@ -218,8 +218,8 @@ pub fn element_names(
 
 /// The same with commas between; nothing of a variable over no dimension.
 pub fn element_name(
-    all: &crate::dims::Dims,
-    names: &crate::names::Names,
+    all: &simlin_base::dimensions::Dims,
+    names: &simlin_base::names::Names,
     at: u32,
     dims: &[Axis],
 ) -> String {

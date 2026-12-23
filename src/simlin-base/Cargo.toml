@@ -4,7 +4,7 @@ version = "0.1.0"
 authors = ["Bobby Powers <bobbypowers@gmail.com>"]
 license = "Apache-2.0"
 edition = "2024"
-description = "What most simlin crates are built on: the data model, identifiers and equations as text"
+description = "What every simlin crate is built on: the data model, identifiers and equations as text"
 
 [lib]
 crate-type = ["rlib"]

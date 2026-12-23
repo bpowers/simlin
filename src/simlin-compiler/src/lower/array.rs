@@ -11,16 +11,16 @@ use super::equation::{Context, Where};
 use super::reference::{Read, Star};
 use super::{Class, Equation, Inner, Lower, Lowered, Target, Var, fault, listed, set_of};
 use crate::belt::Part;
-use crate::dims::{DimId, Pairing};
 use crate::finding::{FindingKind, Place};
-use crate::function::Function;
 use crate::ir::{
     AXES, Access, ArrayFunction, Axis, AxisId, AxisSet, Binary, ExprId, Index, Op, Reducer,
     Renumber, Unary, VarId, bits,
 };
-use crate::names::Sym;
-use crate::parse::{Node, NodeId, Span};
 use crate::table::Mode;
+use simlin_base::dimensions::{DimId, Pairing};
+use simlin_base::function::Function;
+use simlin_base::names::Sym;
+use simlin_base::parse::{Node, NodeId, Span};
 
 /// The equations of a variable that is made on the way.
 #[derive(Clone, Copy, Default)]

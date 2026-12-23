@@ -7,11 +7,11 @@
 use super::alike::binary_code;
 use super::{Emit, POOL, Value, strides};
 use crate::belt::{Part, Place};
-use crate::dims::NONE;
 use crate::ir::{AXES, ArrayFunction, AxisSet, Binary, Clock, ExprId, Op, Ternary, Unary, bits};
 use crate::lower::set_of;
 use crate::program::{A, B, C, Code};
 use crate::table::Mode;
+use simlin_base::dimensions::NONE;
 
 impl Emit<'_> {
     /// The axes an operation's value is over: in a loop there is one position at a

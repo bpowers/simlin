@@ -22,7 +22,7 @@
 //! name (`x[CHILD]` at `CHILD` is `x[AGE]`). That is what the element read
 //! before, because a dimension's name in brackets, on an axis that declares
 //! every element of the dimension, reads the active element by name
-//! (`DimensionsContext::resolve_mapped_read`). Anything else in a subscript
+//! (`dimensions::Dims::read`). Anything else in a subscript
 //! -- another element, a range, a name of no element -- is left as written.
 //!
 //! Nothing else is read into the copies. Elements most of which agree, or

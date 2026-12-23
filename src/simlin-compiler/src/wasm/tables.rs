@@ -8,9 +8,9 @@
 //! grid, and at each of its points the values and slopes of all its tables are
 //! side by side, so that one search serves them all.
 
-use crate::names::Map;
 use crate::program::{Code, Instruction, Program};
 use crate::table::{Mode, Table};
+use simlin_base::names::Map;
 
 /// Where a table is among the numbers that generated code reads.
 #[derive(Clone, Copy, PartialEq, Debug)]

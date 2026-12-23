@@ -2,16 +2,63 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! Equation text to a tree, in one pass over the bytes.
+//! Equation text to a tree, in one pass over the bytes. There is no other reader of
+//! equations: what one means to a run and what a file or an edit makes of it start
+//! from the same tree.
 //!
-//! Every equation of a project is parsed into one [`Ast`]; a node is an index
-//! into it.
+//! What differs is how the names in it are kept ([`Keep`]). simlin-compiler parses
+//! every equation of a project into one [`Ast`] of [`Sym`]s, which are quick to
+//! compare; [`Expr0`](crate::ast::Expr0), for what writes equations back, is made
+//! from one of the names as a person wrote them.
+
+use std::fmt::Debug;
 
 use unicode_xid::UnicodeXID;
 
+use crate::ast::BinaryOp;
 use crate::function::Function;
-use crate::ir::Binary;
 use crate::names::{Names, Sym};
+
+/// How a parser keeps the names of a text.
+pub trait Keep<'a> {
+    type Name: Copy + PartialEq + Debug;
+    /// A name as it is written, in its quotes if it has them.
+    fn name(&mut self, written: &'a str) -> Self::Name;
+    fn function(&mut self, f: Function) -> Self::Name;
+    /// Whether a name without quotes is that of a function which is written without
+    /// parentheses ([`Function::is_bare`]).
+    fn is_bare(&self, name: Self::Name) -> bool;
+}
+
+impl Keep<'_> for Names {
+    type Name = Sym;
+    fn name(&mut self, written: &str) -> Sym {
+        self.sym(written)
+    }
+    fn function(&mut self, f: Function) -> Sym {
+        f.sym()
+    }
+    fn is_bare(&self, name: Sym) -> bool {
+        Function::from_sym(name).is_some_and(Function::is_bare)
+    }
+}
+
+/// Keeps each name as it is written, and a function whose name is of several words
+/// by its canonical one.
+pub struct AsWritten;
+
+impl<'a> Keep<'a> for AsWritten {
+    type Name = &'a str;
+    fn name(&mut self, written: &'a str) -> &'a str {
+        written
+    }
+    fn function(&mut self, f: Function) -> &'a str {
+        f.name()
+    }
+    fn is_bare(&self, name: &'a str) -> bool {
+        Function::named(name).is_some_and(Function::is_bare)
+    }
+}
 
 /// A node of an [`Ast`].
 pub type NodeId = u32;
@@ -24,22 +71,22 @@ pub struct List {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Node {
+pub enum Node<N = Sym> {
     Number(f64),
-    Name(Sym),
-    Call(Sym, List),
+    Name(N),
+    Call(N, List),
     /// A variable at some subscripts.
-    Index(Sym, List),
+    Index(N, List),
     Negate(NodeId),
     Plus(NodeId),
     Not(NodeId),
     Transpose(NodeId),
-    Binary(Binary, NodeId, NodeId),
+    Binary(BinaryOp, NodeId, NodeId),
     If(NodeId, NodeId, NodeId),
     /// `*` in a subscript.
     Star,
     /// `*:Sub` in a subscript.
-    StarOf(Sym),
+    StarOf(N),
     /// `a:b` in a subscript.
     Range(NodeId, NodeId),
     /// `@n` in a subscript.
@@ -56,10 +103,9 @@ pub struct Span {
     pub end: u32,
 }
 
-/// The equations of a project as trees.
-#[derive(Default)]
-pub struct Ast {
-    nodes: Vec<Node>,
+/// Equations as trees. A node comes after those that it is over.
+pub struct Ast<N = Sym> {
+    nodes: Vec<Node<N>>,
     spans: Vec<Span>,
     /// How many nodes deep each one is. The terms of a sum are side by side
     /// ([`Ast::terms`]), however many there are.
@@ -76,8 +122,24 @@ pub struct ParseError {
     pub is_unfinished: bool,
 }
 
-impl Ast {
-    pub fn node(&self, n: NodeId) -> Node {
+impl<N> Default for Ast<N> {
+    fn default() -> Self {
+        Ast {
+            nodes: Vec::new(),
+            spans: Vec::new(),
+            depths: Vec::new(),
+            lists: Vec::new(),
+        }
+    }
+}
+
+impl<N: Copy> Ast<N> {
+    /// Every node, in order.
+    pub fn ids(&self) -> std::ops::Range<NodeId> {
+        0..self.nodes.len() as NodeId
+    }
+
+    pub fn node(&self, n: NodeId) -> Node<N> {
         self.nodes[n as usize]
     }
 
@@ -107,11 +169,11 @@ impl Ast {
     /// Whether it is `0+0`, which XMILE files that came from Vensim have for
     /// the equation of a table that has none.
     pub fn is_zero_plus_zero(&self, n: NodeId) -> bool {
-        let zero = |n: NodeId| self.node(n) == Node::Number(0.0);
-        matches!(self.node(n), Node::Binary(Binary::Add, a, b) if zero(a) && zero(b))
+        let zero = |n: NodeId| matches!(self.node(n), Node::Number(0.0));
+        matches!(self.node(n), Node::Binary(BinaryOp::Add, a, b) if zero(a) && zero(b))
     }
 
-    fn push(&mut self, n: Node, start: u32, end: u32) -> NodeId {
+    fn push(&mut self, n: Node<N>, start: u32, end: u32) -> NodeId {
         let of = |n: NodeId| self.depths[n as usize];
         let below = match n {
             Node::Binary(_, a, b) => (of(a) - 1).max(of(b)),
@@ -140,17 +202,17 @@ impl Ast {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Token {
+pub enum Token<N> {
     Number(f64),
     Name {
-        sym: Sym,
+        name: N,
         quoted: bool,
     },
     If,
     Then,
     Else,
     Not,
-    Operator(Binary),
+    Operator(BinaryOp),
     /// `//`, which gives 0 for a division by 0.
     SafeDivide,
     Open,
@@ -164,15 +226,22 @@ enum Token {
     End,
 }
 
-struct Parser<'a> {
+/// The tokens of a text, each with where it is. As an iterator it goes on past what
+/// has no meaning.
+pub struct Tokens<'a, 'k, K> {
     text: &'a str,
-    names: &'a mut Names,
-    ast: &'a mut Ast,
-    /// What the lists being read have so far, the innermost's last.
-    pending: Vec<NodeId>,
-    token: Token,
+    keep: &'k mut K,
+    /// Where the token it is at starts and ends.
     start: u32,
     end: u32,
+}
+
+struct Parser<'a, 'k, K: Keep<'a>> {
+    tokens: Tokens<'a, 'k, K>,
+    ast: &'k mut Ast<K::Name>,
+    /// What the lists being read have so far, the innermost's last.
+    pending: Vec<NodeId>,
+    token: Token<K::Name>,
     /// Where the token before this one started and ended.
     last_start: u32,
     last_end: u32,
@@ -190,29 +259,65 @@ struct Parser<'a> {
 /// (`src/engine/tests/deep-equations.test.ts`).
 pub const DEEPEST: u32 = 200;
 
-const TOO_DEEP: &str = "this is nested too deeply";
+/// Runs a test on a stack of 1 MB, the least that a program starts with anywhere,
+/// where all that is as deep as [`DEEPEST`] has to go. What a debug build's frames
+/// take is many times what an optimized one's do.
+#[cfg(any(test, feature = "test-support"))]
+pub fn on_a_small_stack(test: fn()) {
+    let size = if cfg!(debug_assertions) {
+        8 << 20
+    } else {
+        1 << 20
+    };
+    let thread = std::thread::Builder::new().stack_size(size).spawn(test);
+    thread.expect("a thread").join().expect("it has the room");
+}
 
-type Parsed<T> = Result<T, ParseError>;
+/// How tightly a sign or `not` binds: looser than `^` and tighter than all else, so
+/// that only `^` is a part of what it is of.
+const PREFIX: u8 = BinaryOp::Exp.precedence();
+
+const TOO_DEEP: &str = "this is nested too deeply";
+const MORE: &str = "there is more here than one expression";
+const UNCLOSED_NAME: &str = "this quoted name is never closed";
+
+pub type Parsed<T> = Result<T, ParseError>;
 
 /// Parses one equation; `None` for one with nothing in it but space and
 /// comments.
-pub fn parse(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
-    parse_as(text, names, ast, false)
+pub fn parse<'a, K: Keep<'a>>(
+    text: &'a str,
+    keep: &mut K,
+    ast: &mut Ast<K::Name>,
+) -> Parsed<Option<NodeId>> {
+    parse_as(text, keep, ast, false)
 }
 
 /// Parses what a conveyor starts with: an equation, or a [`Node::List`] of
 /// several with commas between, and one after the last if a person wrote it.
-pub fn parse_start(text: &str, names: &mut Names, ast: &mut Ast) -> Parsed<Option<NodeId>> {
-    parse_as(text, names, ast, true)
+pub fn parse_start<'a, K: Keep<'a>>(
+    text: &'a str,
+    keep: &mut K,
+    ast: &mut Ast<K::Name>,
+) -> Parsed<Option<NodeId>> {
+    parse_as(text, keep, ast, true)
 }
 
-fn parse_as(
-    text: &str,
-    names: &mut Names,
-    ast: &mut Ast,
+fn parse_as<'a, K: Keep<'a>>(
+    text: &'a str,
+    keep: &mut K,
+    ast: &mut Ast<K::Name>,
     can_be_list: bool,
 ) -> Parsed<Option<NodeId>> {
-    let mut p = Parser::new(text, names, ast);
+    let mut p = Parser {
+        tokens: Tokens::new(text, keep),
+        ast,
+        pending: Vec::new(),
+        token: Token::End,
+        last_start: 0,
+        last_end: 0,
+        depth: 0,
+    };
     p.next()?;
     if p.token == Token::End {
         return Ok(None);
@@ -231,12 +336,10 @@ fn parse_as(
         n = p.ast.push(Node::List(items), start, p.last_end);
     }
     if p.token != Token::End {
-        return p.error("there is more here than one expression");
+        return p.error(MORE);
     }
     if p.ast.depths[n as usize] > DEEPEST {
-        let whole = p.ast.span(n);
-        let (start, end) = (whole.start as usize, whole.end as usize);
-        return p.error_at(start, end, TOO_DEEP);
+        return error_at(p.ast.span(n), TOO_DEEP);
     }
     Ok(Some(n))
 }
@@ -245,31 +348,22 @@ fn parse_as(
 /// whether it is in a subscript: what there is to be had of an equation that is
 /// being typed.
 pub fn names_in(text: &str, names: &mut Names) -> Vec<(Sym, bool)> {
-    let mut ast = Ast::default();
-    let mut p = Parser::new(text, names, &mut ast);
-    let (mut out, mut subscripts) = (Vec::new(), 0u32);
-    loop {
-        match p.next() {
-            Ok(()) => match p.token {
-                Token::End => return out,
-                Token::OpenSubscript => subscripts += 1,
-                Token::CloseSubscript => subscripts = subscripts.saturating_sub(1),
-                Token::Name { sym, quoted } if quoted || Function::from_sym(sym).is_none() => {
-                    out.push((sym, subscripts > 0));
-                }
-                _ => {}
-            },
-            // On after the character that has no meaning. What follows a brace
-            // that is never closed is a comment.
-            Err(e) => {
-                let rest = &text[e.span.start as usize..];
-                let Some(c) = rest.chars().next().filter(|&c| c != '{') else {
-                    return out;
-                };
-                p.end = e.span.start + c.len_utf8() as u32;
+    let mut subscripts = 0u32;
+    let name = |(token, _)| {
+        match token {
+            Token::OpenSubscript => subscripts += 1,
+            Token::CloseSubscript => subscripts = subscripts.saturating_sub(1),
+            Token::Name { name, quoted } if quoted || Function::from_sym(name).is_none() => {
+                return Some((name, subscripts > 0));
             }
+            _ => {}
         }
-    }
+        None
+    };
+    Tokens::new(text, names)
+        .flatten()
+        .filter_map(name)
+        .collect()
 }
 
 /// The length of the word `s` starts with: a name without quotes, with periods
@@ -287,6 +381,29 @@ fn word_length(s: &str) -> usize {
 /// Whether an equation can have all of a text as one word.
 pub fn is_word(text: &str) -> bool {
     !text.is_empty() && word_length(text) == text.len()
+}
+
+/// The keyword that a word is, in letters of either case.
+fn keyword<N>(word: &str) -> Option<Token<N>> {
+    let is = |keyword: &str| word.eq_ignore_ascii_case(keyword);
+    // By length and first letter, so that few words are compared with more
+    // than one keyword.
+    Some(match (word.len(), word.as_bytes().first()? | 0x20) {
+        (2, b'i') if is("if") => Token::If,
+        (4, b't') if is("then") => Token::Then,
+        (4, b'e') if is("else") => Token::Else,
+        (3, b'n') if is("not") => Token::Not,
+        (3, b'n') if is("nan") => Token::Number(f64::NAN),
+        (3, b'm') if is("mod") => Token::Operator(BinaryOp::Mod),
+        (3, b'a') if is("and") => Token::Operator(BinaryOp::And),
+        (2, b'o') if is("or") => Token::Operator(BinaryOp::Or),
+        _ => return None,
+    })
+}
+
+/// Whether a word is a keyword, so that no name can be written so without quotes.
+pub fn is_keyword(word: &str) -> bool {
+    keyword::<Sym>(word).is_some()
 }
 
 /// The length of the number `s` starts with. It may be of what is no number, as
@@ -309,70 +426,30 @@ pub fn number_length(s: &[u8]) -> usize {
     i
 }
 
-/// How tightly a sign or `not` binds: looser than `^` and tighter than all
-/// else.
-const PREFIX: u8 = 13;
+fn error_at<T>(span: Span, message: &'static str) -> Parsed<T> {
+    Err(ParseError {
+        span,
+        message,
+        is_unfinished: false,
+    })
+}
 
-/// How tightly an operator binds. They are odd, so that one more is tighter
-/// than another of the same.
-fn power(op: Binary) -> u8 {
-    match op {
-        Binary::Or => 1,
-        Binary::And => 3,
-        Binary::Eq | Binary::Ne => 5,
-        Binary::Lt | Binary::Le | Binary::Gt | Binary::Ge => 7,
-        Binary::Add | Binary::Sub => 9,
-        Binary::Mul | Binary::Div | Binary::Mod => 11,
-        Binary::Pow => 15,
-        Binary::Max | Binary::Min | Binary::Quantum | Binary::Rem => {
-            unreachable!("no text has these for operators")
-        }
+fn span(start: usize, end: usize) -> Span {
+    Span {
+        start: start as u32,
+        end: end as u32,
     }
 }
 
-impl<'a> Parser<'a> {
+impl<'a, 'k, K: Keep<'a>> Tokens<'a, 'k, K> {
     /// At the start of a text, before its first token.
-    fn new(text: &'a str, names: &'a mut Names, ast: &'a mut Ast) -> Parser<'a> {
-        Parser {
+    pub fn new(text: &'a str, keep: &'k mut K) -> Self {
+        Tokens {
             text,
-            names,
-            ast,
-            pending: Vec::new(),
-            token: Token::End,
+            keep,
             start: 0,
             end: 0,
-            last_start: 0,
-            last_end: 0,
-            depth: 0,
         }
-    }
-
-    /// Fault with the token it is at. A text that ends where something belongs
-    /// is at fault in its last token, whatever space and comments come after:
-    /// past the end there is nothing to show.
-    fn error<T>(&self, message: &'static str) -> Parsed<T> {
-        if self.token != Token::End {
-            return self.error_at(self.start as usize, self.end as usize, message);
-        }
-        Err(ParseError {
-            span: Span {
-                start: self.last_start,
-                end: self.last_end,
-            },
-            message: "the equation ends unexpectedly",
-            is_unfinished: true,
-        })
-    }
-
-    fn error_at<T>(&self, start: usize, end: usize, message: &'static str) -> Parsed<T> {
-        Err(ParseError {
-            span: Span {
-                start: start as u32,
-                end: end as u32,
-            },
-            message,
-            is_unfinished: false,
-        })
     }
 
     /// Where the space and comments from `i` on end.
@@ -384,7 +461,8 @@ impl<'a> Parser<'a> {
                 match self.text[i..].find('}') {
                     Some(n) => i += n + 1,
                     None => {
-                        return self.error_at(i, self.text.len(), "this comment is never closed");
+                        let rest = span(i, self.text.len());
+                        return error_at(rest, "this comment is never closed");
                     }
                 }
             } else {
@@ -395,12 +473,11 @@ impl<'a> Parser<'a> {
     }
 
     /// Goes on to the next token.
-    fn next(&mut self) -> Parsed<()> {
-        (self.last_start, self.last_end) = (self.start, self.end);
+    fn read(&mut self) -> Parsed<Token<K::Name>> {
         let i = self.skip_space(self.end as usize)?;
         let s = &self.text.as_bytes()[i..];
         let then = s.get(1).copied();
-        let op = |op: Binary, len: usize| (Token::Operator(op), len);
+        let op = |op: BinaryOp, len: usize| (Token::Operator(op), len);
         let (token, len) = match s.first() {
             None => (Token::End, 0),
             Some(b'(') => (Token::Open, 1),
@@ -411,76 +488,113 @@ impl<'a> Parser<'a> {
             Some(b':') => (Token::Colon, 1),
             Some(b'\'') => (Token::Transpose, 1),
             Some(b'@') => (Token::At, 1),
-            Some(b'+') => op(Binary::Add, 1),
-            Some(b'-') => op(Binary::Sub, 1),
-            Some(b'*') => op(Binary::Mul, 1),
+            Some(b'+') => op(BinaryOp::Add, 1),
+            Some(b'-') => op(BinaryOp::Sub, 1),
+            Some(b'*') => op(BinaryOp::Mul, 1),
             Some(b'/') if then == Some(b'/') => (Token::SafeDivide, 2),
-            Some(b'/') => op(Binary::Div, 1),
-            Some(b'^') => op(Binary::Pow, 1),
-            Some(b'=') => op(Binary::Eq, 1),
-            Some(b'<') if then == Some(b'>') => op(Binary::Ne, 2),
-            Some(b'<') if then == Some(b'=') => op(Binary::Le, 2),
-            Some(b'<') => op(Binary::Lt, 1),
-            Some(b'>') if then == Some(b'=') => op(Binary::Ge, 2),
-            Some(b'>') => op(Binary::Gt, 1),
-            Some(b'&') if then == Some(b'&') => op(Binary::And, 2),
-            Some(b'|') if then == Some(b'|') => op(Binary::Or, 2),
+            Some(b'/') => op(BinaryOp::Div, 1),
+            Some(b'^') => op(BinaryOp::Exp, 1),
+            Some(b'=') => op(BinaryOp::Eq, 1),
+            Some(b'<') if then == Some(b'>') => op(BinaryOp::Neq, 2),
+            Some(b'<') if then == Some(b'=') => op(BinaryOp::Lte, 2),
+            Some(b'<') => op(BinaryOp::Lt, 1),
+            Some(b'>') if then == Some(b'=') => op(BinaryOp::Gte, 2),
+            Some(b'>') => op(BinaryOp::Gt, 1),
+            Some(b'&') if then == Some(b'&') => op(BinaryOp::And, 2),
+            Some(b'|') if then == Some(b'|') => op(BinaryOp::Or, 2),
             Some(b'"') => match self.text[i + 1..].find('"') {
-                Some(n) => (
-                    Token::Name {
-                        sym: self.names.sym(&self.text[i..i + n + 2]),
-                        quoted: true,
-                    },
-                    n + 2,
-                ),
-                None => {
-                    return self.error_at(i, self.text.len(), "this quoted name is never closed");
+                Some(n) => {
+                    let name = self.keep.name(&self.text[i..i + n + 2]);
+                    (Token::Name { name, quoted: true }, n + 2)
                 }
+                None => return error_at(span(i, self.text.len()), UNCLOSED_NAME),
             },
             Some(b'0'..=b'9' | b'.') => {
                 let n = number_length(s);
                 match self.text[i..i + n].parse() {
                     Ok(v) => (Token::Number(v), n),
-                    Err(_) => return self.error_at(i, i + n, "this is not a number"),
+                    Err(_) => return error_at(span(i, i + n), "this is not a number"),
                 }
             }
             Some(_) => self.word(i)?,
         };
-        (self.start, self.end, self.token) = (i as u32, (i + len) as u32, token);
-        Ok(())
+        (self.start, self.end) = (i as u32, (i + len) as u32);
+        Ok(token)
     }
 
     /// A name or a keyword at `i`, and its length.
-    fn word(&mut self, i: usize) -> Parsed<(Token, usize)> {
+    fn word(&mut self, i: usize) -> Parsed<(Token<K::Name>, usize)> {
         let rest = &self.text[i..];
         let len = word_length(rest);
         if len == 0 {
             let c = rest.chars().next().map_or(1, char::len_utf8);
-            return self.error_at(i, i + c, "this character has no meaning here");
+            return error_at(span(i, i + c), "this character has no meaning here");
         }
         let word = &rest[..len];
-        let keyword = |w: &str| word.eq_ignore_ascii_case(w);
-        // By length and first letter, so that few words are compared with more
-        // than one keyword.
-        let token = match (len, word.as_bytes()[0] | 0x20) {
-            (2, b'i') if keyword("if") => Token::If,
-            (4, b't') if keyword("then") => Token::Then,
-            (4, b'e') if keyword("else") => Token::Else,
-            (3, b'n') if keyword("not") => Token::Not,
-            (3, b'n') if keyword("nan") => Token::Number(f64::NAN),
-            (3, b'm') if keyword("mod") => Token::Operator(Binary::Mod),
-            (3, b'a') if keyword("and") => Token::Operator(Binary::And),
-            (2, b'o') if keyword("or") => Token::Operator(Binary::Or),
-            _ => Token::Name {
-                sym: self.names.sym(word),
-                quoted: false,
-            },
-        };
+        let token = keyword(word).unwrap_or_else(|| Token::Name {
+            name: self.keep.name(word),
+            quoted: false,
+        });
         Ok((token, len))
+    }
+}
+
+impl<'a, K: Keep<'a>> Iterator for Tokens<'a, '_, K> {
+    type Item = Parsed<(Token<K::Name>, Span)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self.read() {
+            Ok(Token::End) => None,
+            Ok(token) => {
+                let (start, end) = (self.start, self.end);
+                Some(Ok((token, Span { start, end })))
+            }
+            // On after the character that has no meaning. What follows a brace
+            // that is never closed is a comment.
+            Err(e) => {
+                let rest = &self.text[e.span.start as usize..];
+                let c = rest.chars().next().filter(|&c| c != '{');
+                let past = c.map_or(rest.len(), char::len_utf8);
+                self.end = e.span.start + past as u32;
+                Some(Err(e))
+            }
+        }
+    }
+}
+
+impl<'a, K: Keep<'a>> Parser<'a, '_, K> {
+    /// Goes on to the next token.
+    fn next(&mut self) -> Parsed<()> {
+        (self.last_start, self.last_end) = (self.tokens.start, self.tokens.end);
+        self.token = self.tokens.read()?;
+        Ok(())
+    }
+
+    /// The text of the token it is at.
+    fn written(&self) -> &'a str {
+        &self.tokens.text[self.tokens.start as usize..self.tokens.end as usize]
+    }
+
+    /// Fault with the token it is at. A text that ends where something belongs
+    /// is at fault in its last token, whatever space and comments come after:
+    /// past the end there is nothing to show.
+    fn error<T>(&self, message: &'static str) -> Parsed<T> {
+        if self.token != Token::End {
+            let (start, end) = (self.tokens.start, self.tokens.end);
+            return error_at(Span { start, end }, message);
+        }
+        Err(ParseError {
+            span: Span {
+                start: self.last_start,
+                end: self.last_end,
+            },
+            message: "the equation ends unexpectedly",
+            is_unfinished: true,
+        })
     }
 
     /// Goes past a token that has to be here.
-    fn expect(&mut self, token: Token, message: &'static str) -> Parsed<()> {
+    fn expect(&mut self, token: Token<K::Name>, message: &'static str) -> Parsed<()> {
         if self.token == token {
             self.next()
         } else {
@@ -509,24 +623,22 @@ impl<'a> Parser<'a> {
         loop {
             let op = match self.token {
                 Token::Operator(op) => op,
-                Token::SafeDivide => Binary::Div,
+                Token::SafeDivide => BinaryOp::Div,
                 _ => return Ok(left),
             };
-            if power(op) < least {
+            if op.precedence() < least {
                 return Ok(left);
             }
             let safe = self.token == Token::SafeDivide;
             self.next()?;
-            let right = self.expression(if op == Binary::Pow {
+            let right = self.expression(if op == BinaryOp::Exp {
                 PREFIX
             } else {
-                power(op) + 1
+                op.precedence() + 1
             })?;
             let node = if safe {
-                Node::Call(
-                    Sym(Function::SafeDiv as u32),
-                    self.ast.push_list([left, right]),
-                )
+                let name = self.tokens.keep.function(Function::SafeDiv);
+                Node::Call(name, self.ast.push_list([left, right]))
             } else {
                 Node::Binary(op, left, right)
             };
@@ -537,7 +649,7 @@ impl<'a> Parser<'a> {
     }
 
     fn operand(&mut self) -> Parsed<NodeId> {
-        let start = self.start;
+        let start = self.tokens.start;
         let node = match self.token {
             Token::If => {
                 self.next()?;
@@ -547,11 +659,11 @@ impl<'a> Parser<'a> {
                 self.expect(Token::Else, "`else` belongs here")?;
                 Node::If(c, t, self.expression(0)?)
             }
-            Token::Operator(Binary::Sub) => {
+            Token::Operator(BinaryOp::Sub) => {
                 self.next()?;
                 Node::Negate(self.expression(PREFIX)?)
             }
-            Token::Operator(Binary::Add) => {
+            Token::Operator(BinaryOp::Add) => {
                 self.next()?;
                 Node::Plus(self.expression(PREFIX)?)
             }
@@ -567,7 +679,7 @@ impl<'a> Parser<'a> {
     /// A number, a name, a call, an element or an expression in brackets,
     /// transposed or not.
     fn value(&mut self) -> Parsed<NodeId> {
-        let start = self.start;
+        let start = self.tokens.start;
         let mut n = match self.token {
             Token::Number(v) => {
                 self.next()?;
@@ -579,9 +691,13 @@ impl<'a> Parser<'a> {
                 self.expect(Token::Close, "`)` belongs here")?;
                 n
             }
-            Token::Name { sym, quoted } => {
+            Token::Name { name, quoted } => {
+                let word = self.written();
                 self.next()?;
-                let node = self.named(sym, quoted)?;
+                let node = match self.spaced_function(word)? {
+                    Some(name) => self.named(name, false)?,
+                    None => self.named(name, quoted)?,
+                };
                 self.ast.push(node, start, self.last_end)
             }
             _ => return self.error("a value belongs here"),
@@ -593,12 +709,7 @@ impl<'a> Parser<'a> {
         Ok(n)
     }
 
-    fn named(&mut self, name: Sym, quoted: bool) -> Parsed<Node> {
-        let name = if quoted {
-            name
-        } else {
-            self.spaced_function(name)?
-        };
+    fn named(&mut self, name: K::Name, quoted: bool) -> Parsed<Node<K::Name>> {
         Ok(match self.token {
             Token::Open => Node::Call(
                 name,
@@ -610,7 +721,7 @@ impl<'a> Parser<'a> {
             ),
             // The clock's names and the constants are calls without
             // parentheses.
-            _ if !quoted && Function::from_sym(name).is_some_and(Function::is_bare) => {
+            _ if !quoted && self.tokens.keep.is_bare(name) => {
                 Node::Call(name, self.ast.push_list([]))
             }
             _ => Node::Name(name),
@@ -618,25 +729,37 @@ impl<'a> Parser<'a> {
     }
 
     /// `VECTOR SELECT(` and its like: the functions whose names Vensim writes
-    /// with spaces.
-    fn spaced_function(&mut self, first: Sym) -> Parsed<Sym> {
-        if !matches!(self.names.str(first), "vector" | "allocate") {
-            return Ok(first);
+    /// with spaces. `first` is the word before the token it is at.
+    fn spaced_function(&mut self, first: &str) -> Parsed<Option<K::Name>> {
+        let is = |word: &str| first.eq_ignore_ascii_case(word);
+        let is_name = |token| matches!(token, Token::Name { quoted: false, .. });
+        if !(is("vector") || is("allocate")) || !is_name(self.token) {
+            return Ok(None);
         }
-        let mut name = self.names.str(first).to_string();
-        while let Token::Name { sym, quoted: false } = self.token {
+        let whole = self.last_start;
+        let (start, end) = (self.tokens.start, self.tokens.end);
+        let mut name = first.to_string();
+        while is_name(self.token) {
             name.push('_');
-            name.push_str(self.names.str(sym));
+            name.push_str(self.written());
             self.next()?;
         }
-        Ok(self.names.sym(&name))
+        match (Function::named(&name), self.token == Token::Open) {
+            (Some(f), true) => Ok(Some(self.tokens.keep.function(f))),
+            (Some(_), false) => self.error("`(` belongs here"),
+            (None, true) => {
+                let (start, end) = (whole, self.last_end);
+                error_at(Span { start, end }, "there is no function of this name")
+            }
+            (None, false) => error_at(Span { start, end }, MORE),
+        }
     }
 
     /// Items with commas between, and one after the last if a person wrote it,
     /// up to and past `close`.
     fn list(
         &mut self,
-        close: Token,
+        close: Token<K::Name>,
         message: &'static str,
         item: fn(&mut Self) -> Parsed<NodeId>,
     ) -> Parsed<List> {
@@ -655,17 +778,17 @@ impl<'a> Parser<'a> {
     }
 
     fn subscript(&mut self) -> Parsed<NodeId> {
-        let start = self.start;
+        let start = self.tokens.start;
         let node = match self.token {
-            Token::Operator(Binary::Mul) => {
+            Token::Operator(BinaryOp::Mul) => {
                 self.next()?;
                 if self.token == Token::Colon {
                     self.next()?;
-                    let Token::Name { sym, .. } = self.token else {
+                    let Token::Name { name, .. } = self.token else {
                         return self.error("a dimension's name belongs here");
                     };
                     self.next()?;
-                    Node::StarOf(sym)
+                    Node::StarOf(name)
                 } else {
                     Node::Star
                 }
@@ -684,12 +807,11 @@ impl<'a> Parser<'a> {
             }
             // `Sub.*` is another way to write `*:Sub`. A period is a part of a
             // word, so it is at the end of this one.
-            Token::Name { quoted: false, .. } if self.text[..self.end as usize].ends_with('.') => {
-                let sub = self
-                    .names
-                    .sym(&self.text[start as usize..self.end as usize - 1]);
+            Token::Name { quoted: false, .. } if self.written().ends_with('.') => {
+                let name = self.written().trim_end_matches('.');
+                let sub = self.tokens.keep.name(name);
                 self.next()?;
-                self.expect(Token::Operator(Binary::Mul), "`*` belongs here")?;
+                self.expect(Token::Operator(BinaryOp::Mul), "`*` belongs here")?;
                 Node::StarOf(sub)
             }
             _ => {
@@ -757,14 +879,15 @@ mod tests {
         check(&[
             ("1+2*3", "(1 Add (2 Mul 3))"),
             ("1-2-3", "((1 Sub 2) Sub 3)"),
-            ("2^3^2", "(2 Pow (3 Pow 2))"),
-            ("-2^2", "-((2 Pow 2))"),
+            ("2^3^2", "(2 Exp (3 Exp 2))"),
+            ("-2^2", "-((2 Exp 2))"),
             ("+2 / 4", "(+(2) Div 4)"),
-            ("2^-1*3", "((2 Pow -(1)) Mul 3)"),
+            ("2^-1*3", "((2 Exp -(1)) Mul 3)"),
             ("-a*b", "(-(a) Mul b)"),
-            ("a < b = c >= d", "((a Lt b) Eq (c Ge d))"),
-            ("a <= b <> c > d", "((a Le b) Ne (c Gt d))"),
+            ("a < b = c >= d", "((a Lt b) Eq (c Gte d))"),
+            ("a <= b <> c > d", "((a Lte b) Neq (c Gt d))"),
             ("not a and b or c", "((!(a) And b) Or c)"),
+            ("a OR b AND c", "(a Or (b And c))"),
             ("a && b || c", "((a And b) Or c)"),
             ("a // b / c", "(safediv(a,b) Div c)"),
             ("if a then b else c + 1", "if(a;b;(c Add 1))"),
@@ -782,6 +905,11 @@ mod tests {
             ("x[Sub.*]", "x[*:sub]"),
             ("x[Sub.a]", "x[sub\u{b7}a]"),
             ("m[a,b]'", "(m[a,b])'"),
+            ("a''", "((a)')'"),
+            ("f(a)' * b", "((f(a))' Mul b)"),
+            ("x[a, b,]", "x[a,b]"),
+            ("x[]", "x[]"),
+            ("f()", "f()"),
             ("Vector Sort Order(x[*], 1)", "vector_sort_order(x[*],1)"),
             ("vector + 1", "(vector Add 1)"),
             ("1.5e-3 + .5 + 2E2", "((0.0015 Add 0.5) Add 200)"),
@@ -790,6 +918,42 @@ mod tests {
             (" {empty} ", "nothing"),
             ("\u{a0}\u{2003}a\u{a0}+\u{a0}b", "(a Add b)"),
         ]);
+    }
+
+    /// Where a word stands alone it is a name, or it is none in letters of any case.
+    #[test]
+    fn a_keyword_is_no_name() {
+        for word in ["if", "then", "else", "not", "nan", "mod", "and", "or"] {
+            for word in [word.to_string(), word.to_uppercase()] {
+                assert!(is_keyword(&word), "{word}");
+                let mut names = AsWritten;
+                let token = Tokens::new(&word, &mut names).next().unwrap().unwrap().0;
+                assert!(!matches!(token, Token::Name { .. }), "{word}");
+                let quoted = format!("\"{word}\"");
+                assert_eq!(show(&quoted), word.to_lowercase());
+            }
+        }
+        for word in ["", "i", "ifs", "nano", "dt", "sum", "an\u{212a}"] {
+            assert!(!is_keyword(word), "{word}");
+        }
+    }
+
+    /// Whoever asks for the tokens alone gets those on both sides of what is none.
+    #[test]
+    fn tokens_go_on_past_what_has_no_meaning() {
+        for (text, want) in [
+            ("a $ b", &["a", "wrong", "b"][..]),
+            ("\u{20ac}\u{20ac}+x", &["wrong", "wrong", "+", "x"]),
+            ("a \"b + c", &["a", "wrong", "b", "+", "c"]),
+            ("a {b} c {d", &["a", "c", "wrong"]),
+        ] {
+            let mut names = AsWritten;
+            let tokens = Tokens::new(text, &mut names).map(|token| match token {
+                Ok((_, at)) => &text[at.start as usize..at.end as usize],
+                Err(_) => "wrong",
+            });
+            assert_eq!(tokens.collect::<Vec<_>>(), want, "{text}");
+        }
     }
 
     #[test]
@@ -818,6 +982,20 @@ mod tests {
             ("x[*:3]", "4..5: a dimension's name belongs here"),
             ("x[@1.5]", "3..6: a whole number belongs here"),
             ("x[Sub. + 1]", "7..8: `*` belongs here"),
+            // The functions whose names have spaces.
+            (
+                "1 + VECTOR SELCT(x)",
+                "4..16: there is no function of this name",
+            ),
+            (
+                "allocate up(x, y)",
+                "0..11: there is no function of this name",
+            ),
+            ("vector select + 1", "14..15: `(` belongs here"),
+            ("vector a b", "7..8: there is more here than one expression"),
+            // What is subscripted is a name.
+            ("(a)[1]", "3..4: there is more here than one expression"),
+            ("f(a)[1]", "4..5: there is more here than one expression"),
         ]);
     }
 

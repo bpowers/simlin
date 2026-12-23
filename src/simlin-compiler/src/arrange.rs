@@ -9,10 +9,10 @@
 //! work along the others, so that dimension goes first: what they read and
 //! write is then side by side, and needs no gathering.
 
-use crate::dims::NONE;
 use crate::ir::{ArrayFunction, Axis, AxisId, Index, Op, Renumber, VarId};
 use crate::lower::{Flat, Target, point};
-use crate::names::Map;
+use simlin_base::dimensions::NONE;
+use simlin_base::names::Map;
 
 /// How one variable is to be kept: its dimensions as they are, and which of
 /// them each new one is.

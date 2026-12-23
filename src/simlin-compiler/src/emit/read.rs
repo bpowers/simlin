@@ -6,9 +6,9 @@
 //! wanted at.
 
 use super::{Emit, strides};
-use crate::dims::NONE;
 use crate::ir::{AXES, Access, Axis, AxisSet, ExprId, Index, Op, VarId, bits};
 use crate::program::{A, Code, NAN_AT, NOWHERE, Slot};
+use simlin_base::dimensions::NONE;
 
 /// A base for places that keeps each apart from `NAN_AT`, to be taken off
 /// again.

@@ -1842,36 +1842,36 @@ partition 1, 2 loops: level_1[da1,db1,dc1] level_1[da1,db1,dc2] level_1[da1,db2,
 from 2 to 10 in 1: r2 with 0.5197521 (r2 in da1,db3,dc1, da1,db1,dc2, da3,db1,dc2 and 10 more; b1 in da5,db3,dc2, da5,db2,dc2, da4,db3,dc1 and 7 more)
 == test/test-models/tests/subscript_switching/subscript_switching.mdl
 6 of 6, 89 acted, 62 of them for something, every 1 rows scored
-b1 Balancing in 1 sure 1 mean 0.8504221 last share -0.6320174 score -20.56668 of 5 loops: categories/sum > switching_out > categories_net_flow
-  b1[c5] Balancing in 1 sure 1 mean 0.1936324 last share -0.02382496 score -0.7752955
-  b1[c3] Balancing in 1 sure 1 mean 0.1850051 last share -0.02794099 score -0.9092364
-  b1[c2] Balancing in 1 sure 1 mean 0.1665116 last share -0.04212732 score -1.370878
-  b1[c4] Balancing in 1 sure 1 mean 0.1585888 last share -0.4898414 score -15.94008
-r3 Reinforcing in 1 sure 1 mean 0.08825476 last share 0.1407552 score 4.580358 of 10 loops: categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow
+b2 Balancing in 1 sure 1 mean 0.8504221 last share -0.6320174 score -20.56668 of 5 loops: categories/sum > switching_out
+  b2[c5] Balancing in 1 sure 1 mean 0.1936324 last share -0.02382496 score -0.7752955
+  b2[c3] Balancing in 1 sure 1 mean 0.1850051 last share -0.02794099 score -0.9092364
+  b2[c2] Balancing in 1 sure 1 mean 0.1665116 last share -0.04212732 score -1.370878
+  b2[c4] Balancing in 1 sure 1 mean 0.1585888 last share -0.4898414 score -15.94008
+r3 Reinforcing in 1 sure 1 mean 0.08825476 last share 0.1407552 score 4.580358 of 10 loops: categories/sum > switching_in > categories/sum > switching_in
   r3[c2 > c3] Reinforcing in 1 sure 1 mean 0.01942673 last share 0.004596443 score 0.1495743
   r3[c4 > c5] Reinforcing in 1 sure 1 mean 0.01418163 last share 0.03417947 score 1.112245
   r3[c2 > c5] Reinforcing in 1 sure 1 mean 0.01325974 last share 0.00261289 score 0.08502687
   r3[c1 > c4] Reinforcing in 1 sure 1 mean 0.009804698 last share 0.06157053 score 2.003586
-r4 Reinforcing in 1 sure 1 mean 0.04436911 last share 0.1348291 score 4.387517 of 20 loops: categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow
+r4 Reinforcing in 1 sure 1 mean 0.04436911 last share 0.1348291 score 4.387517 of 20 loops: categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in
   r4[c1 > c2 > c5] Reinforcing in 1 sure 1 mean 0.006663675 last share 0.002463201 score 0.08015579
   r4[c1 > c4 > c5] Reinforcing in 1 sure 1 mean 0.005820223 last share 0.02864122 score 0.9320228
   r4[c1 > c4 > c3] Reinforcing in 1 sure 1 mean 0.005326764 last share 0.0335893 score 1.09304
   r4[c2 > c4 > c3] Reinforcing in 1 sure 1 mean 0.003848569 last share 0.01953805 score 0.6357938
-r5 Reinforcing in 1 sure 1 mean 0.01421167 last share 0.0698032 score 2.271488 of 30 loops: categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow
+r5 Reinforcing in 1 sure 1 mean 0.01421167 last share 0.0698032 score 2.271488 of 30 loops: categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in
   r5[c2 > c5 > c4 > c3] Reinforcing in 1 sure 1 mean 0.002220021 last share 0.009088657 score 0.2957568
   r5[c1 > c3 > c2 > c5] Reinforcing in 1 sure 1 mean 0.001691283 last share 0.0005972351 score 0.01943482
   r5[c1 > c4 > c3 > c5] Reinforcing in 1 sure 1 mean 0.001417351 last share 0.006944436 score 0.2259811
   r5[c1 > c2 > c3 > c5] Reinforcing in 1 sure 1 mean 0.0009513465 last share 0.0003359448 score 0.01093208
-r6 Reinforcing in 1 sure 1 mean 0.002742394 last share 0.02259507 score 0.7352733 of 24 loops: categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > categories/sum > switching_in > categories_net_flow > 3 more #acd40032
+r6 Reinforcing in 1 sure 1 mean 0.002742394 last share 0.02259507 score 0.7352733 of 24 loops: categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in > categories/sum > switching_in
   r6[c1 > c4 > c3 > c2 > c5] Reinforcing in 1 sure 1 mean 0.000924362 last share 0.007615982 score 0.2478341
   r6[c1 > c2 > c5 > c4 > c3] Reinforcing in 1 sure 1 mean 0.0003899652 last share 0.003212992 score 0.104555
   r6[c1 > c4 > c5 > c2 > c3] Reinforcing in 1 sure 1 mean 0.0001949826 last share 0.001606496 score 0.0522775
   r6[c1 > c3 > c2 > c4 > c5] Reinforcing in 1 sure 1 mean 0.0001733179 last share 0.001427997 score 0.04646889
-r2 Reinforcing in 1 sure 1 mean 0 last share 0 score 0 of 5 loops: categories/sum > switching_in > categories_net_flow
-  r2[c1] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
-  r2[c2] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
-  r2[c3] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
-  r2[c4] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
+r1 Reinforcing in 1 sure 1 mean 0 last share 0 score 0 of 5 loops: categories/sum > switching_in
+  r1[c1] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
+  r1[c2] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
+  r1[c3] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
+  r1[c4] Reinforcing in 1 sure 1 mean 0 last share 0 score 0
 partition 1, 6 loops, they meet: categories[c1] categories[c2] categories[c3] categories[c4] categories[c5]
 == test/test-models/tests/subscript_switching/subscript_switching.xmile
 6 of 6, 89 acted, 62 of them for something, every 1 rows scored

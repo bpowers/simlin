@@ -25,8 +25,8 @@ use proptest::prelude::*;
 
 use super::expr0_strategy::{NAME_POOL, expr_strategy};
 use super::*;
-use crate::builtins::BuiltinSig;
-use crate::lexer::Token;
+use crate::function::Function;
+use crate::parse::{AsWritten, Token, Tokens};
 
 /// Does `text` lex as ONE identifier covering the whole input?
 ///
@@ -35,13 +35,8 @@ use crate::lexer::Token;
 /// point: `needs_quoting` restates them, and a restatement can be incomplete
 /// (GH #976).
 fn lexes_as_one_whole_ident(text: &str) -> bool {
-    let mut lexer = crate::lexer::Lexer::new(text);
-    match (lexer.next(), lexer.next()) {
-        (Some(Ok((start, Token::Ident(word), end))), None) => {
-            start == 0 && end == text.len() && word == text
-        }
-        _ => false,
-    }
+    let tokens: Vec<_> = Tokens::new(text, &mut AsWritten).collect();
+    matches!(tokens[..], [Ok((Token::Name { name, .. }, _))] if name == text)
 }
 
 /// Does `text` PARSE as a reference to the variable of that name? Stronger
@@ -68,8 +63,8 @@ fn name_strategy() -> impl Strategy<Value = String> {
 /// quietly excluded from the property above.
 ///
 /// `canonicalize` preserves an embedded `"` (an XMILE `name="a&quot;b"`
-/// reaches the compiler as the canonical `a"b`), and `Lexer::quoted_ident`
-/// terminates on the FIRST `"` with no escape sequence of any kind -- so
+/// reaches the compiler as the canonical `a"b`), and a quoted name ends at the
+/// FIRST `"` with no escape sequence of any kind -- so
 /// `a"b` has no bare spelling AND no quoted spelling. `needs_quoting`
 /// correctly says "quote it"; there is simply nothing to say.
 ///
@@ -77,15 +72,14 @@ fn name_strategy() -> impl Strategy<Value = String> {
 /// `<aux name="a&quot;b">` with zero diagnostics -- and a rename TO one would
 /// persist a corrupted model through the same `patch.rs` path as GH #976: the
 /// rename reprints every dependent equation, so `c = a + 1` would become
-/// `c = "x"y" + 1` and a valid model would stop compiling with
-/// `UnclosedQuotedIdent`. That direction is refused at the front door by
-/// `patch::apply_rename_variable`, which is where the loudness belongs; giving
-/// the name a spelling instead would mean an escape in the lexer's
-/// quoted-identifier rule, a language change and not a printer one.
+/// `c = "x"y" + 1` and a valid model would stop compiling. That direction is
+/// refused at the front door by `patch::apply_rename_variable`, which is where
+/// the loudness belongs; giving the name a spelling instead would mean an escape
+/// in the grammar's quoted names, a language change and not a printer one.
 ///
 /// So what remains is exactly this: a name that can be DEFINED (by either
 /// reader) but never REFERENCED. This test is the characterization pin for
-/// that state, and it reds if the lexer ever grows an escape -- which is
+/// that state, and it reds if the grammar ever grows an escape -- which is
 /// when `print_ident` needs revisiting.
 #[test]
 fn a_canonical_name_containing_a_quote_is_unspellable() {
@@ -106,14 +100,11 @@ fn a_canonical_name_containing_a_quote_is_unspellable() {
     );
 }
 
-/// Every zero-argument builtin's name and alias, from the signature table, so
-/// a builtin added there has a row here.
+/// Every zero-argument builtin's name, from the table of functions, so one added
+/// there has a row here.
 fn nullary_builtin_names() -> Vec<&'static str> {
-    BuiltinSig::ALL
-        .iter()
-        .filter(|sig| sig.is_bare())
-        .flat_map(BuiltinSig::names)
-        .collect()
+    let bare = Function::ALL.iter().filter(|f| f.is_bare());
+    bare.map(|f| f.name()).collect()
 }
 
 /// A model refers to a VARIABLE named like a zero-argument builtin by quoting

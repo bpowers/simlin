@@ -6,10 +6,9 @@
 
 use std::collections::HashMap;
 
-use simlin_base::builtins::ArgKind;
-use simlin_base::common::{CanonicalDimensionName, CanonicalElementName};
+use simlin_base::common::CanonicalElementName;
 use simlin_base::datamodel::{Equation, GraphicalFunction};
-use simlin_base::dimensions::{Dimension, Pairing};
+use simlin_base::dimensions::{DimId, Pairing};
 
 use super::ConversionContext;
 use super::control::Control;
@@ -20,7 +19,6 @@ use crate::mdl::ast::{
     BinaryOp, CallKind, Equation as MdlEquation, Expr, FullEquation, Subscript, UnaryOp,
 };
 use crate::mdl::builtins::eq_lower_space;
-use crate::mdl::implied_subscripts::{Implied, LhsSubscript, implied_subscripts};
 
 /// What a stock's equation is over, as its rate's flows are held to it.
 struct StockShape<'a> {
@@ -352,21 +350,21 @@ impl<'input> ConversionContext<'input> {
     }
 
     /// Whether a rate that writes `flow` with the subscripts `written` reads
-    /// it as the stock's own flow, the one a stock lists by name alone: over
-    /// the stock's dimensions, with the equation's left-hand side's subscripts
-    /// or the ones the writer writes for the name there ([`implied_subscripts`]).
+    /// it as the stock's own flow, the one a stock lists by name alone.
     ///
-    /// A flow over a dimension the stock's is only a part of, or over another
-    /// of the same elements, is not: the engine holds a stock and its flows to
-    /// the same dimensions, though Vensim, which matches elements by name,
-    /// runs both (`flow_dimension_tests`).
+    /// The engine gives each axis of such a flow one of the stock's
+    /// (`Pairing::Full`), so each subscript has to read what that one gives: it
+    /// is the one the equation's left-hand side has there, or the flow's own
+    /// dimension or element that is mapped onto it.
+    ///
+    /// A flow over a dimension the stock's is only a part of is not, though
+    /// Vensim, which matches elements by name, runs one: the engine has a stock's
+    /// flow give one of the stock's elements each of its own
+    /// (`flow_dimension_tests`).
     fn is_the_stocks_flow(&self, flow: &str, written: &[String], stock: &StockShape<'_>) -> bool {
         let dims = self.dimensions_context();
-        let known = |names: &[String]| -> Option<Vec<Dimension>> {
-            names
-                .iter()
-                .map(|name| dims.get(&CanonicalDimensionName::from_raw(name)).cloned())
-                .collect()
+        let known = |names: &[String]| -> Option<Vec<DimId>> {
+            names.iter().map(|name| dims.named(name)).collect()
         };
         let equations = self.symbols.get(flow).map(|info| &info.equations);
         let flow_dims = equations.and_then(|equations| self.dimensions_of(equations));
@@ -375,45 +373,36 @@ impl<'input> ConversionContext<'input> {
             // Dimensions nothing settles: the names alone decide.
             return written == stock.subscripts;
         };
-        let lhs: Vec<LhsSubscript> = stock
-            .subscripts
-            .iter()
-            .map(|name| {
-                let range = CanonicalDimensionName::from_raw(name);
-                match dims.get(&range) {
-                    Some(_) => LhsSubscript::Range(range),
-                    None => LhsSubscript::Element(CanonicalElementName::from_raw(name)),
-                }
-            })
-            .collect();
-        let element = CanonicalElementName::from_raw;
-        // What the engine takes for a stock's flow is one whose every axis pairs
-        // with one of the stock's.
-        if dims.pair(&source, &over, Pairing::Flow).contains(&None) {
-            return false;
-        }
-        // A dimension's name reads the element the flow's name alone does,
-        // whichever way a mapping between the two runs; an element's need not.
-        let of_dimensions = lhs.iter().all(|s| matches!(s, LhsSubscript::Range(_)));
-        if of_dimensions && written == stock.subscripts {
-            return true;
-        }
-        let implied = implied_subscripts(&source, &over, &lhs, ArgKind::Scalar, dims);
-        let Some(implied) = implied else {
-            return false;
-        };
-        implied.len() == written.len()
-            && implied
+        let has = |all: &[DimId], times, one| all.iter().filter(|d| **d == one).count() == times;
+        let pairs = dims.pair(&source, &over, Pairing::Full);
+        written.len() == source.len()
+            && written
                 .iter()
                 .zip(&source)
-                .zip(written)
-                .all(|((implied, source), written)| match implied {
-                    Implied::AsOnTheLeft(at) => *written == stock.subscripts[*at],
-                    Implied::OwnDimension => {
-                        CanonicalDimensionName::from_raw(written) == *source.canonical_name()
+                .zip(pairs)
+                .all(|((written, &axis), pair)| {
+                    let Some(at) = pair else {
+                        return false;
+                    };
+                    let on_the_left = &stock.subscripts[at];
+                    match dims.named(on_the_left) {
+                        None => {
+                            dims.read(axis, over[at], on_the_left)
+                                == Some(CanonicalElementName::from_raw(written))
+                        }
+                        // A dimension's name reads the element the flow's name alone
+                        // does, whichever way a mapping between the two runs.
+                        Some(_) if written == on_the_left => true,
+                        // The flow's own stands for the axis that it is mapped onto,
+                        // all of it, where it can stand for no other.
+                        Some(range) => {
+                            dims.named(written) == Some(axis)
+                                && range == over[at]
+                                && dims.maps_onto(axis, range)
+                                && has(&source, 1, axis)
+                                && has(&over, 0, axis)
+                        }
                     }
-                    Implied::Element(read) => element(written) == *read,
-                    Implied::Whole => false,
                 })
     }
 

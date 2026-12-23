@@ -2,11 +2,7 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-//! What a host is told of a model, and that the packages mean one thing by a name.
-
-use proptest::prelude::*;
-use simlin_base::canonicalize;
-use simlin_base::lexer::{Lexer, Token};
+//! What a host is told of a model.
 
 use super::*;
 use crate::diagnostic::DiagnosticSeverity;
@@ -597,70 +593,4 @@ fn a_dimension_goes_by_its_name_in_any_case() {
         .array_aux("x[dim_a]", "2 * Dim_A")
         .array_aux("y[DIM A]", "x[dim_A] + 1");
     assert_eq!(project.series("y[a2]")[0], 5.0);
-}
-
-/// The names of the values of a model with a variable of this name.
-///
-/// What is a name, and which names are one, is decided twice: by simlin-base for
-/// the files and the editor, and by simlin-compiler for its runs. The two
-/// tests below hold them together.
-fn compiled(variable: &str) -> Vec<String> {
-    let mut project = TestProject::new("names")
-        .aux("x", "1", None)
-        .build_datamodel();
-    project.models[0]
-        .variables
-        .rewrite(|all| all[0].set_ident(variable.to_string()));
-    let compiled = simlin_compiler::compile(&project::project(&project, "main"));
-    let values = compiled.map(|c| c.values()).unwrap_or_default();
-    values.into_iter().map(|(name, _)| name).collect()
-}
-
-/// The pieces that each rule of a canonical name is about: quotes, periods and
-/// the marks for them, backslashes, spaces, and letters whose small form
-/// depends on what is beside them or is more than one letter.
-const PIECES: &[&str] = &[
-    "a", "Z", "_", "0", ".", " ", "\t", "\n", "\r", "\\", "\\n", "\"", "\u{b7}", "\u{2024}",
-    "\u{a0}", "\u{2003}", "\u{3a3}", "\u{3c3}", "\u{3c2}", "\u{c9}", "e\u{301}", "\u{1c5}",
-    "\u{130}",
-];
-
-proptest! {
-    #[test]
-    fn a_name_has_one_canonical_form(
-        pieces in proptest::collection::vec(proptest::sample::select(PIECES), 1..12)
-    ) {
-        let name: String = pieces.concat();
-        let canonical = canonicalize(&name).into_owned();
-        // A variable with no name is none.
-        prop_assume!(!canonical.is_empty());
-        let names = compiled(&name);
-        prop_assert!(names.contains(&canonical), "{name:?}: {names:?} without {canonical:?}");
-    }
-}
-
-/// Every character that can stand in a name without quotes, in a name.
-#[test]
-fn a_character_is_part_of_a_name_or_is_not() {
-    // One of each script and kind, and those that are no letters: a mark that
-    // joins two consonants in Hindi, an accent after its letter, a vowel sign
-    // in Thai, and the mark between a module and its variable.
-    let some = "a_9.\u{b7}\u{e9}\u{301}\u{94d}\u{93f}\u{e31}\u{4e2d}\u{3042}\u{ff3f}\u{203f}\u{2160}$#@!?~\u{2024}\u{205a}\u{20ac}\u{bd}\u{b2}\u{2460}\u{1f600}";
-    for c in some.chars() {
-        for text in [format!("a{c}b"), c.to_string()] {
-            let mut lexer = Lexer::new(&text);
-            let whole =
-                matches!(lexer.next(), Some(Ok((0, Token::Ident(_), end))) if end == text.len());
-            let project = TestProject::new("names")
-                .aux("reader", &text, None)
-                .build_datamodel();
-            // Nothing has the name, and a digit alone is a number.
-            let unknown = |f: &simlin_compiler::Finding| {
-                f.kind == simlin_compiler::FindingKind::UnknownVariable
-            };
-            let is_a_name = simlin_compiler::compile(&project::project(&project, "main"))
-                .is_err_and(|found| found.iter().all(unknown));
-            assert_eq!(is_a_name, whole, "{text:?}");
-        }
-    }
 }

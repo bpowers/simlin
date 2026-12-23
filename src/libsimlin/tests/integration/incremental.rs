@@ -667,14 +667,10 @@ fn test_ac2_1_patch_syntax_error_rejected() {
             "patch with syntax error should be rejected when allow_errors=false"
         );
         let code = simlin_error_get_code(out_error);
-        // Syntax errors produce equation-level error codes (e.g.
-        // UnrecognizedToken, etc.)
         assert!(
             matches!(
                 code,
-                SimlinErrorCode::UnrecognizedToken
-                    | SimlinErrorCode::ExtraToken
-                    | SimlinErrorCode::UnrecognizedEof
+                SimlinErrorCode::UnrecognizedToken | SimlinErrorCode::UnrecognizedEof
             ),
             "expected a parse/syntax error code, got {:?}",
             code

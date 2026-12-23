@@ -5,7 +5,7 @@
 //! A system dynamics compiler that does its work in one batch, and the machine
 //! that runs what it makes.
 //!
-//! A [`Project`] is parsed (`parse`), flattened to one list of arrayed
+//! A [`Project`] is parsed ([`simlin_base::parse`]), flattened to one list of arrayed
 //! variables whose equations are expressions (`lower`, `ir`), put in order
 //! (`order`), and turned into a [`Compiled`] program for a register machine
 //! whose instructions work on whole arrays (`emit`, `program`, `machine`). A
@@ -68,10 +68,8 @@ mod arithmetic;
 mod arrange;
 mod belt;
 mod compiled;
-mod dims;
 mod emit;
 mod finding;
-mod function;
 mod ir;
 pub mod loops;
 mod lower;
@@ -79,7 +77,6 @@ mod machine;
 mod meaning;
 mod names;
 mod order;
-mod parse;
 mod program;
 mod project;
 mod run;
@@ -96,11 +93,12 @@ pub use compiled::{Checked, Compiled, check, check_units, compile};
 pub use finding::{Finding, FindingKind, Misread, Place};
 pub use lower::{Read, Reads, reads};
 pub use meaning::Meanings;
-pub use parse::Span;
 pub use project::{
-    At, Call, Clause, Connection, Conveyor, ConveyorOption, Dimension, Elements, Inflow, Kind,
-    Leak, Mapping, Model, Outflow, Project, Spread, UnitDefinition, Variable,
+    At, Call, Clause, Connection, Conveyor, ConveyorOption, Inflow, Kind, Leak, Model, Outflow,
+    Project, Spread, UnitDefinition, Variable,
 };
 pub use run::{History, Method, Run, Specs};
+pub use simlin_base::datamodel::{Dimension, DimensionElements, DimensionMapping};
+pub use simlin_base::parse::Span;
 pub use table::{Mode, Table};
 pub use units::{Unit, UnitReader};

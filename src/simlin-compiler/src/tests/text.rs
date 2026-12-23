@@ -24,11 +24,12 @@
 //!   declared and the units of time
 
 use crate::project::{
-    At, Call, Clause, Connection, Conveyor, Dimension, Elements, Inflow, Kind, Leak, Mapping,
-    Model, Outflow, Project, Spread, UnitDefinition, Variable,
+    At, Call, Clause, Connection, Conveyor, Inflow, Kind, Leak, Model, Outflow, Project, Spread,
+    UnitDefinition, Variable,
 };
 use crate::run::{Method, Specs};
 use crate::table::{Mode, Table};
+use simlin_base::datamodel::{Dimension, DimensionElements, DimensionMapping};
 
 fn words(s: &str) -> Vec<&str> {
     s.split_whitespace().collect()
@@ -78,16 +79,16 @@ pub fn read(text: &str) -> (Project, Specs) {
                         .map(|(a, b)| (a.to_string(), b.to_string()))
                         .unwrap()
                 };
-                let map = Mapping {
+                let map = DimensionMapping {
                     target: target.to_string(),
-                    pairs: words(pairs).into_iter().map(pair).collect(),
+                    element_map: words(pairs).into_iter().map(pair).collect(),
                 };
                 project
                     .dimensions
                     .iter_mut()
                     .find(|d| d.name == from)
                     .unwrap()
-                    .maps
+                    .mappings
                     .push(map);
             }
             "model" => {
@@ -237,13 +238,13 @@ fn dimension(line: &str) -> Dimension {
         .split_once(" of ")
         .map_or((rest, None), |(e, p)| (e, Some(p.to_string())));
     let elements = match elements.trim().parse() {
-        Ok(n) => Elements::Count(n),
-        Err(_) => Elements::Names(strings(elements, ' ')),
+        Ok(n) => DimensionElements::Indexed(n),
+        Err(_) => DimensionElements::Named(strings(elements, ' ')),
     };
     Dimension {
         name: name.to_string(),
         elements,
-        maps: Vec::new(),
+        mappings: Vec::new(),
         parent,
     }
 }
@@ -350,7 +351,7 @@ fn variable(dims: &[Dimension], all: &mut Vec<Variable>, kind: &str, line: &str)
             return dim.to_string();
         }
         dims.iter()
-            .find(|d| matches!(&d.elements, Elements::Names(v) if v.contains(e)))
+            .find(|d| matches!(&d.elements, DimensionElements::Named(v) if v.contains(e)))
             .unwrap()
             .name
             .clone()

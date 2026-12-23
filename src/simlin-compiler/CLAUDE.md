@@ -1,13 +1,14 @@
 # simlin-compiler
 
 A system dynamics compiler that does its work in one batch, and the machine that runs what it makes.
-It depends on `unicode-xid` alone (what a letter is, in any script), has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project, everything there is to say of it (`check`), and what each variable reads (`reads`).
+It depends on [simlin-base](/src/simlin-base/CLAUDE.md) alone, has no unsafe code, and reads no files: a host gives it a project as plain data (`project.rs`) and gets back a compiled project, everything there is to say of it (`check`), and what each variable reads (`reads`).
 [simlin-engine](/src/simlin-engine/CLAUDE.md) is what the products compile and run with, and the one place that uses this crate.
 The root `CLAUDE.md` holds the development rules; this file is a map of where functionality lives (paths are relative to this crate's `src/`) and of the standing invariants code in this crate keeps.
 
 ## The stages
 
-- `parse.rs`: equation text to a tree, once for each text; `names.rs` gives each spelling of a name one symbol.
+- What it reads a project by is simlin-base's: the grammar of equations (`parse`), which it goes through once for each text, the symbol each name has (`names`), the functions (`function`), and how dimensions go together (`dimensions`).
+  `names.rs` here has the names of the variables that nobody wrote.
 - `lower/`: the project to one flat list of arrayed variables with their equations as expressions (`ir.rs`).
   - `models.rs` reads each model once; `expand.rs` makes the variables of each use of one: the model that runs, its modules, and each call of a function that is a model.
     `library.rs` has the functions that are models without a project's having them (`TREND`, `SMTHN`, ...).

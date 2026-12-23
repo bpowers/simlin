@@ -16,10 +16,10 @@
 use super::Ready;
 use super::links::{How, Link, Move};
 use crate::belt::Belts;
-use crate::dims::NONE;
 use crate::finding::Finding;
 use crate::machine::{self, Kept, Shared};
 use crate::run::{History, Run, Seen};
+use simlin_base::dimensions::NONE;
 
 /// Every link's score at some of the rows that a run saves.
 #[derive(Default)]

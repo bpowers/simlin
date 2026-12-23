@@ -9,13 +9,14 @@ use super::fault;
 use super::models::unknown_variable;
 use super::reference::{Read, Star, not_over};
 use super::{FindingKind, Lower, Lowered, library, listed};
-use crate::dims::{DimId, NONE, Pairing};
-use crate::function::Function;
 use crate::ir::{Axis, Binary, Clock, ExprId, Op, Ternary, Unary};
-use crate::names::{HIDDEN, PATH, Sym};
-use crate::parse::{Node, NodeId, Span, is_word};
-use crate::project::Elements;
+use crate::names::HIDDEN;
 use crate::table::Mode;
+use simlin_base::datamodel::DimensionElements;
+use simlin_base::dimensions::{DimId, NONE, Pairing};
+use simlin_base::function::Function;
+use simlin_base::names::{PATH, Sym};
+use simlin_base::parse::{Node, NodeId, Span, is_word};
 
 impl Lower<'_> {
     pub fn expression(&mut self, cx: &Context, n: NodeId, read: Read) -> Lowered<ExprId> {
@@ -83,7 +84,7 @@ impl Lower<'_> {
                 for (op, term, span) in chain.into_iter().rev() {
                     let term = self.expression(cx, term, read)?;
                     self.flat.exprs.here = span;
-                    let both = self.flat.exprs.binary(op, x, term);
+                    let both = self.flat.exprs.binary(op.into(), x, term);
                     x = self.whole(cx, both, span)?;
                 }
                 Ok(x)
@@ -130,7 +131,7 @@ impl Lower<'_> {
         }
         // An element by its dimension's name is that before it is a variable of a
         // module of that name; by its own name alone it is a variable first.
-        let qualified = self.flat.dims.qualified(s, &self.names);
+        let qualified = self.flat.dims.qualified(self.names.str(s), &self.names);
         if qualified.is_none()
             && let Some(v) = self.find(cx.scope, s)
         {
@@ -203,7 +204,7 @@ impl Lower<'_> {
         let declared = &self.project.dimensions[d.0 as usize];
         let at = self.flat.dims.has(d, element);
         let element = match (&declared.elements, at) {
-            (Elements::Names(names), Some(at)) => &names[at as usize],
+            (DimensionElements::Named(names), Some(at)) => &names[at as usize],
             _ => self.names.str(element),
         };
         let (dim, element) = (spelled(&declared.name), spelled(element));
