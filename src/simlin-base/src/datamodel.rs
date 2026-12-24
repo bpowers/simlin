@@ -1734,18 +1734,6 @@ bitwise_eq!(StockFlow {
     sketch_compat,
 });
 
-impl StockFlow {
-    pub fn get_variable_name(&self, uid: i32) -> Option<&str> {
-        for element in self.elements.iter() {
-            if element.get_uid() == uid {
-                return element.get_name();
-            }
-        }
-
-        None
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum View {
     StockFlow(StockFlow),

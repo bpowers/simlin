@@ -19,7 +19,7 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 ## Contracts
 
 - Variables carry BOTH `ident` (canonical; the `Model.variables` Map key, and it must match engine-canonical idents in sim results, error details, and view-element lookups) and an optional `rawName` (the display spelling from the wire `name`, e.g. "Total Students").
-  `*FromJson` populates `rawName`; `*ToJson` emits `rawName ?? ident` as `name`.
+  `*FromJson` populates `rawName`; `*ToJson` (of a variable and of a view, which is what the editor saves; nothing in TypeScript writes a whole model) emits `rawName ?? ident` as `name`.
   A view element's name is put right as the view is read when, as stored, it names no variable but another spelling of it does (`elementName`, the one place that mends projects already stored: one imported from Vensim can lack the quotes a name with a period needs).
   This is what keeps the editor's full-upsert paths from downgrading an imported model's display names one edit at a time (issue #906): the engine stores the payload's `name` verbatim and does all matching canonically (issue #890), so the payload's spelling is authoritative for presentation.
 - `Stock`, `Flow`, and `Aux` interfaces all carry `canBeModuleInput` and `isPublic` boolean fields.
@@ -31,7 +31,6 @@ For build/test/lint commands, see [docs/dev/commands.md](/docs/dev/commands.md).
 - Sim results attach to variables as `data` through `groupSeriesByIdent(data, previous?)` (series grouped per variable ident; a variable whose Series objects are unchanged keeps `previous`'s array) and `projectAttachSeries(project, grouped, modelName)` (attaches those arrays by identity).
   A host that re-renders the project often must attach a stable grouping: the diagram's sparklines memoize on the array's identity.
 - `Model.macroSpec?: MacroSpec` (`parameters`/`primaryOutput`/`additionalOutputs`) is set exactly when the model is a callable macro template (imported `:MACRO:` / XMILE `<macro>`).
-  `macroSpecFromJson`/`macroSpecToJson` round-trip it; `additionalOutputs` is omitted from JSON when empty.
   Consumers gate macro-marked models out of module-reference UI (`@simlin/diagram`'s `isMacroModel`).
 
 ## Tests

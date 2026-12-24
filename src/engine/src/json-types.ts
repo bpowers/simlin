@@ -233,11 +233,6 @@ export interface JsonModule {
   isPublic?: boolean;
 }
 
-/**
- * Union type for all JSON variable types.
- */
-export type JsonVariable = JsonStock | JsonFlow | JsonAuxiliary | JsonModule;
-
 // View types
 
 /**
@@ -745,52 +740,4 @@ export interface JsonModelPatch {
 export interface JsonProjectPatch {
   projectOps?: JsonProjectOperation[];
   models?: JsonModelPatch[];
-}
-
-// Type guards for discriminating operations
-
-export function isUpsertStock(op: JsonModelOperation): op is UpsertStockOp {
-  return op.type === 'upsertStock';
-}
-
-export function isUpsertFlow(op: JsonModelOperation): op is UpsertFlowOp {
-  return op.type === 'upsertFlow';
-}
-
-export function isUpsertAux(op: JsonModelOperation): op is UpsertAuxOp {
-  return op.type === 'upsertAux';
-}
-
-export function isUpsertModule(op: JsonModelOperation): op is UpsertModuleOp {
-  return op.type === 'upsertModule';
-}
-
-export function isDeleteVariable(op: JsonModelOperation): op is DeleteVariableOp {
-  return op.type === 'deleteVariable';
-}
-
-export function isRenameVariable(op: JsonModelOperation): op is RenameVariableOp {
-  return op.type === 'renameVariable';
-}
-
-export function isUpsertView(op: JsonModelOperation): op is UpsertViewOp {
-  return op.type === 'upsertView';
-}
-
-export function isDeleteView(op: JsonModelOperation): op is DeleteViewOp {
-  return op.type === 'deleteView';
-}
-
-export function isUpdateStockFlows(op: JsonModelOperation): op is UpdateStockFlowsOp {
-  return op.type === 'updateStockFlows';
-}
-
-// Type guards for project operations
-
-export function isSetSimSpecs(op: JsonProjectOperation): op is SetSimSpecsOp {
-  return op.type === 'setSimSpecs';
-}
-
-export function isAddModel(op: JsonProjectOperation): op is AddModelOp {
-  return op.type === 'addModel';
 }

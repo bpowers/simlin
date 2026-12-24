@@ -220,7 +220,6 @@ interface EditorState {
   // here. The controller never owns presentation state.
   modelErrors: readonly Error[];
   dialOpen: boolean;
-  dialVisible: boolean;
   selectedTool: 'stock' | 'flow' | 'aux' | 'link' | 'module' | undefined;
   selection: ReadonlySet<UID>;
   showDetails: 'variable' | 'errors' | undefined;
@@ -459,16 +458,13 @@ interface EditorLatest {
   state: EditorState;
 }
 
-// Main model editor (the imperative shell). Converted from a
-// React.PureComponent to a React.memo function component: React.memo replaces
-// PureComponent's shallow-prop gate (state changes always re-render in both
-// worlds). EditorState is held as a single useState object with a class-like
-// merging `setState` helper, preserving the class's merged-snapshot semantics
-// for handlers that issue several setState calls in sequence. Former instance
-// fields become refs (see EditorRefs); former props/state reads from
-// escaped callbacks go through the `latest` ref (see EditorLatest).
+// Main model editor (the imperative shell). EditorState is a single useState
+// object with a merging `setState` helper, for handlers that issue several
+// setState calls in sequence. What outlives a render without causing one is in
+// refs (see EditorRefs), and callbacks that escape a render read props and state
+// through the `latest` ref (see EditorLatest).
 export const Editor = React.memo(function Editor(props: EditorProps): React.ReactElement {
-  // ---- Instance fields (formerly *) as one ref -----------------------
+  // ---- What outlives a render, as one ref ----------------------------
   const refs = React.useRef<EditorRefs>(undefined as unknown as EditorRefs);
 
   // Build a fresh ProjectController wired to the given props. Constructing a
@@ -552,7 +548,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     controllerSnapshot: defined(r.controller).getSnapshot(),
     modelErrors: [],
     dialOpen: false,
-    dialVisible: true,
     selectedTool: undefined,
     selection: new Set<number>(),
     showDetails: undefined,
@@ -928,12 +923,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     }
   }, [readOnlyModeNow]);
 
-  // ---- Handlers (formerly bound class methods) ----------------------------
-  // Each is wrapped in useCallback([]) so its identity is stable across
-  // renders -- exactly as the class's bound methods were -- which preserves the
-  // memoization of the React.memo'd children they are passed to (the diagram,
-  // Status, UndoRedoBar, ZoomBar). They read CURRENT props/state through
-  // `latest`/`r`, never a stale render closure, so empty deps is correct.
+  // ---- Handlers -----------------------------------------------------------
+  // Each is wrapped in useCallback([]) so its identity is stable across renders,
+  // which preserves the memoization of the React.memo'd children they are passed
+  // to (the diagram, Status, UndoRedoBar, ZoomBar). They read CURRENT
+  // props/state through `latest`/`r`, never a stale render closure, so empty
+  // deps is correct.
 
   const handleKeyDown = React.useCallback((e: KeyboardEvent): void => {
     const { props: p, state } = latest.current;
@@ -2119,15 +2114,12 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
     const project = getProject();
     if (!project) return { visible: false };
 
-    // AC4.4: stdlib models show read-only message
     if (isStdlibModel(modelName)) {
       return { visible: true, label: 'Standard library model (read-only)' };
     }
 
-    // AC4.1, AC4.2: count instances
     const count = countModelInstances(project, modelName);
 
-    // AC4.3: single instance shows no banner
     if (count <= 1) return { visible: false };
 
     return {
@@ -2471,7 +2463,7 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
   };
 
   const getEditorControls = (): React.ReactElement | undefined => {
-    const { dialOpen, dialVisible, selectedTool } = state;
+    const { dialOpen, selectedTool } = state;
 
     // The creation toolbar is pure mutation affordance: hidden for read-only
     // viewers and stdlib models alike (the unified gate), and without a diagram
@@ -2487,7 +2479,6 @@ export const Editor = React.memo(function Editor(props: EditorProps): React.Reac
       <SpeedDial
         ariaLabel="hide or show editor tools"
         className={styles.speedDial}
-        hidden={!dialVisible}
         icon={<SpeedDialIcon icon={<EditIcon />} openIcon={<ClearIcon />} />}
         onClick={handleDialClick}
         onClose={handleDialClose}

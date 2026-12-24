@@ -3,7 +3,7 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 //! MDL writer sketch-section tests (element, connector, and whole-section
-//! serialization -- the former Phase 5 Tasks 1-3 block). Split out of
+//! serialization). Split out of
 //! `writer_tests.rs` to stay under the per-file line cap (GH #645); shares the
 //! `make_*` fixture helpers from the sibling `tests` module.
 
@@ -11,7 +11,7 @@ use super::tests::{make_aux, make_project};
 use super::*;
 use simlin_base::datamodel::{self, ViewElement, view_element};
 
-// ---- Phase 5 Task 1: Sketch element serialization (types 10, 11, 12) ----
+// ---- Sketch element serialization (types 10, 11, 12) ----
 
 #[test]
 fn sketch_aux_element() {
@@ -373,7 +373,7 @@ fn sketch_alias_element_offsets_stock_ghost_coordinates() {
     );
 }
 
-// ---- Phase 5 Task 2: Connector serialization (type 1) ----
+// ---- Connector serialization (type 1) ----
 
 #[test]
 fn sketch_link_straight() {
@@ -548,7 +548,7 @@ fn sketch_link_multipoint_emits_all_points() {
     );
 }
 
-// ---- Phase 5 Task 3: Complete sketch section assembly ----
+// ---- Complete sketch section assembly ----
 
 #[test]
 fn sketch_section_structure() {

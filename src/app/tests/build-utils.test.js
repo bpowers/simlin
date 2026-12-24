@@ -8,6 +8,7 @@ const os = require('os');
 
 const {
   checkRequiredFiles,
+  isBackendPath,
   measureFileSizesBeforeBuild,
   printFileSizesAfterBuild,
   _formatBytes: formatBytes,
@@ -23,6 +24,27 @@ beforeEach(() => {
 });
 afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// isBackendPath
+// ---------------------------------------------------------------------------
+
+describe('isBackendPath', () => {
+  // The routes of src/server/app.ts and authn.ts that the app itself calls.
+  test.each(['/session', '/api/user', '/api/projects', '/api/projects/someone/model', '/api/preview/someone/model'])(
+    'passes %s on',
+    (pathname) => {
+      expect(isBackendPath(pathname)).toBe(true);
+    },
+  );
+
+  test.each(['/', '/new', '/someone/model', '/sessions/model', '/api', '/apiary/model', '/static/js/index.js'])(
+    'keeps %s',
+    (pathname) => {
+      expect(isBackendPath(pathname)).toBe(false);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -65,10 +87,6 @@ describe('canReadAsset', () => {
 
   test('accepts .css files', () => {
     expect(canReadAsset('styles.abc123.css')).toBe(true);
-  });
-
-  test('rejects service-worker.js', () => {
-    expect(canReadAsset('service-worker.js')).toBe(false);
   });
 
   test('rejects non-js/css files', () => {

@@ -25,7 +25,15 @@ function checkRequiredFiles(files) {
 }
 
 function canReadAsset(asset) {
-  return /\.(js|css)$/.test(asset) && !/service-worker\.js/.test(asset);
+  return /\.(js|css)$/.test(asset);
+}
+
+/**
+ * Whether the dev server passes a request on to the backend. Everything else,
+ * a project's own path (`/username/project`) included, is the app's.
+ */
+function isBackendPath(pathname) {
+  return pathname === '/session' || pathname.startsWith('/api/');
 }
 
 function formatBytes(bytes) {
@@ -178,6 +186,7 @@ function printFileSizesAfterBuild(
 
 module.exports = {
   checkRequiredFiles,
+  isBackendPath,
   measureFileSizesBeforeBuild,
   printFileSizesAfterBuild,
   // Exported for testing only:

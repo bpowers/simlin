@@ -922,81 +922,6 @@ fn test_canonical_ident_with_dots() {
 }
 
 #[test]
-fn test_ident_join_operation() {
-    // Test joining two canonical identifiers
-    let module = CanonicalStr::from_canonical_unchecked("model");
-    let var = CanonicalStr::from_canonical_unchecked("variable");
-    let joined = Ident::<Canonical>::join(&module, &var);
-    assert_eq!(joined.as_str(), "model·variable");
-    assert_eq!(joined.to_source_repr(), "model.variable");
-}
-
-#[test]
-fn test_canonical_str_operations() {
-    let canonical = Ident::new("module.sub.variable");
-    let canonical_str = canonical.as_canonical_str();
-
-    // Test split_at_dot
-    if let Some((before, after)) = canonical_str.split_at_dot() {
-        assert_eq!(before.as_str(), "module");
-        assert_eq!(after.as_str(), "sub·variable");
-
-        // Test nested split on the after part
-        if let Some((first, rest)) = after.split_at_dot() {
-            assert_eq!(first.as_str(), "sub");
-            assert_eq!(rest.as_str(), "variable");
-        } else {
-            panic!("Expected successful nested split");
-        }
-    } else {
-        panic!("Expected successful split");
-    }
-
-    // Test with no dots
-    let no_dots = Ident::new("simple");
-    assert!(no_dots.as_canonical_str().split_at_dot().is_none());
-}
-
-#[test]
-fn test_canonical_str_strip_prefix() {
-    let ident = Ident::new("stdlib⁚smooth");
-    let canonical_str = ident.as_canonical_str();
-
-    if let Some(stripped) = canonical_str.strip_prefix("stdlib⁚") {
-        assert_eq!(stripped.as_str(), "smooth");
-    } else {
-        panic!("Expected successful prefix strip");
-    }
-
-    // Test that stripped result maintains canonical form
-    let ident2 = Ident::new("model.Sub Module");
-    let canonical_str2 = ident2.as_canonical_str();
-    if let Some(stripped) = canonical_str2.strip_prefix("model·") {
-        assert_eq!(stripped.as_str(), "sub_module");
-    } else {
-        panic!("Expected successful prefix strip");
-    }
-}
-
-#[test]
-fn test_canonical_str_utility_methods() {
-    let ident = Ident::new("model.variable");
-    let canonical_str = ident.as_canonical_str();
-
-    // Test starts_with
-    assert!(canonical_str.starts_with("model·"));
-    assert!(!canonical_str.starts_with("other·"));
-
-    assert_eq!(canonical_str.as_str(), "model·variable");
-
-    // `find` reports BYTE offsets, and the module separator U+00B7 is 2 bytes
-    // in UTF-8: it sits at 5, so the variable half starts at 7, not at 6.
-    assert_eq!(canonical_str.find("·"), Some(5));
-    assert_eq!(canonical_str.find("variable"), Some(7));
-    assert_eq!(canonical_str.find("notfound"), None);
-}
-
-#[test]
 fn test_display_format_edge_cases() {
     // Test empty string
     let empty = canonicalize("");
@@ -1018,19 +943,12 @@ fn test_unchecked_constructors() {
     let canonical_string = "already_canonical".to_string();
     let ident = Ident::<Canonical>::from_unchecked(canonical_string.clone());
     assert_eq!(ident.as_str(), "already_canonical");
-
-    // Test unchecked construction of CanonicalStr
-    let canonical_slice = CanonicalStr::from_canonical_unchecked("canonical·str");
-    assert_eq!(canonical_slice.as_str(), "canonical·str");
 }
 
 #[test]
 fn test_fmt_display_implementations() {
     let ident = Ident::new("Model.Var");
     assert_eq!(format!("{ident}"), "model·var");
-
-    let canonical_str = ident.as_canonical_str();
-    assert_eq!(format!("{canonical_str}"), "model·var");
 }
 
 /// Tests for the interned storage backing the canonical identifier newtypes
@@ -1331,61 +1249,6 @@ pub struct Ident<State = Canonical> {
     _phantom: PhantomData<State>,
 }
 
-/// A borrowed canonical string slice wrapper
-/// This type guarantees the string is in canonical form
-#[derive(Debug, PartialEq, Eq, Hash)]
-pub struct CanonicalStr<'a> {
-    inner: &'a str,
-}
-
-impl<'a> CanonicalStr<'a> {
-    /// Create a CanonicalStr from a string known to be canonical
-    ///
-    /// Note: Caller must guarantee that the string is already in canonical form
-    pub fn from_canonical_unchecked(s: &'a str) -> Self {
-        CanonicalStr { inner: s }
-    }
-
-    /// Get the underlying string slice
-    pub fn as_str(&self) -> &str {
-        self.inner
-    }
-
-    /// Convert canonical identifier to source code representation.
-    ///
-    /// Replaces middle dots (·) used internally for module hierarchy separators
-    /// back to periods (.) for display in source code or user-facing output.
-    pub fn to_source_repr(&self) -> Cow<'_, str> {
-        canonical_to_source(self.inner)
-    }
-
-    /// Find and split at the first middle dot, maintaining canonical guarantee
-    pub fn split_at_dot(&self) -> Option<(CanonicalStr<'a>, CanonicalStr<'a>)> {
-        self.inner.find('·').map(|pos| {
-            let before = CanonicalStr::from_canonical_unchecked(&self.inner[..pos]);
-            let after = CanonicalStr::from_canonical_unchecked(&self.inner[pos + '·'.len_utf8()..]);
-            (before, after)
-        })
-    }
-
-    /// Strip a prefix if present, maintaining canonical guarantee
-    pub fn strip_prefix(&self, prefix: &str) -> Option<CanonicalStr<'a>> {
-        self.inner
-            .strip_prefix(prefix)
-            .map(CanonicalStr::from_canonical_unchecked)
-    }
-
-    /// Check if this identifier starts with a given prefix
-    pub fn starts_with(&self, prefix: &str) -> bool {
-        self.inner.starts_with(prefix)
-    }
-
-    /// Find the position of a substring
-    pub fn find(&self, pat: &str) -> Option<usize> {
-        self.inner.find(pat)
-    }
-}
-
 impl Ident<Canonical> {
     /// Create a canonical identifier from a raw string.
     ///
@@ -1419,27 +1282,9 @@ impl Ident<Canonical> {
         }
     }
 
-    /// Get as a CanonicalStr
-    pub fn as_canonical_str(&self) -> CanonicalStr<'_> {
-        CanonicalStr::from_canonical_unchecked(&self.inner)
-    }
-
-    /// Join two canonical identifiers with a middle dot separator
-    pub fn join(module: &CanonicalStr, var: &CanonicalStr) -> Self {
-        Ident {
-            inner: format!("{}·{}", module.as_str(), var.as_str()).into(),
-            _phantom: PhantomData,
-        }
-    }
-
     /// Get the underlying canonical string
     pub fn as_str(&self) -> &str {
         &self.inner
-    }
-
-    /// Consume self and return the underlying String
-    pub fn into_string(self) -> String {
-        self.inner.to_string()
     }
 
     /// Convert canonical identifier to source code representation.
@@ -1504,22 +1349,10 @@ impl std::borrow::Borrow<str> for CanonicalElementName {
     }
 }
 
-impl<'a> AsRef<str> for CanonicalStr<'a> {
-    fn as_ref(&self) -> &str {
-        self.inner
-    }
-}
-
 // Display implementations
 impl fmt::Display for Ident<Canonical> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.inner)
-    }
-}
-
-impl<'a> fmt::Display for CanonicalStr<'a> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.inner)
     }
 }
 
@@ -1792,33 +1625,6 @@ macro_rules! eprintln(
         use std::io::Write;
         let r = writeln!(&mut ::std::io::stderr(), $($arg)*);
         r.expect("failed printing to stderr");
-    }}
-);
-
-/// `Err` of an `EquationError` at `start..end`. The four-argument form carries
-/// the reason the raising site had in hand; the three-argument form is for a
-/// failure the code and the span already describe (see `EquationError::details`).
-#[macro_export]
-macro_rules! eqn_err(
-    ($code:tt, $start:expr, $end:expr) => {{
-        use $crate::common::{EquationError, ErrorCode};
-        Err(EquationError::new(ErrorCode::$code, $start, $end))
-    }};
-    ($code:tt, $start:expr, $end:expr, $details:expr) => {{
-        use $crate::common::{EquationError, ErrorCode};
-        Err(EquationError::detailed(ErrorCode::$code, $start, $end, $details))
-    }};
-);
-
-#[macro_export]
-macro_rules! model_err(
-    ($code:tt, $str:expr) => {{
-        use $crate::common::{Error, ErrorCode, ErrorKind};
-        Err(Error::new(
-            ErrorKind::Model,
-            ErrorCode::$code,
-            Some($str),
-        ))
     }}
 );
 

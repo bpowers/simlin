@@ -8,16 +8,14 @@
 //! fixture imports into a `datamodel::Project` whose macro-marked `Model`(s)
 //! carry the expected `MacroSpec`, body variables, and synthesized formal-
 //! parameter port variables, and that the `"main"` model preserves each
-//! invocation as ordinary equation text (Phase 2 does not expand
-//! invocations). It also pins the unterminated-macro / stray-end error cases.
+//! invocation as ordinary equation text (the import does not expand
+//! single-output invocations). It also pins the unterminated-macro / stray-end error cases.
 //!
 //! Fixtures are embedded with `include_str!` so a missing fixture is a
 //! compile error rather than a silently-skipped test (the project's stated
 //! "fail loudly if a required test file is missing" preference). The relative
 //! path is five `../` from this file's directory
 //! (`src/simlin-formats/src/mdl/convert/`) to the repository root.
-//!
-//! Verifies: macros.AC1.1, macros.AC1.6, macros.AC1.7.
 
 use crate::mdl::reader::ReaderError;
 use simlin_base::datamodel::{Equation, Model, Project, Variable};
@@ -192,7 +190,7 @@ fn assert_invocation_preserved(project: &Project, caller_var: &str, invoked_macr
     );
 }
 
-// --- macros.AC1.1: the 6 fixtures import as macro-marked models ------------
+// --- The 6 fixtures import as macro-marked models ------------
 
 #[test]
 fn fixture_macro_expression_imports() {
@@ -333,7 +331,7 @@ fn fixture_macro_stock_imports() {
 fn fixture_macro_cross_reference_imports() {
     // Two macros. `SECOND MACRO = input / parameter`, and
     // `EXPRESSION MACRO = SECOND MACRO(input, parameter)` -- a macro call
-    // *inside* a macro body, which stays as equation text in Phase 2 (it is
+    // *inside* a macro body, which stays as equation text (it is
     // not expanded here).
     let project = convert_mdl(MACRO_CROSS_REFERENCE).expect("macro_cross_reference must import");
 
@@ -360,7 +358,7 @@ fn fixture_macro_cross_reference_imports() {
     );
 
     // EXPRESSION MACRO: its body calls SECOND MACRO -- the call must remain
-    // as unexpanded equation text (Phase 2 does not inline macro calls,
+    // as unexpanded equation text (the import does not inline macro calls,
     // even body-level ones).
     let expr = assert_macro_shape(&project, "expression_macro", &["input", "parameter"], &[]);
     assert_exact_vars(expr, &["expression_macro", "input", "parameter"]);
@@ -370,7 +368,7 @@ fn fixture_macro_cross_reference_imports() {
     assert!(
         expr_eq.to_lowercase().contains("second_macro("),
         "EXPRESSION MACRO body {:?} must keep the `SECOND MACRO(...)` call \
-         as equation text (not expanded in Phase 2)",
+         as equation text (not expanded)",
         expr_eq
     );
 
@@ -417,7 +415,7 @@ fn fixture_macro_multi_macros_imports() {
 
 #[test]
 fn fixture_macro_trailing_definition_imports() {
-    // macros.AC1.7: the macro is defined *after* its call site. The reader
+    // The macro is defined *after* its call site. The reader
     // collects every MdlItem before convert() runs, so definition order is
     // irrelevant -- the macro Model is produced and `main`'s invocation is
     // preserved.
@@ -448,7 +446,7 @@ fn fixture_macro_trailing_definition_imports() {
     assert_invocation_preserved(&project, "macro_output", "expression_macro");
 }
 
-// --- macros.AC1.6: unterminated-macro / stray-end error cases --------------
+// --- Unterminated-macro / stray-end error cases --------------
 
 #[test]
 fn unterminated_macro_is_eof_inside_macro_error() {
@@ -508,11 +506,11 @@ y = 2
     );
 }
 
-// --- macros.AC3.1: multi-output invocation materialization -----------------
+// --- Multi-output invocation materialization -----------------
 //
 // A multi-output invocation `total = ADD3(in1, in2, in3 : the min, the max)`
 // has no plain-text equivalent (a call returns several named values at once),
-// so Phase 4 materializes it at MDL import as an explicit `Variable::Module`
+// so it is materialized at MDL import as an explicit `Variable::Module`
 // (input ports wired to the call arguments) plus one binding `Variable::Aux`
 // per output: the LHS aux reads `<module>.<primary_output>`, and each
 // `:`-list aux reads `<module>.<additional_output>`. The datamodel layer uses
@@ -550,7 +548,7 @@ fn the_module(model: &Model) -> &simlin_base::datamodel::Module {
 
 #[test]
 fn multi_output_invocation_materializes_module_and_binding_auxes() {
-    // macros.AC3.1: the multi-output invocation materializes as a module
+    // The multi-output invocation materializes as a module
     // instance; the LHS (`total`) receives the primary output, and the
     // `:`-list names (`the min` / `the max`) become model variables holding
     // the additional outputs.
@@ -720,7 +718,7 @@ fn multi_output_macro_shadowing_a_builtin_materializes_end_to_end() {
     // `CallKind::Symbol`, so `detect_multi_output_call` then resolves it
     // against the macro registry and materializes the cluster -- proving
     // the builtin-named multi-output macro is callable, not merely
-    // definable (design macros.AC5.4 + the multi-output form).
+    // definable (the shadowing rule + the multi-output form).
     let mdl = ":MACRO: SSHAPE(a, b : lo, hi)
 SSHAPE = a + b
 ~ ~|
@@ -835,7 +833,7 @@ fn nested_multi_output_call_is_an_error_naming_the_macro() {
     // primary/additional binding auxes). The nested form has no such
     // materialization. Before the multi-output guard was added, this slipped
     // past `detect_multi_output_call` (which matches only a whole-RHS App)
-    // and reached the XMILE formatter, where it PANICKED on the Phase-2
+    // and reached the XMILE formatter, where it PANICKED on the
     // `debug_assert!(output_bindings.is_empty())` in a debug/test build, and
     // SILENTLY dropped the `:`-list outputs (`lo`/`hi`) in a release build.
     // The converter must instead reject it with a clean `ConvertError`
@@ -887,7 +885,7 @@ fn nested_multi_output_in_a_later_per_element_equation_is_an_error() {
     // a LATER one nests a multi-output call, scanning only the representative
     // would let the nested `Expr::App` (with non-empty `output_bindings`)
     // slip past the guard *and* `detect_multi_output_call` and reach the
-    // XMILE formatter, where it PANICS on the Phase-2
+    // XMILE formatter, where it PANICS on the
     // `debug_assert!(output_bindings.is_empty())` in a debug/test build (and
     // SILENTLY drops the `:`-list outputs in release). This is the exact
     // failure mode the whole-RHS-only guard exists to eliminate; the guard

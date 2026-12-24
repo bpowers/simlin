@@ -3,20 +3,17 @@ const { pluginReact } = require('@rsbuild/plugin-react');
 const { pluginTypeCheck } = require('@rsbuild/plugin-type-check');
 const path = require('path');
 const fs = require('fs');
+const { isBackendPath } = require('../build-utils');
 
-// Get paths similar to the webpack config
 const appDirectory = fs.realpathSync(process.cwd());
 const resolveApp = (relativePath) => path.resolve(appDirectory, relativePath);
 
-// Get environment variables
 const NODE_ENV = process.env.NODE_ENV || 'development';
 const isProduction = NODE_ENV === 'production';
 const isDevelopment = NODE_ENV === 'development';
 const shouldUseSourceMap = process.env.GENERATE_SOURCEMAP !== 'false';
 
-// Public URL handling
 const PUBLIC_URL = process.env.PUBLIC_URL || '';
-
 
 const sharedConfig = defineConfig({
   plugins: [
@@ -26,33 +23,15 @@ const sharedConfig = defineConfig({
     pluginTypeCheck({
       typescript: {
         configFile: resolveApp('tsconfig.browser.json'),
-        // Similar to ForkTsCheckerWebpackPlugin behavior
         memoryLimit: 2048,
         async: isDevelopment,
       },
     }),
-    // Commenting out Babel plugin for now to avoid conflicts with built-in transforms
-    // pluginBabel({
-    //   babelLoaderOptions: {
-    //     presets: [
-    //       [
-    //         require.resolve('babel-preset-react-app'),
-    //         {
-    //           runtime: 'automatic',
-    //         },
-    //       ],
-    //     ],
-    //     cacheDirectory: true,
-    //     cacheCompression: false,
-    //     compact: isProduction,
-    //   },
-    // }),
   ],
   source: {
     define: {
       'process.env.NODE_ENV': JSON.stringify(NODE_ENV),
       'process.env.PUBLIC_URL': JSON.stringify(PUBLIC_URL),
-      // Add other environment variables as needed
     },
   },
   html: {
@@ -92,7 +71,7 @@ const sharedConfig = defineConfig({
     },
     htmlFallback: 'index',
     printUrls: ({ urls }) => {
-      return urls.map(url => url.replace('/index', ''));
+      return urls.map(url => url.replace(/\/index$/, ''));
     },
     proxy: [
       {
@@ -101,21 +80,7 @@ const sharedConfig = defineConfig({
         // silently ignored -- and an array-style proxy entry with no pathFilter
         // matches every request, so leaving `context` here would quietly send the
         // whole SPA to the backend.
-        pathFilter: (pathname) => {
-          // Only proxy specific API endpoints to backend
-          // API endpoints that should be proxied
-          if (pathname.startsWith('/api/') ||
-              pathname.startsWith('/auth/') ||
-              pathname.startsWith('/oauth/') ||
-              pathname.startsWith('/logout') ||
-              pathname.startsWith('/render/') ||
-              pathname.startsWith('/session') ||
-              pathname.startsWith('/download/')) {
-            return true;
-          }
-          // Everything else (including user/project paths) should be handled by the SPA
-          return false;
-        },
+        pathFilter: isBackendPath,
         target: 'http://localhost:3030',
         // Default is now true in http-proxy-middleware 4; kept explicit.
         changeOrigin: true,

@@ -277,7 +277,7 @@ describe('getAvailableModels', () => {
     expect(result.projectModels).toContain('delay1');
   });
 
-  // macros.AC6.6: a macro-marked model is an ordinary project.models
+  // A macro-marked model is an ordinary project.models
   // entry after import, but it is a callable macro template -- never a
   // selectable module-reference target. It must be filtered out of the
   // model list so it does not appear in the module-reference dropdown.

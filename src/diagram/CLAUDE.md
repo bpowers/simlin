@@ -161,7 +161,7 @@ A host that needs its own keys never to reach the Editor should ensure focus res
 - `module-navigation.ts` -- Module stack types (`ModuleStackEntry`, `NavigateResult`, `BreadcrumbSegment`) and pure functions (`pushModule`, `popModule`, `navigateToLevel`, `breadcrumbSegments`, `currentModelName`).
   Level 0 = main (root).
   Also the model-level gating predicates `isStdlibModel(name)` and `isMacroModel(model)` (true when `model.macroSpec` is set).
-- `module-details-utils.ts` -- Module detail utilities: `countModelInstances`, `wouldCreateCycle` (DFS cycle detection), `getAvailableModels` (excludes macro-marked models -- a macro is materialized by the engine, never a selectable module-reference target; macros.AC6.6), `getInputPorts`, `getPublicVariables`
+- `module-details-utils.ts` -- Module detail utilities: `countModelInstances`, `wouldCreateCycle` (DFS cycle detection), `getAvailableModels` (excludes macro-marked models -- a macro is materialized by the engine, never a selectable module-reference target), `getInputPorts`, `getPublicVariables`
 - `module-wiring.ts` -- Module reference array manipulation: `addReference`, `removeReference`, `updateReferenceSrc`, `updateReferenceDst`, `getAvailableSrcVariables`; and a new model's name, read as the engine reads model names (`canonicalModelName`, the engine's `datamodel::canonical_model_name`: canonical, an unnamed model being `main`), which its `AddModel` refuses a taken one of: `isModelNameTaken` and `unusedCopyName`, which the create- and duplicate-model handlers name a new model with
 - `module-warning.ts` -- `anyModuleHasModelReference`: suppresses warning dots when no modules have references yet (new model sketching scenario)
 - `project-history.ts` -- `advanceProjectHistory(state, snapshot, maxSize)`: newest-first undo history; records a snapshot at the head and discards the redo branch when editing after an undo.
@@ -322,7 +322,3 @@ Both are load-bearing.
   The handlers that change a module's model or its references must send the complete module state (modelName, references, units, documentation) in every patch; a module's units and documentation alone go through `setUnits` and `setNotes`.
 - **projectOps ordering**: `AddModel` in `projectOps` is processed before model-level `ops`, allowing atomic create-and-reference in a single patch.
   `handleCreateModelForModule` relies on this ordering.
-
-## Additional Documentation
-
-- `LAYOUT.md` -- Comprehensive layout and architecture documentation for the diagram package

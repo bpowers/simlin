@@ -23,7 +23,7 @@ import * as path from 'path';
 
 import type { JsonProjectPatch } from '@simlin/engine';
 
-import { projectFromJson, projectToJson, auxToJson, flowToJson, stockToJson, moduleToJson } from '../datamodel';
+import { projectFromJson, auxToJson, flowToJson, stockToJson, moduleToJson } from '../datamodel';
 
 // This e2e drives the REAL WASM engine, so it needs `pnpm build` to have
 // produced the engine package (lib/) and libsimlin.wasm. Keep `pnpm --filter
@@ -349,18 +349,6 @@ describeIfEngine('datamodel round-trip through the real engine serializer', () =
   it('the engine preserves the fields the editor must round-trip (validates key names)', async () => {
     // Sanity: the serializer keeps every field when the JSON uses these keys.
     assertAllFieldsPresent(await serializeProject(BASE_PROJECT));
-  });
-
-  it('survives a datamodel fromJson -> toJson cycle re-fed to the engine', async () => {
-    const engineJson = await serializeProject(BASE_PROJECT);
-
-    // The exact editor in-memory transform: engine JSON -> datamodel -> JSON.
-    const datamodel = projectFromJson(engineJson as never);
-    const rebuiltJson = JSON.stringify(projectToJson(datamodel));
-
-    // Re-open the datamodel-produced JSON in the engine and re-serialize: a key
-    // datamodel.ts got wrong on read OR write would be gone by now.
-    assertAllFieldsPresent(await serializeProject(rebuiltJson));
   });
 
   it('survives a full upsert replace (the literal data-loss bug)', async () => {

@@ -18,10 +18,6 @@ export function defined<T>(object: T | undefined): T {
   return object;
 }
 
-export function toInt(n: number): number {
-  return n | 0;
-}
-
 export interface SeriesProps {
   readonly name: string;
   readonly time: Readonly<Float64Array>;
@@ -52,18 +48,6 @@ export function setsEqual<T>(a: ReadonlySet<T>, b: ReadonlySet<T>): boolean {
     if (!b.has(item)) return false;
   }
   return true;
-}
-
-/** Create a new ReadonlySet with an element added. */
-export function setAdd<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
-  return new Set([...set, value]);
-}
-
-/** Create a new ReadonlySet with an element removed. */
-export function setDelete<T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> {
-  const s = new Set(set);
-  s.delete(value);
-  return s;
 }
 
 export function uint8ArraysEqual(a: Readonly<Uint8Array> | undefined, b: Readonly<Uint8Array> | undefined): boolean {

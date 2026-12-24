@@ -114,9 +114,9 @@ const initialState: LoginState = {
 };
 
 export function Login(props: LoginProps): React.JSX.Element {
-  // One useState object with a class-parity merging `setState` helper preserves
-  // the behavior for handlers that issue several setState calls in one turn
-  // (each merges a partial patch onto the previous state).
+  // One useState object with a merging `setState` helper, for handlers that
+  // issue several setState calls in one turn (each merges a partial patch onto
+  // the previous state).
   const [state, setStateRaw] = React.useState<LoginState>(() => ({ ...initialState }));
 
   const setState = React.useCallback((patch: Partial<LoginState>): void => {

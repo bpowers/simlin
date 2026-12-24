@@ -526,7 +526,7 @@ mod tests {
         }
     }
 
-    // Phase 1: ToLowerSpace Canonicalization Tests
+    // ToLowerSpace Canonicalization Tests
 
     #[test]
     fn test_to_lower_space_simple() {
@@ -663,7 +663,7 @@ mod tests {
         assert!(matches!(classify_symbol("foo"), SymbolClass::Regular));
     }
 
-    // Phase 4: Function Classification Tests
+    // Function Classification Tests
 
     #[test]
     fn test_max_is_builtin() {

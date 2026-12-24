@@ -52,7 +52,7 @@ fn cargo_version() -> String {
     panic!("could not parse version from Cargo.toml");
 }
 
-// simlin-mcp.AC4: build-npm-packages.sh produces correct os/cpu/name/version/publishConfig/repository fields
+// Build-npm-packages.sh produces correct os/cpu/name/version/publishConfig/repository fields
 #[test]
 fn ac4_platform_packages_have_correct_fields() {
     let tmp = tempfile::tempdir().expect("failed to create tempdir");

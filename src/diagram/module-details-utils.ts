@@ -10,7 +10,7 @@ import { STDLIB_MODEL_NAMES, STDLIB_PREFIX, isMacroModel } from './module-naviga
 /**
  * Counts how many module variables across all models in the project
  * reference the given model name. Used to determine shared model
- * editing awareness (AC4.1: "This model is used by N modules").
+ * editing awareness ("This model is used by N modules").
  */
 export function countModelInstances(project: Project, modelName: string): number {
   let count = 0;
@@ -92,7 +92,7 @@ export function getAvailableModels(
     if (name === currentModelName) {
       continue;
     }
-    // macros.AC6.6: a macro-marked model is a callable macro template,
+    // A macro-marked model is a callable macro template,
     // never a selectable module-reference target -- skip it (and defend
     // the stdlib group in the unlikely case a macro shadows a stdlib
     // name). The engine materializes macro invocations directly; the

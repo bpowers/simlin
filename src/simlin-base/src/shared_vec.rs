@@ -72,12 +72,6 @@ impl<T: Clone> SharedVec<T> {
     {
         self.iter().any(|e| e == value)
     }
-    /// Each element's allocation, to hold on to or to compare by identity
-    /// (`Arc::ptr_eq`): an element another vector shares is the same
-    /// allocation there.
-    pub fn allocations(&self) -> impl ExactSizeIterator<Item = &Arc<T>> {
-        self.0.iter()
-    }
     /// Every element, copied out of the sharing.
     pub fn to_vec(&self) -> Vec<T> {
         self.iter().cloned().collect()

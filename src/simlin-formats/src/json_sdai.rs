@@ -364,8 +364,7 @@ impl From<SdaiModel> for datamodel::Project {
             loop_metadata,
             groups: vec![],
             // SDAI is a lossy AI-augmentation bridge format with no macro
-            // concept, so an imported model carries no macro_spec. Correct for
-            // Phase 1; revisit if SDAI ever needs macro awareness.
+            // concept, so an imported model carries no macro_spec.
             macro_spec: None,
         };
 
@@ -570,8 +569,7 @@ impl From<datamodel::Project> for SdaiModel {
                 // Fallback empty model when the project has no models. SDAI is
                 // a lossy AI-augmentation bridge format with no macro concept,
                 // so any macro_spec on a real model is intentionally not
-                // exported. Correct for Phase 1; revisit if SDAI ever needs
-                // macro awareness.
+                // exported.
                 macro_spec: None,
             });
 

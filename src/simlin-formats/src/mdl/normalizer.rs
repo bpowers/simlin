@@ -587,7 +587,7 @@ mod tests {
             .collect()
     }
 
-    // ========== Phase 2: Section State Tests ==========
+    // ========== Section State Tests ==========
 
     #[test]
     fn test_section_starts_at_equation() {
@@ -629,7 +629,7 @@ mod tests {
         assert!(matches!(&toks[4], Token::Number(n) if n.as_ref() == "0"));
     }
 
-    // ========== Phase 3: UnitsSymbol Classification Tests ==========
+    // ========== UnitsSymbol Classification Tests ==========
 
     #[test]
     fn test_symbol_in_units_becomes_units_symbol() {
@@ -651,7 +651,7 @@ mod tests {
         assert!(matches!(&toks[6], Token::Number(n) if n.as_ref() == "100"));
     }
 
-    // ========== Phase 4: Function Classification Tests ==========
+    // ========== Function Classification Tests ==========
 
     #[test]
     fn test_max_becomes_function() {
@@ -690,7 +690,7 @@ mod tests {
         assert!(matches!(&toks[2], Token::UnitsSymbol(s) if s.as_ref() == "MAX"));
     }
 
-    // ========== Phase 5: WithLookup Tests ==========
+    // ========== WithLookup Tests ==========
 
     #[test]
     fn test_with_lookup_exact() {
@@ -718,7 +718,7 @@ mod tests {
         assert_eq!(toks[0], Token::WithLookup);
     }
 
-    // ========== Phase 6: TABBED ARRAY Tests ==========
+    // ========== TABBED ARRAY Tests ==========
 
     #[test]
     fn test_tabbed_array_simple() {
@@ -752,7 +752,7 @@ mod tests {
         }
     }
 
-    // ========== Phase 7: GET XLS Tests ==========
+    // ========== GET XLS Tests ==========
 
     #[test]
     fn test_get_xls_becomes_symbol_placeholder() {
@@ -797,7 +797,7 @@ mod tests {
         }
     }
 
-    // ========== Phase 8: Colon Keyword Tests (verify C++ parity) ==========
+    // ========== Colon Keyword Tests (verify C++ parity) ==========
 
     #[test]
     fn test_testinput_compact() {

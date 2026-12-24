@@ -28,9 +28,8 @@ helper[DimA] = d[DimA,B1]
 	~	~	The same slice, pre-assigned to a variable of its own. |
 
 probe helper elem[DimA,DimB] = VECTOR ELM MAP(helper[A1], off[DimA])
-	~	~	QUESTION 2. The pre-materialized spelling our implementation
-		claims a computed source is equivalent to: a fresh variable holding
-		exactly the computed values, addressed from its FIRST element. |
+	~	~	QUESTION 2. The values of the computed source in a variable
+		of their own, addressed from its FIRST element. |
 
 probe helper slice[DimA,DimB] = VECTOR ELM MAP(helper[DimA], off[DimA])
 	~	~	QUESTION 3. The same helper addressed per element instead. |

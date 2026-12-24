@@ -13,7 +13,6 @@ export type CloseReason = 'toggle' | 'blur' | 'mouseLeave' | 'escapeKeyDown' | '
 interface SpeedDialProps {
   ariaLabel: string;
   className?: string;
-  hidden?: boolean;
   icon: React.ReactNode;
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onClose?: (event: React.SyntheticEvent, reason: CloseReason) => void;
@@ -22,7 +21,7 @@ interface SpeedDialProps {
 }
 
 export default function SpeedDial(props: SpeedDialProps): React.ReactElement {
-  const { ariaLabel, className, hidden, icon, onClick, onClose, open, children } = props;
+  const { ariaLabel, className, icon, onClick, onClose, open, children } = props;
 
   const handleMouseLeave = (event: React.MouseEvent<HTMLDivElement>): void => {
     onClose?.(event, 'mouseLeave');
@@ -42,7 +41,7 @@ export default function SpeedDial(props: SpeedDialProps): React.ReactElement {
 
   return (
     <div
-      className={clsx(styles.speedDial, hidden && styles.speedDialHidden, className)}
+      className={clsx(styles.speedDial, className)}
       onMouseLeave={handleMouseLeave}
       onKeyDown={handleKeyDown}
       role="presentation"

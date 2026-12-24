@@ -2743,7 +2743,7 @@ fn test_model_with_loop_metadata_roundtrip() {
     }
 }
 
-/// macros.AC1.4 (protobuf half): a macro-bearing model -- one whose
+/// The protobuf half: a macro-bearing model -- one whose
 /// `macro_spec` is `Some` with non-empty parameters, a primary output, and
 /// additional outputs, plus a body variable -- round-trips losslessly through
 /// `project_io::Model`. The `None` case confirms ordinary models are
@@ -3100,16 +3100,6 @@ pub fn serialize(project: &Project) -> Result<project_io::Project> {
 /// gives it.
 pub fn deserialize(project: project_io::Project) -> Result<Project> {
     Project::try_from(project)
-}
-
-pub fn deserialize_view(view: project_io::View) -> Result<View> {
-    View::try_from(view)
-}
-
-pub fn deserialize_graphical_function(
-    gf: project_io::GraphicalFunction,
-) -> Result<GraphicalFunction> {
-    GraphicalFunction::try_from(gf)
 }
 
 #[cfg(test)]

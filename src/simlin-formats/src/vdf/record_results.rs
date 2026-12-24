@@ -211,11 +211,12 @@ pub(super) fn decoded_record_spans(
 #[derive(Clone, Debug, Default)]
 pub(super) struct DescriptorIdentification {
     pub(super) descriptor_indices: HashSet<usize>,
-    #[allow(dead_code)]
+    // Which way a file went is for the tests alone.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) used_f10_fallback: bool,
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) standalone_drop_veto_fired: bool,
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) standalone_drop_vetoed_candidates: usize,
     pub(super) residual_overlap_components: Vec<ResidualOverlapComponent>,
 }

@@ -26,9 +26,8 @@ interface UndoRedoBarProps {
 
 // Memoized: the Editor re-renders on every pan/momentum frame (optimistic view
 // updates replace the controller snapshot wholesale), but UndoRedoBar's props
-// (enabled flags + the stable bound `onUndoRedo` handler) don't change during a
-// pan. React.memo restores the old PureComponent shallow-prop bailout so it
-// does not re-render every frame.
+// (enabled flags + the stable `onUndoRedo` handler) don't change during a pan,
+// so it need not re-render every frame.
 export const UndoRedoBar = React.memo(function UndoRedoBar({
   undoEnabled,
   redoEnabled,

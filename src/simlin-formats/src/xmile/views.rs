@@ -101,7 +101,7 @@ pub mod view_element {
     /// per view so each link and alias finds its ends without scanning it:
     /// the position of the first element with a position for each uid (what
     /// `get_element_position` finds), and the name of the first element with
-    /// each uid (what `StockFlow::get_variable_name` finds).
+    /// each uid.
     pub struct ViewIndex<'a> {
         positions: HashMap<i32, (f64, f64)>,
         names: HashMap<i32, Option<&'a str>>,

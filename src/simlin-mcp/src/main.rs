@@ -185,7 +185,7 @@ mod tests {
         }
     }
 
-    // version-mgmt.AC1.7: pysimlin.version matches latest pysimlin git tag.
+    // Pysimlin.version matches latest pysimlin git tag.
     //
     // pysimlin's version has no in-tree source of truth to compare against --
     // setuptools-scm derives it from the `pysimlin-v*` tag itself (see
@@ -220,7 +220,7 @@ mod tests {
         }
     }
 
-    // version-mgmt.AC1.8: compiled content contains the substituted version
+    // Compiled content contains the substituted version
     #[test]
     fn instructions_contain_pysimlin_version() {
         let version = env!("PYSIMLIN_VERSION");

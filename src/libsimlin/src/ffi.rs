@@ -4,11 +4,14 @@
 
 //! FFI type definitions for cbindgen
 
+// The opaque handles are never made in Rust: cbindgen reads them to declare the
+// types that the header names.
+#![allow(dead_code)]
+
 use std::os::raw::c_char;
 
 /// Opaque project structure
 #[repr(C)]
-#[allow(dead_code)]
 pub struct SimlinProject {
     _private: [u8; 0],
     _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,
@@ -16,7 +19,6 @@ pub struct SimlinProject {
 
 /// Opaque simulation structure  
 #[repr(C)]
-#[allow(dead_code)]
 pub struct SimlinSim {
     _private: [u8; 0],
     _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,
@@ -24,7 +26,6 @@ pub struct SimlinSim {
 
 /// Opaque model structure
 #[repr(C)]
-#[allow(dead_code)]
 pub struct SimlinModel {
     _private: [u8; 0],
     _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,
@@ -32,7 +33,6 @@ pub struct SimlinModel {
 
 /// Opaque error structure returned by the API
 #[repr(C)]
-#[allow(dead_code)]
 pub struct SimlinError {
     _private: [u8; 0],
     _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,
@@ -40,7 +40,6 @@ pub struct SimlinError {
 
 /// Opaque standalone results structure (e.g. an imported VDF file)
 #[repr(C)]
-#[allow(dead_code)]
 pub struct SimlinResults {
     _private: [u8; 0],
     _marker: core::marker::PhantomData<(*mut u8, core::marker::PhantomPinned)>,

@@ -24,19 +24,12 @@ import {
   stockFlowViewFromJson,
   stockFlowViewToJson,
   simSpecsFromJson,
-  simSpecsToJson,
   dimensionFromJson,
-  dimensionToJson,
   sourceFromJson,
-  sourceToJson,
   loopMetadataFromJson,
-  loopMetadataToJson,
   macroSpecFromJson,
-  macroSpecToJson,
   modelFromJson,
-  modelToJson,
   projectFromJson,
-  projectToJson,
   projectAttachSeries,
   groupSeriesByIdent,
   variableHasError,
@@ -55,7 +48,6 @@ import type {
   ArrayedEquation,
   ArrayedElement,
   DataSource,
-  SimSpecs,
   Dimension,
   Source,
   StockFlowView,
@@ -64,11 +56,6 @@ import type {
   LinkViewElement,
   CloudViewElement,
   AuxViewElement,
-  ViewElement,
-  Point,
-  LoopMetadata,
-  MacroSpec,
-  Model,
   Project,
   Variable,
 } from '../datamodel';
@@ -80,6 +67,7 @@ import type {
   JsonStock,
   JsonAuxiliary,
   JsonModule,
+  JsonSource,
 } from '@simlin/engine';
 import { defined, type Series } from '../common';
 
@@ -835,164 +823,92 @@ describe('View Elements', () => {
 });
 
 describe('SimSpecs', () => {
-  it('should roundtrip correctly', () => {
-    const specs: SimSpecs = {
+  it('reads what the engine writes', () => {
+    expect(
+      simSpecsFromJson({ startTime: 0, endTime: 100, dt: '0.25', saveStep: 1, method: 'rk4', timeUnits: 'years' }),
+    ).toEqual({
       start: 0,
       stop: 100,
       dt: { value: 0.25, isReciprocal: false },
       saveStep: { value: 1, isReciprocal: false },
       simMethod: 'rk4',
       timeUnits: 'years',
-    };
-
-    const json = simSpecsToJson(specs);
-    expect(json.startTime).toBe(0);
-    expect(json.endTime).toBe(100);
-    expect(json.dt).toBe('0.25');
-    expect(json.saveStep).toBe(1);
-    expect(json.method).toBe('rk4');
-
-    const restored = simSpecsFromJson(json);
-    expect(restored.start).toBe(0);
-    expect(restored.stop).toBe(100);
-    expect(restored.dt.value).toBe(0.25);
+    });
   });
 
-  it('should handle reciprocal dt', () => {
-    const specs: SimSpecs = {
+  it('reads a reciprocal dt, and what is left out as its default', () => {
+    expect(simSpecsFromJson({ startTime: 0, endTime: 10, dt: '1/4' })).toEqual({
       start: 0,
       stop: 10,
       dt: { value: 4, isReciprocal: true },
       saveStep: undefined,
       simMethod: 'euler',
-      timeUnits: 'days',
-    };
-
-    const json = simSpecsToJson(specs);
-    expect(json.dt).toBe('1/4');
-
-    const restored = simSpecsFromJson(json);
-    expect(restored.dt.isReciprocal).toBe(true);
-    expect(restored.dt.value).toBe(4);
+      timeUnits: undefined,
+    });
+    expect(simSpecsFromJson({ startTime: 0, endTime: 10 }).dt).toEqual({ value: 1, isReciprocal: false });
   });
 });
 
 describe('Dimension', () => {
-  it('should roundtrip with elements', () => {
-    const dim: Dimension = {
+  it('reads its elements', () => {
+    expect(dimensionFromJson({ name: 'regions', elements: ['north', 'south', 'east', 'west'] })).toEqual({
       name: 'regions',
       subscripts: ['north', 'south', 'east', 'west'],
-    };
+    });
+  });
 
-    const json = dimensionToJson(dim);
-    expect(json.name).toBe('regions');
-    expect(json.elements).toEqual(['north', 'south', 'east', 'west']);
-
-    const restored = dimensionFromJson(json);
-    expect(restored.name).toBe('regions');
-    expect(restored.subscripts).toEqual(['north', 'south', 'east', 'west']);
+  it('reads one without elements', () => {
+    expect(dimensionFromJson({ name: 'regions' })).toEqual({ name: 'regions', subscripts: [] });
   });
 });
 
 describe('Source', () => {
-  it('should roundtrip correctly', () => {
-    const source: Source = {
-      extension: 'xmile',
-      content: '<xmile>...</xmile>',
-    };
-
-    const json = sourceToJson(source);
-    expect(json.extension).toBe('xmile');
-    expect(json.content).toBe('<xmile>...</xmile>');
-
-    const restored = sourceFromJson(json);
-    expect(restored.extension).toBe('xmile');
-    expect(restored.content).toBe('<xmile>...</xmile>');
-  });
-
-  it('should handle empty source', () => {
-    const source: Source = {
-      extension: undefined,
-      content: '',
-    };
-
-    const json = sourceToJson(source);
-    const restored = sourceFromJson(json);
-    expect(restored.extension).toBeUndefined();
-    expect(restored.content).toBe('');
+  it.each<[JsonSource, Source]>([
+    [
+      { extension: 'xmile', content: '<xmile/>' },
+      { extension: 'xmile', content: '<xmile/>' },
+    ],
+    [
+      { extension: 'vensim', content: 'x = 1 ~~|' },
+      { extension: 'vensim', content: 'x = 1 ~~|' },
+    ],
+    [{ content: 'x' }, { extension: undefined, content: 'x' }],
+    [{}, { extension: undefined, content: '' }],
+  ])('reads %j', (json, source) => {
+    expect(sourceFromJson(json)).toEqual(source);
   });
 });
 
 describe('LoopMetadata', () => {
-  it('should roundtrip correctly', () => {
-    const loop: LoopMetadata = {
-      uids: [1, 2, 3, 4, 1],
-      deleted: false,
-      name: 'Growth Loop',
-      description: 'Main reinforcing loop',
-    };
-
-    const json = loopMetadataToJson(loop);
-    expect(json.uids).toEqual([1, 2, 3, 4, 1]);
-    expect(json.name).toBe('Growth Loop');
-    expect(json.description).toBe('Main reinforcing loop');
-    expect(json.deleted).toBeUndefined();
-
-    const restored = loopMetadataFromJson(json);
-    expect(restored.uids).toEqual([1, 2, 3, 4, 1]);
-    expect(restored.name).toBe('Growth Loop');
-    expect(restored.deleted).toBe(false);
+  it('reads a loop', () => {
+    expect(
+      loopMetadataFromJson({ uids: [1, 2, 3, 4, 1], name: 'Growth Loop', description: 'Main reinforcing loop' }),
+    ).toEqual({ uids: [1, 2, 3, 4, 1], deleted: false, name: 'Growth Loop', description: 'Main reinforcing loop' });
   });
 
-  it('should handle deleted loop', () => {
-    const loop: LoopMetadata = {
+  it('reads a deleted loop', () => {
+    expect(loopMetadataFromJson({ uids: [1, 2], deleted: true, name: 'Deleted Loop' })).toEqual({
       uids: [1, 2],
       deleted: true,
       name: 'Deleted Loop',
       description: '',
-    };
-
-    const json = loopMetadataToJson(loop);
-    expect(json.deleted).toBe(true);
-
-    const restored = loopMetadataFromJson(json);
-    expect(restored.deleted).toBe(true);
+    });
   });
 });
 
 describe('MacroSpec', () => {
-  it('should roundtrip correctly', () => {
-    const spec: MacroSpec = {
-      parameters: ['input', 'gain'],
-      primaryOutput: 'output',
-      additionalOutputs: ['debug_trace'],
-    };
-
-    const json = macroSpecToJson(spec);
-    expect(json.parameters).toEqual(['input', 'gain']);
-    expect(json.primaryOutput).toBe('output');
-    expect(json.additionalOutputs).toEqual(['debug_trace']);
-
-    const restored = macroSpecFromJson(json);
-    expect(restored.parameters).toEqual(['input', 'gain']);
-    expect(restored.primaryOutput).toBe('output');
-    expect(restored.additionalOutputs).toEqual(['debug_trace']);
+  it('reads a macro', () => {
+    expect(
+      macroSpecFromJson({
+        parameters: ['input', 'gain'],
+        primaryOutput: 'output',
+        additionalOutputs: ['debug_trace'],
+      }),
+    ).toEqual({ parameters: ['input', 'gain'], primaryOutput: 'output', additionalOutputs: ['debug_trace'] });
   });
 
-  it('should omit empty additionalOutputs', () => {
-    const spec: MacroSpec = {
-      parameters: ['input'],
-      primaryOutput: 'output',
-      additionalOutputs: [],
-    };
-
-    const json = macroSpecToJson(spec);
-    expect(json.parameters).toEqual(['input']);
-    expect(json.primaryOutput).toBe('output');
-    expect(json.additionalOutputs).toBeUndefined();
-
-    const restored = macroSpecFromJson(json);
-    expect(restored.additionalOutputs).toEqual([]);
+  it('reads one without additional outputs', () => {
+    expect(macroSpecFromJson({ parameters: ['input'], primaryOutput: 'output' }).additionalOutputs).toEqual([]);
   });
 });
 
@@ -1612,207 +1528,62 @@ describe('LinkViewElement multiPoint', () => {
   });
 });
 
-describe('Model', () => {
-  it('should roundtrip correctly', () => {
-    const stock: Stock = {
-      type: 'stock',
-      ident: 'population',
-      equation: { type: 'scalar', equation: '100' },
-      documentation: '',
-      units: 'people',
-      inflows: ['births'],
-      outflows: ['deaths'],
-      nonNegative: false,
-      canBeModuleInput: false,
-      isPublic: false,
-      activeInitial: undefined,
-      dataSource: undefined,
-      data: undefined,
-      errors: undefined,
-      unitErrors: undefined,
-      uid: 1,
-    };
-
-    const flow: Flow = {
-      type: 'flow',
-      ident: 'births',
-      equation: { type: 'scalar', equation: 'population * 0.03' },
-      documentation: '',
-      units: 'people/year',
-      gf: undefined,
-      nonNegative: false,
-      canBeModuleInput: false,
-      isPublic: false,
-      activeInitial: undefined,
-      dataSource: undefined,
-      data: undefined,
-      errors: undefined,
-      unitErrors: undefined,
-      uid: 2,
-    };
-
-    const model: Model = {
-      name: 'main',
-      variables: new Map<string, Variable>([
-        ['population', stock],
-        ['births', flow],
-      ]),
-      views: [],
-      loopMetadata: [],
-      groups: [],
-    };
-
-    const json = modelToJson(model);
-    expect(json.name).toBe('main');
-    expect(json.stocks).toHaveLength(1);
-    expect(json.flows).toHaveLength(1);
-
-    const restored = modelFromJson(json);
-    expect(restored.name).toBe('main');
-    expect(restored.variables.size).toBe(2);
-    expect(restored.variables.get('population')?.type).toBe('stock');
-    expect(restored.variables.get('births')?.type).toBe('flow');
-  });
-});
-
 describe('Project', () => {
-  it('should roundtrip a complete project', () => {
-    const stock: Stock = {
-      type: 'stock',
-      ident: 'population',
-      equation: { type: 'scalar', equation: '100' },
-      documentation: 'Population level',
-      units: 'people',
-      inflows: ['births'],
-      outflows: [],
-      nonNegative: true,
-      canBeModuleInput: false,
-      isPublic: false,
-      activeInitial: undefined,
-      dataSource: undefined,
-      data: undefined,
-      errors: undefined,
-      unitErrors: undefined,
-      uid: 1,
-    };
-
-    const flow: Flow = {
-      type: 'flow',
-      ident: 'births',
-      equation: { type: 'scalar', equation: 'population * birth_rate' },
-      documentation: '',
-      units: 'people/year',
-      gf: undefined,
-      nonNegative: true,
-      canBeModuleInput: false,
-      isPublic: false,
-      activeInitial: undefined,
-      dataSource: undefined,
-      data: undefined,
-      errors: undefined,
-      unitErrors: undefined,
-      uid: 2,
-    };
-
-    const aux: Aux = {
-      type: 'aux',
-      ident: 'birth_rate',
-      equation: { type: 'scalar', equation: '0.03' },
-      documentation: '',
-      units: '1/year',
-      gf: undefined,
-      canBeModuleInput: false,
-      isPublic: false,
-      activeInitial: undefined,
-      dataSource: undefined,
-      data: undefined,
-      errors: undefined,
-      unitErrors: undefined,
-      uid: 3,
-    };
-
-    const model: Model = {
-      name: 'main',
-      variables: new Map<string, Variable>([
-        ['population', stock],
-        ['births', flow],
-        ['birth_rate', aux],
-      ]),
-      views: [],
-      loopMetadata: [],
-      groups: [],
-    };
-
-    const simSpecs: SimSpecs = {
-      start: 0,
-      stop: 100,
-      dt: { value: 0.25, isReciprocal: false },
-      saveStep: { value: 1, isReciprocal: false },
-      simMethod: 'rk4',
-      timeUnits: 'years',
-    };
-
-    const project: Project = {
+  it('reads a complete project', () => {
+    const project = projectFromJson({
       name: 'growth_model',
-      simSpecs,
-      models: new Map([['main', model]]),
-      dimensions: new Map(),
-      hasNoEquations: false,
+      simSpecs: { startTime: 0, endTime: 100, dt: '0.25' },
+      models: [
+        {
+          name: 'main',
+          stocks: [{ name: 'population', inflows: ['births'], outflows: [], initialEquation: '100' }],
+          flows: [{ name: 'births', equation: 'population * birth_rate' }],
+          auxiliaries: [{ name: 'birth_rate', equation: '0.03' }],
+          modules: [{ name: 'policy', modelName: 'policy_model' }],
+          loopMetadata: [{ uids: [1, 2, 1], name: 'Growth' }],
+          groups: [{ name: 'People', members: ['population'] }],
+        },
+        {
+          name: 'smooth_it',
+          stocks: [],
+          flows: [],
+          auxiliaries: [],
+          macroSpec: { parameters: ['input'], primaryOutput: 'output' },
+        },
+      ],
+      dimensions: [{ name: 'regions', elements: ['north', 'south'] }],
       source: { extension: 'xmile', content: '<xmile/>' },
-    };
+    });
 
-    const json = projectToJson(project);
-    expect(json.name).toBe('growth_model');
-    expect(json.simSpecs.startTime).toBe(0);
-    expect(json.simSpecs.endTime).toBe(100);
-    expect(json.models).toHaveLength(1);
-    expect(json.models[0].stocks).toHaveLength(1);
-    expect(json.models[0].flows).toHaveLength(1);
-    expect(json.models[0].auxiliaries).toHaveLength(1);
-    expect(json.source?.extension).toBe('xmile');
+    expect(project.name).toBe('growth_model');
+    expect(project.simSpecs.stop).toBe(100);
+    expect([...project.models.keys()]).toEqual(['main', 'smooth_it']);
+    expect(project.dimensions.get('regions')?.subscripts).toEqual(['north', 'south']);
+    expect(project.source).toEqual({ extension: 'xmile', content: '<xmile/>' });
 
-    const restored = projectFromJson(json);
-    expect(restored.name).toBe('growth_model');
-    expect(restored.simSpecs.start).toBe(0);
-    expect(restored.simSpecs.stop).toBe(100);
-    expect(restored.models.size).toBe(1);
-
-    const restoredModel = restored.models.get('main');
-    expect(restoredModel).toBeDefined();
-    expect(restoredModel!.variables.size).toBe(3);
-    expect(restored.source?.extension).toBe('xmile');
+    const main = project.models.get('main');
+    expect([...(main?.variables ?? [])].map(([ident, v]) => [ident, v.type])).toEqual([
+      ['population', 'stock'],
+      ['births', 'flow'],
+      ['birth_rate', 'aux'],
+      ['policy', 'module'],
+    ]);
+    expect(main?.loopMetadata.map((loop) => loop.name)).toEqual(['Growth']);
+    expect(main?.groups.map((group) => [group.name, group.members])).toEqual([['People', ['population']]]);
+    expect(main?.macroSpec).toBeUndefined();
+    expect(project.models.get('smooth_it')?.macroSpec?.parameters).toEqual(['input']);
   });
 
-  it('should handle empty project', () => {
-    const model: Model = {
-      name: 'main',
-      variables: new Map(),
-      views: [],
-      loopMetadata: [],
-      groups: [],
-    };
-
-    const project: Project = {
+  it('reads an empty project', () => {
+    const project = projectFromJson({
       name: 'empty',
-      simSpecs: {
-        start: 0,
-        stop: 10,
-        dt: { value: 1, isReciprocal: false },
-        saveStep: undefined,
-        simMethod: 'euler',
-        timeUnits: '',
-      },
-      models: new Map([['main', model]]),
-      dimensions: new Map(),
-      hasNoEquations: true,
-      source: undefined,
-    };
+      simSpecs: { startTime: 0, endTime: 10 },
+      models: [{ name: 'main', stocks: [], flows: [], auxiliaries: [] }],
+    });
 
-    const json = projectToJson(project);
-    const restored = projectFromJson(json);
-
-    expect(restored.models.get('main')?.variables.size).toBe(0);
-    expect(restored.source).toBeUndefined();
+    expect(project.models.get('main')?.variables.size).toBe(0);
+    expect(project.dimensions.size).toBe(0);
+    expect(project.source).toBeUndefined();
   });
 });
 
@@ -2406,10 +2177,5 @@ describe('display-name preservation (rawName)', () => {
     const el = model.views[0].elements[0];
     expect(el.type).toBe('stock');
     expect((el as StockViewElement).var).toBe(stock);
-
-    // Round-tripping the model emits display names, not canonical idents.
-    const json = modelToJson(model);
-    expect(json.stocks.map((s) => s.name)).toEqual(['Total Students']);
-    expect(json.auxiliaries.map((a) => a.name)).toEqual(['Enrollment Rate']);
   });
 });

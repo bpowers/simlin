@@ -15,7 +15,7 @@
 // statistics. That makes every term trivially testable with hand-computed
 // expected values (see the inline tests below).
 //
-// The corpus sweep (Phase 3) is the imperative shell that fills these structs
+// The corpus sweep (simlin-tests' `layout_eval` example) is the imperative shell that fills these structs
 // from real layouts.
 
 use crate::cost::Cost;

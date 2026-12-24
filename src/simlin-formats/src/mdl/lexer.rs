@@ -2,8 +2,6 @@
 // Use of this source code is governed by the Apache License,
 // Version 2.0, that can be found in the LICENSE file.
 
-#![allow(dead_code)]
-
 use std::borrow::Cow;
 use std::str::CharIndices;
 
@@ -142,11 +140,6 @@ pub(crate) struct RawLexer<'input> {
     pushback: Vec<(usize, char)>,
 }
 
-/// Check if character is whitespace (matching C++ behavior: space, tab, CR, LF only)
-fn is_mdl_whitespace(c: char) -> bool {
-    c == ' ' || c == '\t' || c == '\r' || c == '\n'
-}
-
 /// Build an owned String from a source slice, stripping line continuation
 /// sequences (backslash + newline + subsequent whitespace).
 /// This matches the behavior of `RawLexer::bump()` which skips `\` followed
@@ -200,11 +193,6 @@ impl<'input> RawLexer<'input> {
         };
         lexer.bump_raw();
         lexer
-    }
-
-    /// Returns the source text being lexed.
-    pub(crate) fn source(&self) -> &'input str {
-        self.text
     }
 
     /// Raw bump - advances to next character without handling line continuation
@@ -263,10 +251,6 @@ impl<'input> RawLexer<'input> {
             self.pushback.push(current);
         }
         self.lookahead = Some((pos, ch));
-    }
-
-    fn peek(&self) -> Option<(usize, char)> {
-        self.lookahead
     }
 
     #[allow(clippy::unnecessary_wraps)]
@@ -481,34 +465,6 @@ impl<'input> RawLexer<'input> {
                 }
                 Some(_) => {
                     had_continuation |= self.advance_char();
-                }
-            }
-        }
-    }
-
-    fn skip_comment(&mut self) -> Result<(), LexError> {
-        let idx0 = match self.peek() {
-            Some((idx, _)) => idx,
-            None => self.text.len(),
-        };
-
-        let mut nesting = 1;
-        loop {
-            match self.lookahead {
-                None => return error(LexErrorCode::UnclosedComment, idx0, self.text.len()),
-                Some((_, '{')) => {
-                    nesting += 1;
-                    self.bump();
-                }
-                Some((_, '}')) => {
-                    nesting -= 1;
-                    self.bump();
-                    if nesting == 0 {
-                        return Ok(());
-                    }
-                }
-                Some(_) => {
-                    self.bump();
                 }
             }
         }
@@ -1018,10 +974,6 @@ mod tests {
     }
     fn lit(s: &str) -> RawToken<'_> {
         Literal(Cow::Borrowed(s))
-    }
-    #[allow(dead_code)]
-    fn group(s: &str) -> RawToken<'_> {
-        GroupStar(Cow::Borrowed(s))
     }
     // For owned strings (when normalization/continuation happens)
     fn group_owned(s: &str) -> RawToken<'static> {

@@ -54,19 +54,6 @@ describe('SpeedDial', () => {
     expect(fab).not.toBeNull();
   });
 
-  test('renders when hidden prop is true (visibility controlled by CSS)', () => {
-    const { container } = render(
-      <SpeedDial ariaLabel="Test SpeedDial" open={false} hidden={true} icon={<span>+</span>} />,
-    );
-
-    // Element is still rendered (visibility controlled by CSS)
-    const speedDial = container.firstChild as HTMLElement;
-    expect(speedDial).not.toBeNull();
-    // FAB button is still present
-    const fab = screen.getByRole('button', { name: 'Test SpeedDial' });
-    expect(fab).not.toBeNull();
-  });
-
   test('renders actions when open, as labeled buttons in a group', () => {
     render(
       <SpeedDial ariaLabel="Test SpeedDial" open={true} icon={<span>+</span>}>

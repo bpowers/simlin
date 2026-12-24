@@ -515,20 +515,6 @@ export interface ModelIssue {
 }
 
 /**
- * A dimensional analysis issue.
- */
-export interface UnitIssue {
-  /** Variable name with the unit issue */
-  readonly variable: string;
-  /** Description of the unit issue */
-  readonly message: string;
-  /** Expected units for this variable */
-  readonly expectedUnits?: string;
-  /** Actual units computed for this variable */
-  readonly actualUnits?: string;
-}
-
-/**
  * Link polarity indicating direction of causal influence.
  */
 export enum LinkPolarity {

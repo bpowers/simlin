@@ -23,31 +23,23 @@
 - [dev/workflow.md](dev/workflow.md) -- Problem-solving philosophy and TDD workflow
 - [dev/design.md](dev/design.md) -- Product design context: users, brand, design principles, tokens, accessibility
 - [dev/harness.md](dev/harness.md) -- Improving the harness: how guidance, checks, and agent tooling change and prove their worth
-- [dev/frontend-audit-2026-06.md](dev/frontend-audit-2026-06.md) -- June 2026 frontend bug audit of src/app and src/diagram: findings, fix status, tracked follow-ups
-- [dev/flow-editing-audit-2026-06.md](dev/flow-editing-audit-2026-06.md) -- June 2026 deep audit of interactive flow editing: rename/stale-view corruption chain, name-editor UX, routing robustness, group-movement dedup
 
 ## Project Management
 
 - [tech-debt.md](tech-debt.md) -- Known technical debt items with measurement commands
-- [design-plans/](design-plans/) -- Design plans (architecture and phasing for major efforts)
+- [design-plans/](design-plans/) -- Design plans (architecture and phasing for major efforts), the one place for a plan.
+  A plan whose work has landed is deleted once what still holds of it is in `design/` or a component's `CLAUDE.md`; git keeps the rest
   - [design-plans/2026-09-10-diagram-editing-core.md](design-plans/2026-09-10-diagram-editing-core.md) -- Diagram editing core: one flow-geometry owner (terminals, `route`/`routeEnd`, `offsetSegment`, `heal`), one pure gesture planner whose frame at pointer-up is the commit, one controller executor over committed + pending[] edits with rollback; the G1-G8/M1-M3/E1-E6 invariants the tests assert; 7 phases
   - [design-plans/2026-09-20-agent-tool-surface.md](design-plans/2026-09-20-agent-tool-surface.md) -- The agent tool surface in the engine: a tool catalog with JSON Schemas and a session per model (revision, evidence ids, named runs) that every host mounts -- libsimlin, the MCP servers, pysimlin; the read tools, experiments, loops, the validation battery, planned edits behind a gate, and verified findings; 7 phases
   - [design-plans/2026-09-12-editing-core-in-rust.md](design-plans/2026-09-12-editing-core-in-rust.md) -- The editing core moves into the engine for native hosts and tool edits: `simlin_edit::editing` (flow geometry, tiered hit testing, taps, a gesture session per drag, frame previews, delete and rename planning), the `EditView` patch op that derives model ops at apply time, the libsimlin gesture surface, how a host drives it, what stays with each host, and the touch-first differences from the TypeScript planner; 4 phases
   - [design-plans/2026-08-17-pysimlin-widget.md](design-plans/2026-08-17-pysimlin-widget.md) -- pysimlin file-backed models + anywidget in-notebook editor (file on disk as sync authority)
-  - [design-plans/2026-05-13-macros.md](design-plans/2026-05-13-macros.md) -- Vensim macro support: macros as a data-driven generalization of the stdlib module mechanism, persisted via a `MacroSpec` marker on `Model`; 7 implementation phases
-  - [design-plans/2026-05-19-clearn-residual.md](design-plans/2026-05-19-clearn-residual.md) -- Close C-LEARN's residual (#590/#591) as general Vensim import/simulation primitives: arrayed inline graphical functions, import-time macro shadowing, user-macro INITIAL recurrence, residual attribution; 5 phases
-  - [design-plans/2026-05-22-layout-quality-eval.md](design-plans/2026-05-22-layout-quality-eval.md) -- Layout quality evaluation + hill-climbing harness: a pure geometry-accurate `LayoutMetrics` (overlap/sprawl/accurate-arc crossings) and benchstat-style seed-distribution stats, an on-demand corpus sweep that renders and scores layouts against human references, and Rung 0 (rank seeds by `weighted_cost`); 5 phases
 - [notebooks/](../notebooks/) -- a notebook GENERATOR.
   `build_notebook.py` constructs a tour of C-LEARN's feedback loops through pysimlin cell by cell and executes it against the current engine, and `verify_notebook.py` says whether a cell failed; the executed `.ipynb` is a gitignored artifact.
-- [plans/](plans/README.md) -- Implementation plans (active and completed)
-- [test-plans/](test-plans/) -- Human verification plans for completed features
-  - [test-plans/2026-05-22-layout-quality-eval.md](test-plans/2026-05-22-layout-quality-eval.md) -- Manual verification for the layout-quality eval: running the on-demand corpus sweep and inspecting its `target/layout-eval/` artifacts (metrics.json, the worst-first contact-sheet), plus the human-judgment calibration gate (best/median/worst ordering, reference-vs-auto scoring, weight magnitudes)
-- `implementation-plans/` -- Detailed phase-by-phase implementation plans, created during plan execution
 
 ## Domain Knowledge
 
 - [reference/xmile-v1.0.html](reference/xmile-v1.0.html) -- XMILE interchange format specification
-- [reference/vensim-macros.md](reference/vensim-macros.md) -- Vensim macros (`:MACRO:`): definition/call syntax, semantics (per-invocation stock state, locality, recursion), XMILE `<macro>` representation, the mapping xmutil (the converter that produced the `.xmile` fixtures) gives them, and implementation implications
+- [reference/vensim-macros.md](reference/vensim-macros.md) -- Vensim macros (`:MACRO:`): definition/call syntax, semantics (per-invocation stock state, locality, recursion), XMILE `<macro>` representation, the mapping xmutil (the converter that produced the `.xmile` fixtures) gives them, and what Simlin does with one
 - [reference/ltm--loops-that-matter.md](reference/ltm--loops-that-matter.md) -- Loops That Matter technique: link scores, loop scores, algorithm reference
 
 ## Research Papers
